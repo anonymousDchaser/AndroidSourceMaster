@@ -1,6 +1,6 @@
 # EventHub 与输入设备节点（功能 02）
 
-> 源码基线：`Z:\yb103\`
+> 源码基线：AOSP 源码根目录
 > 核心文件：`frameworks/native/services/inputflinger/reader/EventHub.cpp`、
 > `frameworks/native/services/inputflinger/reader/include/EventHub.h`、
 > `frameworks/native/services/inputflinger/reader/InputReaderFactory.cpp`。

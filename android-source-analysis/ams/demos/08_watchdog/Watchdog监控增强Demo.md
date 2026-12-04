@@ -1,7 +1,7 @@
 # AMS Demo 08：Watchdog 监控增强（深度版，完整可照抄）
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 8 ｜ 机制基础：`ams/08` Watchdog
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + Cviauto 车机定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/Watchdog.java`、`WatchdogDiagnostics.java`、`services/core/java/com/android/server/am/ActivityManagerService.java`、`services/core/java/com/android/server/wm/WindowManagerService.java`、`services/core/java/com/android/server/power/PowerManagerService.java`、`services/core/java/com/android/server/pm/PackageManagerService.java`、`services/java/com/android/server/SystemServer.java`
 > 一句话摘要：Watchdog 只有一个动作——**在 60s 内没有等到任何一个被监控线程/锁的回应，就杀掉 system_server**；所谓「增强」，本质是把「一杀到底」改造成「先抓现场、分级处置」，而不是把超时调大或把监控塞满。
 
@@ -641,10 +641,10 @@ else                                   -> kill，避免半死状态长期存在
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 ```
 

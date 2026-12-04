@@ -2,7 +2,7 @@
 
 > 对应：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 8「灭屏省电」
 > 落地方式：`frameworks/native/services/surfaceflinger` C++ 补丁，属性开关 `persist.sys.sf.demo.screenoff_skip_*`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支）；所有行号均在本基线 `~/yb103` 上亲自核对
+> 源码基线：Android 13 / TP1A（MTK 定制分支）；所有行号均在本基线 `~/aosp` 上亲自核对
 > 一句话：**原生灭屏已经停了合成与 HWC 输出，补丁要补的是「残余唤醒与空转」，不是「从零跳过合成」。**
 
 ---

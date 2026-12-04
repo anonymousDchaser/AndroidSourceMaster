@@ -1,17 +1,17 @@
 # WindowManagerService 深度定制实战 Top 10（功能 13）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，含 MTK 定制）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 定制）
 > 核心文件：
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java`（`addWindow` 行 1480、`relayoutWindow` 行 2333、`updateFocusedWindowLocked` 行 6144）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\Session.java`（`addToDisplayAsUser` 行 211）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\policy\PhoneWindowManager.java`（`checkAddPermission` 行 2517）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java`（`addWindowLw` 行 1139、`adjustWindowParamsLw` 行 916）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java`（`updateInputWindowsLw` 行 324）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DragDropController.java`（`performDrag` 行 97）
-> - `Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java`（`FLAG_SECURE` 行 1876）
-> - `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java`（`setSecure` 行 3391、`setFrameRate` 行 3654）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AppTransitionController.java`（类声明行 110、`handleAppTransitionReady` 行 182）
-> - `Z:\yb103\frameworks\base\core\java\android\window\DisplayWindowPolicyController.java`（抽象类行 35，已迁移到此路径）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java`（`addWindow` 行 1480、`relayoutWindow` 行 2333、`updateFocusedWindowLocked` 行 6144）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\Session.java`（`addToDisplayAsUser` 行 211）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\policy\PhoneWindowManager.java`（`checkAddPermission` 行 2517）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java`（`addWindowLw` 行 1139、`adjustWindowParamsLw` 行 916）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java`（`updateInputWindowsLw` 行 324）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DragDropController.java`（`performDrag` 行 97）
+> - `源码根目录\frameworks\base\core\java\android\view\WindowManager.java`（`FLAG_SECURE` 行 1876）
+> - `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java`（`setSecure` 行 3391、`setFrameRate` 行 3654）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\AppTransitionController.java`（类声明行 110、`handleAppTransitionReady` 行 182）
+> - `源码根目录\frameworks\base\core\java\android\window\DisplayWindowPolicyController.java`（抽象类行 35，已迁移到此路径）
 >
 > 一句话摘要：WMS 定制 = 在「窗口准入、图层叠放、层级焦点、系统栏、转场动画、输入区域、多屏归属、性能高刷、拖拽、安全」十个职责面上找到最小 hook 点，注入产品策略，并用属性开关保证可回退。机制基础见本系列 01-12 专题；案例可照抄代码见各案例给出的 demo 链接。
 
@@ -98,7 +98,7 @@ graph TD
 | 14 | `DisplayWindowPolicyController` | `frameworks/base/core/java/android/window/DisplayWindowPolicyController.java` 行 35、98、109-131 | 虚拟屏/副屏能容纳哪些 Activity 与窗口模式 |
 | 15 | `Watermark` | `frameworks/base/services/core/java/com/android/server/wm/Watermark.java` 行 57-132、134-143 | AOSP 官方水印实现，可复用其叠层创建方式 |
 
-> 说明：表中相对路径均相对 `Z:\yb103\`；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时，请按方法名检索对齐。
+> 说明：表中相对路径均相对 AOSP 源码根目录；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时，请按方法名检索对齐。
 
 ### 2.1 准入链：Session → WMS.addWindow → Policy
 

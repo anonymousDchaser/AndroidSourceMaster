@@ -2,7 +2,7 @@
 
 > 对应：`sf/07` 案例 7「安全显示（DRM / Secure layer / 防截屏）」
 > 落地方式：WMS 策略注入（Java 补丁）+ SF 采集审计（C++ 补丁）+ 应用侧 API
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 平台分支）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 平台分支）
 > 一句话：`FLAG_SECURE` 不是开关，而是一条从 **LayoutParams 位标志** 流到 **SF 图层标志**、再分流到 **HWC 合成与截屏路径** 的链路；任何一环漏了，防截屏就是纸糊的。
 
 ---

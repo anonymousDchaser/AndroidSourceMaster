@@ -2,7 +2,7 @@
 
 > 本目录是 `hwc/08_customization`（深度定制实战）的**可执行配套**：10 个案例各一份独立文档，固定 10 章结构——场景与需求、AOSP 原生实现全景、原生能力边界、方案选型、完整实现、集成编译、验证方法、排错表、风险回退、延伸问答。
 >
-> 源码基线：Android 13 / TP1A，MTK 定制分支；远端 `/home/ssd4/laizhenxin/yb103/`，等价本地 `Z:\yb103\`。所有行号均由 `ssh yb103` 实测取得。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录。所有行号均由远端源码实测取得。
 
 ## 一、Demo 清单
 
@@ -38,7 +38,7 @@
 
 ```bash
 # 1. 源码树
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <目标产品>
 

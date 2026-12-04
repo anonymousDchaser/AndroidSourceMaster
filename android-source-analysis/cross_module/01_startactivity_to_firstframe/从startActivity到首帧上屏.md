@@ -1,7 +1,7 @@
 # 从 startActivity 到首帧上屏（功能 01）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支），远程查证通道为 `ssh yb103`，对应 `~/yb103/`；等价本地路径 `Z:\yb103\`。
-> 核心文件清单（路径均相对 `Z:\yb103\`）：
+> 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 源码根目录。
+> 核心文件清单（路径均相对 AOSP 源码根目录）：
 > - `frameworks/base/core/java/android/app/Activity.java`、`Instrumentation.java`、`ActivityThread.java`
 > - `frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java`、`ActivityStarter.java`、`ActivityTaskSupervisor.java`、`Task.java`、`TaskDisplayArea.java`、`ActivityRecord.java`、`ActivityMetricsLogger.java`
 > - `frameworks/base/core/java/android/view/WindowManagerGlobal.java`、`ViewRootImpl.java`、`Choreographer.java`
@@ -122,7 +122,7 @@ flowchart TD
 
 ### 2.1 阶段 1：起点，同步 Binder 跨进 system_server
 
-完整绝对路径：`Z:\yb103\frameworks\base\core\java\android\app\Activity.java`、`Z:\yb103\frameworks\base\core\java\android\app\Instrumentation.java`、`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java`、`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityStarter.java`。
+完整绝对路径：`源码根目录\frameworks\base\core\java\android\app\Activity.java`、`源码根目录\frameworks\base\core\java\android\app\Instrumentation.java`、`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java`、`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityStarter.java`。
 
 用户调用的 `Activity.startActivity(Intent)` 实测在 `Activity.java` 行 5912；它最终落到 `startActivityForResult`（行 5485），由行 5490 转交 `mInstrumentation.execStartActivity`。Instrumentation 侧实测有 3 个 `execStartActivity` 重载（行 1765、1914、1984），带 `UserHandle user` 的那个（行 1984）里就是跨进程出口：
 
@@ -1164,7 +1164,7 @@ adb logcat -s ActivityTaskManager ActivityManager WindowManager SurfaceFlinger
 
 > 排障顺序建议：**先看 `Displayed` 与 `TotalTime` 定分段 → 再 `dumpsys` 确认窗口/焦点状态 → 最后 `atrace` 对齐时间轴**。若 `TotalTime` 大而 `dumpsys window` 里 `mDrawState` 长期停在 `DRAW_PENDING`，优先查 App 是否回调了 `finishDrawing`；若停在 `READY_TO_SHOW`，优先查 `performShowLocked`/`t.show` 与开机动画闸门（`performEnableScreen` 行 3795）。
 
-### 8.3 版本差异速查（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异速查（本基线现状）
 
 - **Android 10→11**：`ActivityStack` 被 `Task` 取代，本基线彻底无 `ActivityStack.java`。
 - **Android 12**：`BLASTBufferQueue` 成为默认缓冲路径；`FrameTimeline` 引入为掉帧统计基础（`FrameTimeline/FrameTimeline.h` 行 279）。

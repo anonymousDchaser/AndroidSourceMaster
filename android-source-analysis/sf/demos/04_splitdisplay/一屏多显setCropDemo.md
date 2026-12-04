@@ -2,7 +2,7 @@
 
 > 对应：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例「一屏多显」、`sf/08_practice` 实战四
 > 落地方式：系统应用 / system_server 内的 Java 控制器，基于 `SurfaceControl.Transaction.setCrop` + `mirrorSurface`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支）；本文所有行号均在 `~/yb103` 上以 `grep -n` / `sed -n` 亲自核对
+> 源码基线：Android 13 / TP1A（MTK 定制分支）；本文所有行号均在 `~/aosp` 上以 `grep -n` / `sed -n` 亲自核对
 > 一句话：**一块物理屏切成多个显示区，靠的是图层几何（crop + transform + Z），不是新建 Display。**
 
 ---

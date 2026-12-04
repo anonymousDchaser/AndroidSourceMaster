@@ -1,6 +1,6 @@
 # IMS 启动与体系结构（功能 01）
 
-> 源码基线：`Z:\yb103\`（品牌定制的 Android 13 分支）
+> 源码基线：AOSP 源码根目录（品牌定制的 Android 13 分支）
 > 核心文件：`SystemServer.java`、`InputManagerService.java`、`NativeInputManagerService.java`、
 > `com_android_server_input_InputManagerService.cpp`、`InputManager.cpp`。
 > 所有行号均来自真实 Grep/Read；Native 层只描述接口与调用边界。

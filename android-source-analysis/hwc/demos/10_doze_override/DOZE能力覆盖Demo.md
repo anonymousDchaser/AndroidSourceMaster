@@ -331,7 +331,7 @@ DOZE 的风险低于 DOZE_SUSPEND（后者是深度待机，失败可能无法�
 ### 6.1 编译
 
 ```bash
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh && lunch <产品>
 mmm frameworks/native/services/surfaceflinger -j$(nproc)
 ```

@@ -1,10 +1,10 @@
 # SurfaceFlinger 全功能学习导航总览
 
-> 本索引是 `android-source-analyzer` 在源码根 `Z:\yb103\` 上对 **SurfaceFlinger（系统合成器）** 全功能拆解的**总入口**。
+> 本索引是 `android-source-analyzer` 在源码根目录 上对 **SurfaceFlinger（系统合成器）** 全功能拆解的**总入口**。
 > 每个专题遵循与 AMS 系列相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程（Mermaid 时序） 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**。
 > 因为是图形/显示相关，各专题会**尽可能多用带说明的图**（架构图、数据流图、时序图、状态图、缓冲对比图）。
 >
-> 路径约定：`frameworks/native/...`、`frameworks/base/...` 均相对 AOSP 根目录 `Z:\yb103\`。SurfaceFlinger 为 Native C++，行号来自真实 Grep/Read；未核实的细节一律以「方法名级」描述并标注边界，不臆造行号。
+> 路径约定：`frameworks/native/...`、`frameworks/base/...` 均相对 AOSP 根目录。SurfaceFlinger 为 Native C++，行号来自真实 Grep/Read；未核实的细节一律以「方法名级」描述并标注边界，不臆造行号。
 
 ## 一、功能地图
 
@@ -50,7 +50,7 @@ graph TD
 | 7 | 07 | SurfaceFlinger 深度定制与实战 Top10 | 定制切入点地图（图层/合成/VSync/显示/缓冲）+ 十大厂商实战案例（水印/AOD/动态刷新率/多屏/专属Surface/录屏/安全/灭屏省电/性能模式/监控上报） | [MD](07_customization/SurfaceFlinger深度定制实战.md) / [HTML](07_customization/SurfaceFlinger深度定制实战.html) |
 | 8 | 08 | 显示定制实战：水印/专属Surface/多屏异显/一屏多显 | 四个完整实战：全局水印、单应用专属 Surface、多屏异显、一屏多显（含方案图/实现要点/验证/风险） | [MD](08_practice/显示定制实战.md) / [HTML](08_practice/显示定制实战.html) |
 
-## 三、核心源码文件地图（相对 AOSP 根 `Z:\yb103\`）
+## 三、核心源码文件地图（相对 AOSP 根目录）
 
 | 层次 | 关键文件 | 职责 |
 |---|---|---|

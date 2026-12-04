@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/06_input_focus/输入焦点与InputMonitor.md`](../06_input_focus/输入焦点与InputMonitor.md)（输入链路原理、面试答案、模块关系在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `InputChannel` 是 App 与 `InputDispatcher` 的事件管道；知道 `SurfaceControl` 是 WMS 给 App 的图层句柄；理解「焦点窗口」在 WMS 里是 `DisplayContent.mCurrentFocus`。不需要读过 InputMonitor。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-5 各 40 分钟，Stage 6 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。所有行号均在该基线上实际 `grep -n` / `sed` 核实；与专题不一致处以本文为准。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。所有行号均在该基线上实际 `grep -n` / `sed` 核实；与专题不一致处以本文为准。
 
 > **一句话先记住**：**WMS 只决定「按键焦点」（key focus）并生成 `InputWindowInfo`；触摸事件最终落到哪个窗口，由 native `InputDispatcher` 根据这些窗口信息自行命中测试决定。** 本文 Stage 5-6 会把这条边界一行行对上。
 
@@ -29,7 +29,7 @@
 
 ## Stage 1：先划边界——InputMonitor 是什么、不是什么
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **74-150**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **74-150**。
 
 **先看什么（带着问题）**：
 1. `InputMonitor` 是每个 Display 一个，还是全局一个？
@@ -51,7 +51,7 @@
 
 ## Stage 2：异步刷新——三个布尔标志组成的状态机
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **319-353**（置脏、调度、立即刷新）。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **319-353**（置脏、调度、立即刷新）。
 
 **先看什么（带着问题）**：
 1. `updateInputWindowsLw(false)` 在什么情况下直接返回？
@@ -72,7 +72,7 @@
 
 ## Stage 3：投影——把窗口树变成一串 InputWindowInfo
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **519-560**（`updateInputWindows`）、行 **561-640**（`accept` 回调）。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **519-560**（`updateInputWindows`）、行 **561-640**（`accept` 回调）。
 
 **先看什么（带着问题）**：
 1. 遍历方向是从顶到底还是从底到顶？为什么？
@@ -95,7 +95,7 @@
 
 ## Stage 4：字段从哪来——populateInputWindowHandle 逐项对照
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **241-315**（填充）、行 **644-695**（写 Surface 与 trusted overlay）。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **241-315**（填充）、行 **644-695**（写 Surface 与 trusted overlay）。
 
 **先看什么（带着问题）**：
 1. `InputWindowInfo` 里哪些字段直接来自 `WindowManager.LayoutParams`？
@@ -119,9 +119,9 @@
 ## Stage 5：焦点怎么算——三层调用链
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **6144-6150**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **470-505**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **3598-3725**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **6144-6150**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **470-505**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **3598-3725**。
 
 **先看什么（带着问题）**：
 1. WMS 自己算焦点吗？
@@ -146,8 +146,8 @@
 
 **打开**：
 - `InputMonitor.java` 行 **358-470**（`setInputFocusLw` / `requestFocus`）；
-- `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 **3907**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4694 / 4714 / 4773**。
+- `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 **3907**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4694 / 4714 / 4773**。
 
 **先看什么（带着问题）**：
 1. `setInputFocusLw` 在什么情况下把焦点置空？

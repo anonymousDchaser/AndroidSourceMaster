@@ -1,8 +1,8 @@
 # HWC（Hardware Composer）全功能学习导航总览
 
-> 本目录是 Android 13 / TP1A（MTK 定制分支）HWC 子系统的源码分析。8 篇专题从「HAL 接口长什么样」讲到「怎么在产品上做定制」，所有行号均由 `ssh yb103` 实测取得。
+> 本目录是 Android 13 / TP1A（MTK 定制分支）HWC 子系统的源码分析。8 篇专题从「HAL 接口长什么样」讲到「怎么在产品上做定制」，所有行号均由远端源码实测取得。
 >
-> 源码基线：远端 `/home/ssd4/laizhenxin/yb103/`，等价本地 `Z:\yb103\`。
+> 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。
 
 ## 一、体系定位
 

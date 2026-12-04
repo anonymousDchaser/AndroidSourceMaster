@@ -3,7 +3,7 @@
 > 对应专题：[同步时钟与 VSync 刷新机制](../03_vsync_sync/同步时钟与VSync刷新机制.md)
 > 前置知识：已读完 `01_overview陪读.md`；会用除法算帧间隔；理解「同一时钟、两条连接」的意思。
 > 预计时长：80–100 分钟（含末尾三组数值演算任务）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；`build/make/core/version_defaults.mk` 默认版本 TP1A）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；`build/make/core/version_defaults.mk` 默认版本 TP1A）。
 > 陪读定位：读码路线 + 提问脚本。所有行号来自本次真实 Grep/Read；厂商定制处单独标注。本基线是 MTK 深度定制分支，`Scheduler/` 下的相位配置含厂商默认值。
 
 ---
@@ -26,9 +26,9 @@
 ## Stage 1：时钟源与相位配置——数值都在这里
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\VsyncConfiguration.cpp` 行 119–143、145–170、172–177、181–193、196–230
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlingerProperties.cpp` 行 39–40
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\sysprop\SurfaceFlingerProperties.sysprop` 行 37–41
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\VsyncConfiguration.cpp` 行 119–143、145–170、172–177、181–193、196–230
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlingerProperties.cpp` 行 39–40
+  - `源码根目录\frameworks\native\services\surfaceflinger\sysprop\SurfaceFlingerProperties.sysprop` 行 37–41
 - **先看什么（带着问题）**：
   1. App 与 SF 的默认相位偏移分别是多少纳秒？
   2. 高刷分支的判定阈值是什么？60Hz / 120Hz 各走哪支？
@@ -47,8 +47,8 @@
 ## Stage 2：分发——DispSyncSource 与 EventThread
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\DispSyncSource.cpp` 行 149–162、172、184、203–216
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\EventThread.cpp` 行 236–251、290、393、496–498
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\DispSyncSource.cpp` 行 149–162、172、184、203–216
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\EventThread.cpp` 行 236–251、290、393、496–498
 - **先看什么（带着问题）**：
   1. 软件 vsync 的回调是怎么注册到 `DispSyncSource` 的？
   2. `EventThread` 怎么把自己挂到时钟源上？
@@ -63,7 +63,7 @@
 
 ## Stage 3：App 侧消费——Choreographer 的帧循环
 
-- **打开哪个文件**：`Z:\yb103\frameworks\base\core\java\android\view\Choreographer.java`
+- **打开哪个文件**：`源码根目录\frameworks\base\core\java\android\view\Choreographer.java`
 - **行号区间**：行 163、187、203、236、243、266、286、290、711、752、851、859、870、999、1216、1244
 - **先看什么（带着问题）**：
   1. VSync 从接收器到 `doFrame` 经过哪几行？
@@ -81,8 +81,8 @@
 ## Stage 4：SF 侧消费——两路连接与按需使能
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp` 行 39–65
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 2248、3134–3135、4114、4119、4123–4124
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp` 行 39–65
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 2248、3134–3135、4114、4119、4123–4124
 - **先看什么（带着问题）**：
   1. SF 侧收到 VSync 后第一步做什么？
   2. 哪两个句柄分别服务 App 与 SF？
@@ -97,7 +97,7 @@
 
 ## Stage 5：记账与掉帧判定——FrameTimeline
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\FrameTimeline\FrameTimeline.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\FrameTimeline\FrameTimeline.cpp`
 - **行号区间**：行 767、778、829、835、842、858、878、882、886、890、1014、1132、1197、1491、1501、1509
 - **先看什么（带着问题）**：
   1. 一帧的「App 段」与「SF 段」分别由哪两个方法登记？

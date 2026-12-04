@@ -1,7 +1,7 @@
 # Demo 07：AOD 息屏显示定制（深度版，完整可照抄）
 
 > 对应专题：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 2
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`SystemUI/doze/DozeService.java`、`SystemUI/doze/DozeMachine.java`、`server/display/DisplayPowerController.java`、`server/display/LocalDisplayAdapter.java`、`surfaceflinger/SurfaceFlinger.cpp`、`surfaceflinger/DisplayHardware/HWComposer.cpp`、`surfaceflinger/Scheduler/Scheduler.cpp`
 > 一句话摘要：AOD 的本质不是「画一个时钟」，而是**在 DOZE 电源态下用一条独立于应用窗口树的图层，以极低帧率产出内容，并尽快切到 DOZE_SUSPEND 让面板自刷新**。
 
@@ -835,10 +835,10 @@ android_app {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 mmma packages/apps/AodDemo -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/priv-app/AodDemo/AodDemo.apk \
+adb push out/target/product/aosp/system/priv-app/AodDemo/AodDemo.apk \
          /system/priv-app/AodDemo/AodDemo.apk
 adb reboot
 adb shell dumpsys package com.demo.aod | grep -E "versionName|granted"

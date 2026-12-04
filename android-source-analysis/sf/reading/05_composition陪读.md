@@ -3,7 +3,7 @@
 > 对应专题：[合成策略与 HWC 交互](../05_composition/合成策略与HWC交互.md)
 > 前置知识：知道 Layer / BufferQueue 是什么、VSync 会「叫醒」SF、GPU 与显示硬件是两回事；不需要懂 HWC HAL 内部实现。
 > 预计时长：60–80 分钟（含 5 个 Stage 的自测与一次 `dumpsys` 验证）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；Sf/HWC 路径含 MTK 厂商宏，见卡点清单）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；Sf/HWC 路径含 MTK 厂商宏，见卡点清单）。
 > 陪读定位：这是「读码路线 + 提问脚本」，专题正文负责讲透原理。下文所有行号均来自本次真实 Grep/Read；厂商定制处单独标注。
 
 ---
@@ -24,8 +24,8 @@
 ## Stage 1：找到合成入口——谁调用 composite，层从哪来
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
 - **行号区间**：`MessageQueue.cpp` 行 39–65；`SurfaceFlinger.cpp` 行 2630–2670
 - **先看什么（带着问题）**：
   1. 一帧内多次 VSync 回调，为什么只合成一次？`commit` 返回 false 会发生什么？
@@ -42,8 +42,8 @@
 ## Stage 2：协商现场——HWC 说「这层我叠不了」时发生了什么
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\CompositionEngine\src\Display.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\CompositionEngine\src\Display.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
 - **行号区间**：`Display.cpp` 行 264–323；`HWComposer.cpp` 行 407–485
 - **先看什么（带着问题）**：
   1. `chooseCompositionStrategy` 为什么先判断 `mIsDisconnected` 与 `HalDisplayId`？（虚拟屏没有 HAL 显示。）
@@ -60,8 +60,8 @@
 ## Stage 3：GPU 兜底——client target 是怎么形成并交给 HWC 的
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\CompositionEngine\src\Output.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\CompositionEngine\src\Output.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
 - **行号区间**：`Output.cpp` 行 1045–1063、1072–1117、1299；`HWComposer.cpp` 行 395–405
 - **先看什么（带着问题）**：
   1. `prepareFrame` 与 `prepareFrameAsync` 有什么不同？为什么会「先用上一次的方案画，再等 HWC 返回」？
@@ -78,9 +78,9 @@
 ## Stage 4：收尾——present 与 release fence 的闭环
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\CompositionEngine\src\Output.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\CompositionEngine\src\Output.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
 - **行号区间**：`Output.cpp` 行 464、493、1142–1167、1612；`HWComposer.cpp` 行 516–552；`SurfaceFlinger.cpp` 行 2727–2740
 - **先看什么（带着问题）**：
   1. 专题说「present 是单独一步」，本基线里它在哪调用？

@@ -1,7 +1,7 @@
 # Demo 08：输入延迟优化（深度版，完整可照抄）
 
 > 对应专题：`ims/10_latency_perf` 输入延迟与性能分析 ｜ 相关：`ims/demos/05_input_anr`、`sf/` 合成链路
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`native/services/inputflinger/reader/EventHub.cpp`、`.../dispatcher/InputDispatcher.cpp`、`.../LatencyTracker.cpp`、`.../LatencyAggregator.cpp`、`.../InputEventTimeline.cpp`、`base/core/java/android/view/ViewRootImpl.java`、`.../Choreographer.java`、`.../FrameMetrics.java`、`native/services/surfaceflinger/FrameTimeline/FrameTimeline.cpp`
 > 一句话摘要：**「输入延迟」不是一个数，是七段之和**，而且这七段里只有两段归输入子系统管。系统已经把七段埋点做完了（`LatencyTracker` + `LatencyAggregator`），真正难的是**先把「卡在哪一段」测出来**——用 `input tap` 注入测不到、只看平均值看不出、改触摸采样率常常白改。本篇给出可回退的采集/阈值开关与逐段优化清单，并把 60Hz 下的理论下限算清楚。
 
@@ -581,7 +581,7 @@ public class LatencyProbeActivity extends Activity {
 ## 六、集成与编译
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品>-userdebug
 m libinputflinger -j32                  # 5.3 / 5.4 / 5.5

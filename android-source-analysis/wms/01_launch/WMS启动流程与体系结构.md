@@ -1,6 +1,6 @@
 # WMS 启动流程与体系结构（功能 01）
 
-> 源码基线：`Z:\yb103\`（厂商定制基线，非纯净 AOSP）
+> 源码基线：AOSP 源码根目录（厂商定制基线，非纯净 AOSP）
 > 核心文件：
 > - `frameworks/base/services/java/com/android/server/SystemServer.java`
 > - `frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java`
@@ -504,7 +504,7 @@ graph TD
 ### 阶段一：鸟瞰——定位 WMS 在开机流程中的位置（20 分钟）
 
 #### 第 1 步：SystemServer 里搜 WMS 关键词
-- **读什么**：`Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 1639-1681，只看 `traceBegin` 与方法调用。
+- **读什么**：`源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 1639-1681，只看 `traceBegin` 与方法调用。
 - **为什么读**：建立「WMS 是 `startOtherServices` 众多服务之一」的坐标系。
 - **答案要点**：
   1. WMS 在 other 阶段（不是 bootstrap），依赖 IMS/DMS/PMS/ATMS。
@@ -674,7 +674,7 @@ adb logcat -d | grep -iE "WATCHDOG|watchdog"         # 对应行1433 监控
 adb shell settings get system KEY_WINDOW_SWITCH_INFO  # 定制埋点，行1817-1823
 ```
 
-### 8.3 版本差异（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异（本基线现状）
 
 - **厂商扩展标记明显**：构造行 1222 `mIsPc`；`onInitReady` 行 1437-1445 `mWmsExt` 分辨率调谐与 MSync 3.0；`WindowState.attach` 行 1298-1307 的 MSync `mMaxFPS`。社区 AOSP 文章看不到这些行。
 - **`addWindow` 插入应用切换检测**：行 1792-1828 比较新窗口与焦点窗口包名，写 `Settings.System` 的 `KEY_WINDOW_SWITCH_INFO`（行 1817-1823），标准 AOSP 没有。

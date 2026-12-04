@@ -2,7 +2,7 @@
 
 > 对应专题：`wms/` 窗口层级与输入焦点
 > 前置阅读：`wms/demos/01_global_watermark`（层号与输入豁免的基础）
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`.../wm/WindowState.java`、`.../wm/DisplayContent.java`、`.../wm/InputMonitor.java`、`.../wm/WindowManagerService.java`、`.../wm/DisplayPolicy.java`、`.../policy/WindowManagerPolicy.java`、`.../wm/Task.java`、`core/java/android/view/WindowManager.java`
 > 一句话摘要：**置顶是「层号」问题，焦点是「候选窗口」问题**——层号由 `mBaseLayer` 与策略表决定，焦点由 `DisplayContent.mCurrentFocus` 与 `InputMonitor` 下发决定；两者可以独立控制，也必须分别验证。
 
@@ -563,7 +563,7 @@ public final class WmsFocusPolicy {
 ### 6.1 编译
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m framework-services -j32

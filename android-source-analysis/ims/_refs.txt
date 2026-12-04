@@ -83,12 +83,12 @@ SRC: FrameTimeline.cpp
   [10_latency_perf] L707 -> 665 | - **Perfetto FrameTimeline**：`FrameTimeline.cpp` 行 665 的 `FrameTimelineDataSource::Trace` 把帧时间线写入 Perfetto；`ATRACE_TAG_G
 ================================================================================
 SRC: IInputConstants.aidl
-  [08_input_anr] L90 -> 20 | `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `Z:\yb103\frameworks\native\services\i
+  [08_input_anr] L90 -> 20 | `源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `源码根目录\frameworks\native\services\i
   [08_input_anr] L39 -> 23 | 6. **超时乘倍率**：`IInputConstants.aidl` 行 23-26 要求乘 `ro.hw_timeout_multiplier`；Native 用 `HwTimeoutMultiplier()`（行 87-88），Jav
   [04_input_dispatcher] L364 -> 26 | | `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS` | 5000 | `IInputConstants.aidl` 行 26 |
   [08_input_anr] L50 -> 26 | | `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS` | `5000` | `IInputConstants.aidl` 行 26 | 未乘倍率基准 |
   [10_latency_perf] L532 -> 26 | - `ANR_TIMEOUT = 5000 × HwTimeoutMultiplier()`（行 39-41），直接复用 `IInputConstants.aidl` 行 26 的常量；注释行 33-38 说明事件到这个年龄时应用多半已 A
-  [13_customization] L103 -> 26 | > 说明：表中相对路径均相对 `Z:\yb103\`；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_D
+  [13_customization] L103 -> 26 | > 说明：表中相对路径均相对 AOSP 源码根目录；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_D
   [10_latency_perf] L546 -> 35 | - **加分项**：`INVALID_INPUT_EVENT_ID = 0` 定义在 `IInputConstants.aidl` 行 35。
   [09_injection_keymap] L292 -> 41 | **逐段讲解**：入口先算 `endTime = now + timeout`（行 4226）——这是后面同步等待的统一 deadline；再打 `POLICY_FLAG_INJECTED | POLICY_FLAG_TRUSTED`（行 
 ================================================================================
@@ -134,7 +134,7 @@ SRC: InputDevice.h
   [03_input_reader] L337 -> 277 | **逐段讲解**：这是「扫描码 → Android keyCode + policyFlags」的规范化核心。`mapKey` 是 `InputDeviceContext` 的内联函数（InputDevice.h 行 277-281），内部
 ================================================================================
 SRC: InputDispatcher.cpp
-  [08_input_anr] L90 -> 84 | `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `Z:\yb103\frameworks\native\services\i
+  [08_input_anr] L90 -> 84 | `源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `源码根目录\frameworks\native\services\i
   [04_input_dispatcher] L352 -> 86 | = 5000 ms（默认）                                    // InputDispatcher.cpp 行 86-88
   [08_input_anr] L51 -> 86 | | `DEFAULT_INPUT_DISPATCHING_TIMEOUT` | `5000 × HwTimeoutMultiplier()` | `InputDispatcher.cpp` 行 86-88 | **输入 ANR 超时** |
   [13_customization] L339 -> 86 | **描述**：超时基准是 `DEFAULT_INPUT_DISPATCHING_TIMEOUT = 5000 × HwTimeoutMultiplier()`（`InputDispatcher.cpp` 行 86-88），常量定义在 `II
@@ -152,7 +152,7 @@ SRC: InputDispatcher.cpp
   [05_focus_target] L531 -> 503 | **答案**：行 2123-2128：`findTouchedWindowAtLocked` 返回 null 时取 `tempTouchState.getFirstForegroundWindowHandle()`（`TouchState.
   [04_input_dispatcher] L693 -> 572 | - 厂商定制：`InputDispatcher.cpp` 行 572-584 的 `/// M:PerfBoost init` 用 `dlopen` 加载 `PowerHal_TouchBoost`。
   [13_customization] L101 -> 572 | | 15 | 时延与丢弃 | `InputDispatcher.cpp` 行 572-584、1060-1075、941-949；`LatencyTracker.cpp` 行 68-85 | PerfBoost、陈旧事件裁剪、时延统计 |
-  [13_customization] L7 -> 612 | > - `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 
+  [13_customization] L7 -> 612 | > - `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 
   [01_launch] L305 -> 616 | // InputDispatcher.cpp 行 616-617
   [04_input_dispatcher] L18 -> 616 | 它位于 `android::inputdispatcher` 命名空间（InputDispatcherFactory.cpp 行 24），由 `InputManager` 构造（InputManager.cpp 行 63）并启动独立线程（I
   [13_customization] L40 -> 616 | 3. **为什么旧线程类已不存在**：`InputReaderThread` / `InputDispatcherThread` 在本基线已无实现，只在 `InputManager.h` 行 42 留下一个前向声明；实际是通用 `Input
@@ -305,7 +305,7 @@ SRC: InputMonitor.java
 ================================================================================
 SRC: InputReader.cpp
   [03_input_reader] L525 -> 52 | 1. 构造时初始化为 1（InputReader.cpp 行 52）。
-  [13_customization] L6 -> 63 | > - `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp`（线程行 63-70、循环行 81-143）
+  [13_customization] L6 -> 63 | > - `源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp`（线程行 63-70、循环行 81-143）
   [01_launch] L302 -> 67 | // InputReader.cpp 行 67-68
   [03_input_reader] L423 -> 67 | 4. reader 自己不起独立循环以外的线程，靠 `InputThread` 调 `loopOnce()`（InputReader.cpp 行 67-68）。
   [13_customization] L40 -> 67 | 3. **为什么旧线程类已不存在**：`InputReaderThread` / `InputDispatcherThread` 在本基线已无实现，只在 `InputManager.h` 行 42 留下一个前向声明；实际是通用 `Input

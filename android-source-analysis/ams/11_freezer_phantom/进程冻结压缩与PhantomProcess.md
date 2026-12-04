@@ -1,6 +1,6 @@
 # 进程冻结压缩与 PhantomProcess（功能⑪）
 
-> 源码基线：`Z:\yb103\`（Android 13 / SDK 33 / TP1A）
+> 源码基线：Android 13 / SDK 33 / TP1A
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java`
 > - `frameworks/base/services/core/jni/com_android_server_am_CachedAppOptimizer.cpp`
@@ -79,7 +79,7 @@ graph TD
 
 ### 2.1 CachedAppOptimizer 的开关与动作常量
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
 
 ```java
 // 行 99-102：压缩动作枚举
@@ -99,7 +99,7 @@ static final long DEFAULT_FREEZER_DEBOUNCE_TIMEOUT = 600_000L;  // 行 134：10 
 
 ### 2.2 压缩入口与动作解析（FULL 降级 FILE）
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
 
 ```java
 // 行 516 起：compactAppSome（部分压缩，仅文件页）
@@ -130,7 +130,7 @@ int resolveCompactionAction(ProcessRecord app, int requestedAction) {
 
 ### 2.3 OomAdjuster 触发压缩与冻结
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/OomAdjuster.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/OomAdjuster.java`
 
 ```java
 // 行 1226 起：onOomAdjustChanged，adj 变化触发压缩
@@ -159,7 +159,7 @@ void updateAppFreezeStateLSP(ProcessRecord app, ...) {
 
 ### 2.4 冻结：异步调度 + FreezeHandler
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
 
 ```java
 // 行 1045 起：freezeAppAsyncLSP
@@ -192,7 +192,7 @@ void freezeProcess(ProcessRecord app) {
 
 ### 2.5 解冻与 Binder 冲突处理
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/CachedAppOptimizer.java`
 
 ```java
 // 行 1063 起：unfreezeAppInternalLSP
@@ -218,7 +218,7 @@ static final int TXNS_PENDING_WHILE_FROZEN = 4;
 
 ### 2.6 Native 层：reclaim 与 freeze
 
-`Z:\yb103\frameworks\base\services\core\jni\com_android_server_am_CachedAppOptimizer.cpp`
+`源码根目录\frameworks\base\services\core\jni\com_android_server_am_CachedAppOptimizer.cpp`
 
 ```cpp
 // 行 263：向 /proc/<pid>/reclaim 写入 reclaim 参数触发内存回收
@@ -235,7 +235,7 @@ static bool compactProcessProcfs(int pid, int reclaimType) {
 
 ### 2.7 PhantomProcessList：发现与裁剪幽灵进程
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/PhantomProcessList.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/PhantomProcessList.java`
 
 ```java
 // 行 57：class PhantomProcessList
@@ -259,7 +259,7 @@ void trimPhantomProcessesIfNecessary(int minUid, int maxUid) {
 
 ### 2.8 PhantomProcessRecord：单条幽灵进程
 
-`Z:\yb103\frameworks\base\services\core\java\com/android/server/am/PhantomProcessRecord.java`
+`源码根目录\frameworks\base\services\core\java\com/android/server/am/PhantomProcessRecord.java`
 
 ```java
 // 行 43-46：注释说明——这些是 app 进程 fork 出的、AMS 不掌握但仍在运行的进程
@@ -532,7 +532,7 @@ adb shell cat /sys/fs/cgroup/uid_0/pid_<pid>/cgroup.procs
 adb logcat -s CachedAppOptimizer ActivityManager | grep -iE "freez|compact"
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **冻结从 kernel freezer 演进到 cgroup v2**：本基线支持 CGROUP_V1（`/acct/uid_*`）与 CGROUP_V2（`/sys/fs/cgroup/uid_*`）双路径（行 117-119）。
 - **Compaction 支持 madvise 与 /proc/pid/reclaim 双通道**：版本演进让压缩更温和、更可控。

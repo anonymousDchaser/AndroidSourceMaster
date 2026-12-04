@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/10_latency_perf/输入延迟与性能分析.md`](../10_latency_perf/输入延迟与性能分析.md)（七段公式、KLL 草图、观测出口都在专题里；本文负责「按什么顺序打开文件、每段数据从哪来、怎么用一条 trace 亲手算一遍」）
 > **前置知识**：读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md)；知道 `InputEvent` 有 `eventTime`、应用侧有 `finishInputEvent`；了解 systrace/Perfetto 能把多个进程的 slice 画在同一时间轴；不要求懂 KLL 算法内部。
 > **预计时长**：3-3.5 小时（Stage 1-2 各 30 分钟，Stage 3 约 30 分钟，Stage 4 约 45 分钟，Stage 5 约 35 分钟，Stage 6 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均由 `ssh yb103 "grep -n / sed -n"` 实测；与专题不一致处见「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均由 `ssh aosp-host "grep -n / sed -n"` 实测；与专题不一致处见「卡点清单」。
 
 **一句话先记住**：`LatencyTracker` 为每个 `inputEventId` 存一条 `InputEventTimeline`，等事件「成熟」（年龄 > 5000ms × 倍率）后交给 `LatencyAggregator`；后者把端到端延迟拆成七段 KLL 分位数草图，并对 >200ms 的慢事件限频上报。`consumeToFinish` 与 `consumeToGpuComplete` **重叠，不能相加**。
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 两级结构 | `.../dispatcher/InputEventTimeline.h` | 40 / 54 / 72-73 / 76 / 88 |
 | 完整性判定 | `.../dispatcher/InputEventTimeline.cpp` | 31-32 |
@@ -32,8 +32,8 @@
 ## Stage 1：两级时间线——一个事件可以有多条连接时间线
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputEventTimeline.h` 行 **28-91**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputEventTimeline.cpp` 行 **21-54**。
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputEventTimeline.h` 行 **28-91**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputEventTimeline.cpp` 行 **21-54**。
 
 **先看什么（带着问题）**：
 1. 为什么一个 `InputEventTimeline` 里要放一个「以 IBinder 为 key 的 map」？
@@ -56,9 +56,9 @@
 ## Stage 2：三个采集入口与成熟裁剪——为什么用「最新 eventTime」当 now
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\LatencyTracker.cpp` 行 **33-46**、**68-141**、**148-166**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\LatencyTracker.h` 行 **62-80**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4112**、**3590**、**5776**。
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\LatencyTracker.cpp` 行 **33-46**、**68-141**、**148-166**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\LatencyTracker.h` 行 **62-80**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4112**、**3590**、**5776**。
 
 **先看什么（带着问题）**：
 1. `ANR_TIMEOUT` 用的是哪个常量？为什么延迟统计要复用 ANR 超时？
@@ -85,9 +85,9 @@
 ## Stage 3：七段公式与可加性——哪五段能相加，哪一段是「旁支」
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\LatencyAggregator.cpp` 行 **128-167**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\LatencyAggregator.h` 行 **28-36**；
-- `Z:\yb103\frameworks\native\include\input\Input.h` 行 **303-311**。
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\LatencyAggregator.cpp` 行 **128-167**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\LatencyAggregator.h` 行 **28-36**；
+- `源码根目录\frameworks\native\include\input\Input.h` 行 **303-311**。
 
 **先看什么（带着问题）**：
 1. 七段的公式分别是什么？各自从哪个时间点减哪个？
@@ -173,7 +173,7 @@ presentTime      = 1016.0
 
 ## Stage 5：统计与慢事件——KLL 草图、20000 样本上限、200ms/60s 限频
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\LatencyAggregator.cpp` 行 **31-43**、**90-107**、**128-167**、**169-257**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\LatencyAggregator.cpp` 行 **31-43**、**90-107**、**128-167**、**169-257**。
 
 **先看什么（带着问题）**：
 1. 为什么要建 14 个 KLL 草图？精度是多少？
@@ -200,8 +200,8 @@ presentTime      = 1016.0
 ## Stage 6：过滤与可观测性——数据为什么缺失、去哪儿看
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **394-441**、**5478-5479**、**1682**、**3262-3265**；
-- `Z:\yb103\frameworks\native\services\surfaceflinger\FrameTimeline\FrameTimeline.cpp` 行 **19**、**625-694**、**748**。
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **394-441**、**5478-5479**、**1682**、**3262-3265**；
+- `源码根目录\frameworks\native\services\surfaceflinger\FrameTimeline\FrameTimeline.cpp` 行 **19**、**625-694**、**748**。
 
 **先看什么（带着问题）**：
 1. 哪些连接不参与统计？为什么排除手势 monitor？

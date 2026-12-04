@@ -2,7 +2,7 @@
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 10
 > 机制基础：`ams/12` AppExitInfo、`ams/01` 启动链路
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号全部来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号全部来自本基线真实 grep/sed）
 > 核心文件：`frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java`、`.../wm/ActivityTaskSupervisor.java`、`.../wm/ActivityStarter.java`、`.../wm/ActivityTaskManagerService.java`、`.../am/ActivityManagerService.java`、`.../am/ProcessList.java`、`.../am/AppExitInfoTracker.java`、`frameworks/base/core/java/android/app/ApplicationExitInfo.java`、`frameworks/base/core/java/android/app/IProcessObserver.aidl`、`.../wm/EventLogTags.logtags`
 > 一句话摘要：系统侧「无侵入」的秘密不是监听 App，而是**站在 ATMS/AMS 内部已有的打点上再打一次点**——`ActivityMetricsLogger` 给出启动分段与首帧，`ProcessList.noteAppKill` 与 `handleAppDiedLocked` 给出死亡与原因，`AppExitInfoTracker` 提供可回查的历史；App 侧的 `ActivityLifecycleCallbacks` 永远看不到别的进程，也看不到自己被谁杀。
 
@@ -648,11 +648,11 @@ for (File f : files) {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 adb shell setprop persist.sys.ams.demo.lifecycle 1
 adb reboot

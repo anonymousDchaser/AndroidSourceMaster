@@ -1,6 +1,6 @@
 # InputReader 与事件加工（功能 03）
 
-> 源码基线：`Z:\yb103\`
+> 源码基线：AOSP 源码根目录
 > 核心文件：`frameworks/native/services/inputflinger/reader/InputReader.cpp`、
 > `frameworks/native/services/inputflinger/reader/InputDevice.cpp`、
 > `frameworks/native/services/inputflinger/reader/mapper/*`、`InputListener.cpp`、

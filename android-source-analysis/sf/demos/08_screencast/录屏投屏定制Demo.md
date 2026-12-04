@@ -2,7 +2,7 @@
 
 > 对应专题：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 6「系统级录屏 / 投屏定制（VirtualDisplay）」
 > 落地方式：系统服务 Java 类（MediaProjection 授权 / 系统直连双入口）+ SF 侧 C++ 观测补丁 + 属性开关
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；本文所有行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；本文所有行号均来自本基线真实 grep/sed）
 > 核心文件：`MediaProjection.java`、`MediaProjectionManagerService.java`、`DisplayManagerService.java`、`VirtualDisplayAdapter.java`、`ContentRecorder.java`、`SurfaceFlinger.cpp`、`DisplayHardware/VirtualDisplaySurface.h`、`DisplayHardware/VirtualDisplaySurface.cpp`、`CompositionEngine/include/compositionengine/DisplaySurface.h`、`BufferLayer.cpp`、`CompositionEngine/src/OutputLayer.cpp`
 > 一句话摘要：录屏不是「把 framebuffer 拷一份」，而是 **MediaProjection 授权 → VirtualDisplay 成为第二显示 → WMS 建立镜像层级 → SurfaceFlinger 对同一批 Layer 再合成一次 → VirtualDisplaySurface 把输出 buffer 交给 sink → 编码器与网络**。性能、安全、多路并发的全部代价，都压在这第二条合成管线上。
 
@@ -647,14 +647,14 @@ android_app {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 mmma packages/apps/CastDemo -j16          # 只改 Java 侧
 m libsurfaceflinger -j16                  # 只改 SF 侧 C++ 补丁
 m -j24                                    # 推荐整包，避免产物版本错配
 adb root && adb remount
-adb push out/target/product/yb103/system/priv-app/CastDemo/CastDemo.apk \
+adb push out/target/product/aosp/system/priv-app/CastDemo/CastDemo.apk \
          /system/priv-app/CastDemo/CastDemo.apk
-adb push out/target/product/yb103/system/bin/surfaceflinger /system/bin/
+adb push out/target/product/aosp/system/bin/surfaceflinger /system/bin/
 adb reboot
 adb shell setprop persist.sys.sf.demo.cast 1
 adb shell setprop persist.sys.sf.demo.cast.trace 1

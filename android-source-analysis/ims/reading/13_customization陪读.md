@@ -3,7 +3,7 @@
 > **对应专题**：[`ims/13_customization/InputManagerService深度定制实战.md`](../13_customization/InputManagerService深度定制实战.md)（十个职责面、Top10 案例、风险清单都在专题里；本文按「**先读 hook 点表格 → 再读一个完整案例 → 再对照 demo 代码 → 最后写自己的补丁**」四步带你落地）
 > **前置知识**：读过本系列 [`01_launch陪读.md`](01_launch陪读.md)~[`10_latency_perf陪读.md`](10_latency_perf陪读.md) 中至少 01/03/04；知道事件流 `InputReader → UnwantedInteractionBlocker → InputClassifier → InputDispatcher`；会看 `dumpsys input`；不要求写过 Native 代码。
 > **预计时长**：3-3.5 小时（Step 1 约 50 分钟，Step 2 约 45 分钟，Step 3 约 40 分钟，Step 4 约 60 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`，Android 13 / TP1A，含 MTK 定制）。行号均由 `ssh yb103 "grep -n / sed -n"` 实测；与专题不一致处见「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`，Android 13 / TP1A，含 MTK 定制）。行号均由 `ssh aosp-host "grep -n / sed -n"` 实测；与专题不一致处见「卡点清单」。
 
 **一句话先记住**：IMS 定制不是重写输入系统，而是在既有决策链上「**改判定条件、插入过滤阶段、调整时序、替换回调**」；选点的唯一标准是「在哪一段改代价最小、边界最清楚」，并且**必须带属性开关可回退**。
 
@@ -27,15 +27,15 @@
 ## Stage 1（第一步）：先读 hook 点表格——把需求落到事件流的某一段
 
 **打开**（先看装配与线程，再按面跳读）：
-- 管线装配：`Z:\yb103\frameworks\native\services\inputflinger\InputManager.cpp` 行 **56-89**；
-- 输入线程：`Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **63-70**；`.../dispatcher/InputDispatcher.cpp` 行 **612-619**；
-- 采集面：`Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **1533-1586**、**1760**、**1932**、**2400**；
-- 加工面：`Z:\yb103\frameworks\native\services\inputflinger\UnwantedInteractionBlocker.cpp` 行 **328-354**；
-- 策略面：`Z:\yb103\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **1216-1246**；`.../server/input/InputManagerService.java` 行 **2986-3004**；
+- 管线装配：`源码根目录\frameworks\native\services\inputflinger\InputManager.cpp` 行 **56-89**；
+- 输入线程：`源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **63-70**；`.../dispatcher/InputDispatcher.cpp` 行 **612-619**；
+- 采集面：`源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **1533-1586**、**1760**、**1932**、**2400**；
+- 加工面：`源码根目录\frameworks\native\services\inputflinger\UnwantedInteractionBlocker.cpp` 行 **328-354**；
+- 策略面：`源码根目录\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **1216-1246**；`.../server/input/InputManagerService.java` 行 **2986-3004**；
 - 分发面：`.../dispatcher/InputDispatcher.cpp` 行 **1006**、**4215-4239**、**5924-5945**；
-- 焦点面：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **324-329**、**358-379**、**458-464**；`WindowManagerService.java` 行 **6144**；
+- 焦点面：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **324-329**、**358-379**、**458-464**；`WindowManagerService.java` 行 **6144**；
 - ANR 面：`.../dispatcher/InputDispatcher.cpp` 行 **5849-5894**；`.../wm/AnrController.java` 行 **63-78**；
-- 通道面：`Z:\yb103\frameworks\base\core\jni\android_view_InputChannel.cpp` 行 **143-170**；
+- 通道面：`源码根目录\frameworks\base\core\jni\android_view_InputChannel.cpp` 行 **143-170**；
 - 时页面：`.../dispatcher/InputDispatcher.cpp` 行 **572-584**、**941-949**、**1060-1075**。
 
 **先看什么（带着问题）**：
@@ -74,9 +74,9 @@
 选它的原因：它同时覆盖「配置文件级」和「系统回调级」两种定制范式，且链路短、验证直观。对应专题案例 2。
 
 **打开**：
-- 映射主入口：`Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **985-1014**；
-- `.kl` 查表：`Z:\yb103\frameworks\native\libs\input\KeyLayoutMap.cpp` 行 **160-180**；
-- `.kcm` 查表与替换：`Z:\yb103\frameworks\native\libs\input\KeyCharacterMap.cpp` 行 **405-434**、**436-476**；
+- 映射主入口：`源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **985-1014**；
+- `.kl` 查表：`源码根目录\frameworks\native\libs\input\KeyLayoutMap.cpp` 行 **160-180**；
+- `.kcm` 查表与替换：`源码根目录\frameworks\native\libs\input\KeyCharacterMap.cpp` 行 **405-434**、**436-476**；
 - 系统层回调：`.../jni/com_android_server_input_InputManagerService.cpp` 行 **1216-1246**；`InputManagerService.java` 行 **3003-3004**；`PhoneWindowManager.java` 行 **3659**；
 - 生效入口：`InputManagerService.java` 行 **568-572**（`reloadKeyboardLayouts`）。
 
@@ -148,8 +148,8 @@
 ## Stage 4（第四步）：最后写自己的补丁——模板、开关、回归
 
 **打开**（以「触摸过滤」为例，换需求时按 Stage 1 表格换文件）：
-- `Z:\yb103\frameworks\native\services\inputflinger\UnwantedInteractionBlocker.cpp` 行 **328-354**；
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\mapper\TouchInputMapper.cpp` 行 **418-470**、**737-747**、**1236**；
+- `源码根目录\frameworks\native\services\inputflinger\UnwantedInteractionBlocker.cpp` 行 **328-354**；
+- `源码根目录\frameworks\native\services\inputflinger\reader\mapper\TouchInputMapper.cpp` 行 **418-470**、**737-747**、**1236**；
 - 参考 Demo：[`../demos/03_touch_filter/触摸过滤Demo.md`](../demos/03_touch_filter/触摸过滤Demo.md)、[`../demos/07_glove_mode/手套模式Demo.md`](../demos/07_glove_mode/手套模式Demo.md)。
 
 **写补丁的六步法**：

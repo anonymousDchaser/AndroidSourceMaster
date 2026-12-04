@@ -3,7 +3,7 @@
 > **对应专题**：[`ams/01_launch/AMS启动流程.md`](../01_launch/AMS启动流程.md)（原理、面试答案、模块关系都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `system_server` 是 Zygote fork 的第一个子进程；了解 Binder 服务的基本注册/获取；理解 `SystemService` 生命周期回调（onStart / onBootPhase）的概念。不需要预先掌握 AMS 内部实现。
 > **预计时长**：2-3 小时（Stage 1 约 30 分钟，Stage 2-5 各 30-45 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文所有行号均为在该基线上真实 Grep/Read 核实的结果；与专题正文个别行号相差 1 行时**以本文为准**（已在卡点清单说明）。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文所有行号均为在该基线上真实 Grep/Read 核实的结果；与专题正文个别行号相差 1 行时**以本文为准**（已在卡点清单说明）。
 
 **关键行号速查表**（读码时贴在旁边，防止迷路）：
 
@@ -24,7 +24,7 @@
 
 ## Stage 1：先鸟瞰——AMS 只是 SystemServer 启动的众多服务之一
 
-**打开**：`Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **664-1005**（`main` 664、`run` 777、`prepareMainLooper` 881、`createSystemContext` 903、`new SystemServiceManager` 913、三段式调用 972/975/978、`Looper.loop` 1004）。
+**打开**：`源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **664-1005**（`main` 664、`run` 777、`prepareMainLooper` 881、`createSystemContext` 903、`new SystemServiceManager` 913、三段式调用 972/975/978、`Looper.loop` 1004）。
 
 **先看什么（带着问题）**：只看方法调用，跳过所有 `if`/`try` 分支。问自己：AMS 是在哪一段被启动的？`Looper.loop()` 之后还会回到这里吗？
 
@@ -39,7 +39,7 @@
 
 ## Stage 2：ATMS 先、AMS 后——本版本架构最关键的一页纸
 
-**打开**：`Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **1159-1170**；接着打开 `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **2111-2151**（`Lifecycle` 全类）。
+**打开**：`源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **1159-1170**；接着打开 `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **2111-2151**（`Lifecycle` 全类）。
 
 **先看什么（带着问题）**：为什么先起 ATMS 再把 `atm` 传给 AMS？`Lifecycle` 为什么要用一个 static 字段中转？`SystemServiceManager` 只能反射调用哪个构造函数？
 
@@ -57,7 +57,7 @@
 
 ## Stage 3：构造方法——AMS 是一张「子系统装配清单」
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **2400-2510**（构造函数 `(Context systemContext, ActivityTaskManagerService atm)`）。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **2400-2510**（构造函数 `(Context systemContext, ActivityTaskManagerService atm)`）。
 
 **先看什么（带着问题）**：AMS 本体到底干不干活？它创建了哪些子系统对象？哪两处是「拿别人的句柄」而不是 new 自己的东西？
 
@@ -74,9 +74,9 @@
 ## Stage 4：两条发布通道——`start()` 与 `setSystemProcess()`
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **2539-2550**（`private void start()`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **2539-2550**（`private void start()`）；
 - 同文件 行 **1885-1921**（`setSystemProcess()`）；
-- `Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **1327**（调用点）。
+- `源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **1327**（调用点）。
 
 **先看什么（带着问题）**：为什么 `start()` 里不注册 AMS 本体？`ServiceManager.addService("activity", this)` 和 `LocalServices.addService(ActivityManagerInternal.class, mInternal)` 分别给谁用？
 
@@ -92,7 +92,7 @@
 
 ## Stage 5：收尾——`systemReady()` 与第一个应用进程
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **8219-8345**（重点跳看 8245-8251、8290、8324-8327、8344）；调用点在 `SystemServer.java` 行 **2883**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **8219-8345**（重点跳看 8245-8251、8290、8324-8327、8344）；调用点在 `SystemServer.java` 行 **2883**。
 
 **先看什么（带着问题）**：`mSystemReady` 和 `mProcessesReady` 为什么要两个标志？Launcher 为什么不能更早启动？Home 启动是否无条件？
 

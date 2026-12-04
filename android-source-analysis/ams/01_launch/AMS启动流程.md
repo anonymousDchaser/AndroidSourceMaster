@@ -1,6 +1,6 @@
 # AMS 启动流程（功能①）
 
-> 源码基线：`Z:\yb103\`
+> 源码基线：AOSP 源码根目录
 > 核心文件：
 > - `frameworks/base/services/java/com/android/server/SystemServer.java`
 > - `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`
@@ -502,7 +502,7 @@ AMS 启动流程的坑在于：**它横跨两个文件、四个时间点，且�
 
 #### 第 1 步：SystemServer 的三段式
 
-- **读什么**：`Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 777-1005（`run()` 方法），**只看方法调用，跳过所有 if/try**
+- **读什么**：`源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 777-1005（`run()` 方法），**只看方法调用，跳过所有 if/try**
 - **为什么读**：先建立「AMS 只是 SystemServer 启动的众多服务之一」这个坐标系。很多人一上来就扎进 AMS，结果不知道它在整个开机流程的什么位置。
 - **答案要点**（带着结论去对照）：
   1. `Looper.prepareMainLooper()`（行 881）→ `createSystemContext()`（行 903）→ `new SystemServiceManager(...)`（行 913）是准备工作。
@@ -699,7 +699,7 @@ adb shell getprop sys.boot_completed
 adb shell getprop service.bootanim.exit
 ```
 
-### 8.3 版本差异（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异（本基线现状）
 
 - **Home 启动被 config 门控。** 本基线 `mAtmInternal.startHomeOnAllDisplays`（`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java` 行 8327）被 `config_startHomeFirstOnBoot` 判断包裹（行 8323 至 8329），并非无条件调用。第 6 章按主链路简述，实际行为以该配置为准。
 - **WMS 的开机动画退出路径被整段注释。** 标准 AOSP 在 `WindowManagerService.performEnableScreen`（`frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java` 行 3795）里设置 `service.bootanim.exit` 并给 SurfaceFlinger 发 `BOOT_FINISHED`，但本基线该段被注释掉（行 3833 至 3859），改由 `ActivityRecord.onWindowsDrawn`（行 6487 至 6488）承担，且带有 `FallbackHome` 过滤。排查开机动画问题时必须认准这条厂商定制路径，照搬 AOSP 结论会误判。

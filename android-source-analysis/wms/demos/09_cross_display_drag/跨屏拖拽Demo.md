@@ -1,8 +1,8 @@
 # WMS Demo 09：跨屏拖拽（深度版，完整可照抄）
 
 > 对应专题：`wms/09_drag_accessibility` ｜ 机制基础：`wms/02`、`wms/03`，以及 InputDispatcher 的按屏触摸状态机
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + CVIAUTO 车机定制分支；行号均来自本基线真实 grep/sed）
-> 核心文件：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DragDropController.java`、`DragState.java`、`DragInputEventReceiver.java`、`WindowManagerInternal.java`、`Session.java`、`WindowState.java`、`DisplayContent.java`、`RootWindowContainer.java`，以及 `frameworks/base/core/java/android/view/View.java`、`MotionEvent.java`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
+> 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DragDropController.java`、`DragState.java`、`DragInputEventReceiver.java`、`WindowManagerInternal.java`、`Session.java`、`WindowState.java`、`DisplayContent.java`、`RootWindowContainer.java`，以及 `frameworks/base/core/java/android/view/View.java`、`MotionEvent.java`
 > 一句话摘要：AOSP 的拖拽是 **一个 DragState 绑定一个 DisplayContent + 一个 displayId 在构造时写死的输入通道 + 一个挂在发起屏 overlay 上的影子层**。跨屏不是“把坐标改大”，而是把这三样一起换归属，并且在 InputDispatcher 的按屏触摸状态机里保住这条手势。
 
 ---
@@ -630,14 +630,14 @@ public final class CrossDragActivity extends Activity {
 | `.../server/wm/DragInputEventReceiver.java` | 修改 | 透传 `getDisplayId` |
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 mmma packages/apps/CrossDragDemo -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 
 adb shell setprop persist.sys.wms.demo.crossdrag.enable 1

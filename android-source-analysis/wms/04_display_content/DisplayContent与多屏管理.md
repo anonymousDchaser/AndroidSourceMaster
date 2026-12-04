@@ -1,6 +1,6 @@
 # DisplayContent 与多屏管理（功能④）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java`、`DisplayArea.java`、`DisplayAreaPolicyBuilder.java`、`RootWindowContainer.java`、`frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`
 > 所有行号来自真实 Grep/Read；未核实处按方法级描述并在第 6 章标注。
 
@@ -650,7 +650,7 @@ adb shell settings put system accelerometer_rotation 0 && adb shell settings put
 adb shell dumpsys SurfaceFlinger --list         # 与主屏根 Surface 行1147 对照
 ```
 
-### 8.3 版本差异（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异（本基线现状）
 
 - **事件通道是 `DisplayManager.DisplayListener`**：RWC 行 170 实现、行 1311 注册；到 WMS 未用 `DisplayTransactionListener`（该接口在 `DisplayManagerService.java` 行 766 用于 `performTraversal` 同步）。
 - **厂商定制字段**：DisplayContent 含 `mDwpcHelper`（行 2749）、`mContentRecorder`（行 315）等，首次阅读可跳过。

@@ -3,7 +3,7 @@
 > **对应专题**：[`ams/02_activity_lifecycle/Activity生命周期管理.md`](../02_activity_lifecycle/Activity生命周期管理.md)（原理、Top10 面试题、模块关系图都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 Activity 的 `onCreate/onStart/onResume/onPause/onStop/onDestroy` 回调；了解 Binder 跨进程调用与 Handler 消息机制。**不需要**预先了解 ClientTransaction。
 > **预计时长**：3-4 小时（Stage 1 约 30 分钟，Stage 2-4 各 45 分钟，Stage 5 约 40 分钟，Stage 6 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。所有行号均为真实 Grep/Read 核实；本专题的 ATMS 相关行号与专题正文有偏移（ATMS 行 1232/4808 而非 1223/4760），**以本文为准**，原因见卡点清单。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。所有行号均为真实 Grep/Read 核实；本专题的 ATMS 相关行号与专题正文有偏移（ATMS 行 1232/4808 而非 1223/4760），**以本文为准**，原因见卡点清单。
 
 **一句话坐标**：本版本 Activity 栈管理已完全迁出 AMS，落到 `com.android.server.wm` 包；服务端把一次切换打包成 **ClientTransaction** 下发，客户端 `TransactionExecutor` 用状态机补齐中间态。读码时心中始终画两条边界：**服务端/客户端**、**AMS/ATMS**。
 
@@ -11,7 +11,7 @@
 
 ## Stage 1：鸟瞰——先确认「谁管什么」并建立旧名→新名映射
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **3184-3197**（`startActivity` 转发壳）；再用文件列表确认 `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\` 下的类名；打开 `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\TaskFragment.java` 行 **1118**（`resumeTopActivity`）、**1552**（`startPausing`）、**1593**（日志串）、`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java` 行 **420/432/436**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **3184-3197**（`startActivity` 转发壳）；再用文件列表确认 `源码根目录\frameworks\base\services\core\java\com\android\server\wm\` 下的类名；打开 `源码根目录\frameworks\base\services\core\java\com\android\server\wm\TaskFragment.java` 行 **1118**（`resumeTopActivity`）、**1552**（`startPausing`）、**1593**（日志串）、`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java` 行 **420/432/436**。
 
 **先看什么（带着问题）**：为什么在 `am/` 包里怎么也找不到 `ActivityStack`？`startPausingLocked` 这个名字真的存在吗？
 
@@ -28,9 +28,9 @@
 ## Stage 2：客户端三跳——为什么 Hook Instrumentation 能拦截所有启动
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\app\Activity.java` 行 **5485-5497**；
-- `Z:\yb103\frameworks\base\core\java\android\app\Instrumentation.java` 行 **1765-1805**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **1232-1255**。
+- `源码根目录\frameworks\base\core\java\android\app\Activity.java` 行 **5485-5497**；
+- `源码根目录\frameworks\base\core\java\android\app\Instrumentation.java` 行 **1765-1805**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **1232-1255**。
 
 **先看什么（带着问题）**：`startActivity` 的所有重载最终汇聚到哪一行？`Instrumentation` 里的 `mActivityMonitors` 循环为什么是插件化的拦截点？Binder 连的是 `"activity"` 还是 `"activity_task"`？
 
@@ -46,7 +46,7 @@
 
 ## Stage 3：服务端决策中枢——ActivityStarter 的三层递进
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityStarter.java` 行 **648-702**（`execute`）、**1637-1673**（`startActivityUnchecked`）、**1777-1855 + 1935**（`startActivityInner`）；辅助看 `setInitialState` 行 2404、`computeLaunchingTaskFlags` 行 2564、`getReusableTask` 行 2683。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityStarter.java` 行 **648-702**（`execute`）、**1637-1673**（`startActivityUnchecked`）、**1777-1855 + 1935**（`startActivityInner`）；辅助看 `setInitialState` 行 2404、`computeLaunchingTaskFlags` 行 2564、`getReusableTask` 行 2683。
 
 **先看什么（带着问题）**：哪一层做权限校验？哪一层算 launchMode 与任务复用？`newTask` 的判据是哪一行？
 
@@ -63,9 +63,9 @@
 ## Stage 4：分流与事务组装——冷/热启动的唯一分岔口
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskSupervisor.java` 行 **1039-1068**（`startSpecificActivity`）、**902-929**（事务组装）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **4808-4824**（`startProcessAsync`）；
-- `Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 **7622-7632**（`attach`）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskSupervisor.java` 行 **1039-1068**（`startSpecificActivity`）、**902-929**（事务组装）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **4808-4824**（`startProcessAsync`）；
+- `源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 **7622-7632**（`attach`）。
 
 **先看什么（带着问题）**：`hasThread()` 意味着什么？`LaunchActivityItem` 是回调项还是终态项？为什么 `startProcessAsync` 要用 Handler 异步？
 
@@ -82,10 +82,10 @@
 ## Stage 5：客户端状态机——一个 ResumeActivityItem 怎么走完 onCreate/onStart/onResume
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\app\servertransaction\TransactionExecutor.java` 行 **69-100**（`execute`）、**104-149**（`executeCallbacks`）、**152-204**（`executeLifecycleState`/`cycleToPath`）、**205-249**（`performLifecycleSequence`）；
-- `Z:\yb103\frameworks\base\core\java\android\app\servertransaction\TransactionExecutorHelper.java` 行 **64-117**（`getLifecyclePath`）；
-- `Z:\yb103\frameworks\base\core\java\android\app\servertransaction\ActivityLifecycleItem.java` 行 **45-51**；
-- `Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 **2095**、**2339-2347**。
+- `源码根目录\frameworks\base\core\java\android\app\servertransaction\TransactionExecutor.java` 行 **69-100**（`execute`）、**104-149**（`executeCallbacks`）、**152-204**（`executeLifecycleState`/`cycleToPath`）、**205-249**（`performLifecycleSequence`）；
+- `源码根目录\frameworks\base\core\java\android\app\servertransaction\TransactionExecutorHelper.java` 行 **64-117**（`getLifecyclePath`）；
+- `源码根目录\frameworks\base\core\java\android\app\servertransaction\ActivityLifecycleItem.java` 行 **45-51**；
+- `源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 **2095**、**2339-2347**。
 
 **先看什么（带着问题）**：状态是字符串还是整数？`onRestart` 在哪里被插进序列？两个硬编码特例是什么？为什么服务端只发一个终态项，客户端却走三个回调？
 
@@ -103,10 +103,10 @@
 ## Stage 6：回报、超时与验证——服务端怎么知道客户端做完了
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\app\servertransaction\PauseActivityItem.java` 行 **44-65**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityClientController.java` 行 **143-245**（`activityIdle`/`activityPaused`/`activityStopped`）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\TaskFragment.java` 行 **1201-1216**；
-- `Z:\yb103\frameworks\base\core\java\android\app\servertransaction\NewIntentItem.java` 行 **48**。
+- `源码根目录\frameworks\base\core\java\android\app\servertransaction\PauseActivityItem.java` 行 **44-65**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityClientController.java` 行 **143-245**（`activityIdle`/`activityPaused`/`activityStopped`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\TaskFragment.java` 行 **1201-1216**；
+- `源码根目录\frameworks\base\core\java\android\app\servertransaction\NewIntentItem.java` 行 **48**。
 
 **先看什么（带着问题）**：回报发生在 `execute` 还是 `postExecute`？为什么 A.onPause 没回来 B 就不能 resume？`onNewIntent` 之后什么时候才补 `onResume`？
 

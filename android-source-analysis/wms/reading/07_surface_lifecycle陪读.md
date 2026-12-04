@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/07_surface_lifecycle/窗口Surface生命周期与BLAST.md`](../07_surface_lifecycle/窗口Surface生命周期与BLAST.md)（Surface 生命周期原理、BLAST 设计动机、面试答案在专题里；本文只给读码路线与自测脚本）
 > **前置知识**：知道 `SurfaceControl` 是「图层句柄」、`Surface` 是「可绘制/可入队缓冲的接口」；知道 App 通过 `ViewRootImpl` 管理窗口；了解 Binder 单向/双向调用与 `SurfaceControl.Transaction` 的批量提交。BLAST 的 native 实现不要求预先掌握。
 > **预计时长**：3.5 小时（Stage 1-2 各 30 分钟，Stage 3-5 各 40 分钟，Stage 6 约 25 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自实际 `grep -n` / `sed`；与专题不一致处以本文为准。BLAST 的 Java 壳在 `frameworks/base/graphics/java/android/graphics/BLASTBufferQueue.java`。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自实际 `grep -n` / `sed`；与专题不一致处以本文为准。BLAST 的 Java 壳在 `frameworks/base/graphics/java/android/graphics/BLASTBufferQueue.java`。
 
 **关键行号速查表**：
 
@@ -26,7 +26,7 @@
 
 ## Stage 1：从 App 侧看——relayout 到底要什么
 
-**打开**：`Z:\yb103\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **8179-8290**。
+**打开**：`源码根目录\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **8179-8290**。
 
 **先看什么（带着问题）**：
 1. `relayoutWindow` 的入参里，哪些是「请求」，哪些是「回填」？
@@ -49,8 +49,8 @@
 ## Stage 2：Binder 代理与 WMS 主流程——SurfaceControl 在哪一行诞生
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **258-275**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **2333-2360**、行 **2500-2530**、行 **2743-2762**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **258-275**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **2333-2360**、行 **2500-2530**、行 **2743-2762**。
 
 **先看什么（带着问题）**：
 1. `Session.relayout` 自己做事吗？
@@ -72,7 +72,7 @@
 
 ## Stage 3：WindowStateAnimator.createSurfaceLocked——一个窗口的图层参数
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowStateAnimator.java` 行 **296-380**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowStateAnimator.java` 行 **296-380**。
 
 **先看什么（带着问题）**：
 1. 已经有 `mSurfaceController` 时会怎样？
@@ -94,7 +94,7 @@
 
 ## Stage 4：WindowSurfaceController——图层父子关系与 BLAST 开关
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowSurfaceController.java` 行 **79-110**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowSurfaceController.java` 行 **79-110**。
 
 **先看什么（带着问题）**：
 1. 新图层的 parent 是谁？为什么必须挂在窗口自己的 SurfaceControl 下？
@@ -117,8 +117,8 @@
 ## Stage 5：App 侧 BLASTBufferQueue——何时 update、何时重建
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **2177-2201**；
-- `Z:\yb103\frameworks\base\graphics\java\android\graphics\BLASTBufferQueue.java` 行 **27-75**、行 **127-129**、行 **177-179**。
+- `源码根目录\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **2177-2201**；
+- `源码根目录\frameworks\base\graphics\java\android\graphics\BLASTBufferQueue.java` 行 **27-75**、行 **127-129**、行 **177-179**。
 
 **先看什么（带着问题）**：
 1. 同一个 SurfaceControl 只是尺寸变了，会不会重建队列？

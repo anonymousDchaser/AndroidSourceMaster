@@ -88,7 +88,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <div class="wrap">
 <div id="content"></div>
-<div class="footer">源码基线 Z:\yb103\ · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
 </div>
 <script>
 var MD = __MD_JSON__;

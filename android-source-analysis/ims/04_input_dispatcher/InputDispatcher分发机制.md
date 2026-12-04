@@ -1,6 +1,6 @@
 # InputDispatcher 分发机制（功能 04）
 
-> 源码基线：`Z:\yb103\`
+> 源码基线：AOSP 源码根目录
 > 核心文件：`frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp`、
 > `frameworks/native/services/inputflinger/dispatcher/include/InputDispatcher.h`、
 > `frameworks/base/services/core/jni/com_android_server_input_InputManagerService.cpp`、

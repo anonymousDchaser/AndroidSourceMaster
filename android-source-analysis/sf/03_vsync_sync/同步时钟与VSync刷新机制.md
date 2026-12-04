@@ -1,6 +1,6 @@
 # 同步时钟与 VSync 刷新机制（功能 03）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/base/core/java/android/view/Choreographer.java`、`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`frameworks/native/services/surfaceflinger/Scheduler/EventThread.cpp`、`Scheduler/DispSyncSource.cpp`、`FrameTimeline/FrameTimeline.cpp`
 > 行号来自真实 Grep/Read；未核实细节以方法名级描述并标注边界。
 >
@@ -405,7 +405,7 @@ adb shell dumpsys SurfaceFlinger | grep -i "frame rate override"
 adb logcat -s SurfaceFlinger | grep -iE "vsync|refresh"
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **Scheduler 目录是 Android 11+ 演进**：`DispSync`/`EventThread` 从 SF 主体抽到 `Scheduler/` 子目录（已核实存在），VSync 调度与合成解耦。
 - **FrameRateOverrideMappings**：按窗口覆盖帧率的能力（`Scheduler/FrameRateOverrideMappings.cpp`），配合高刷/LTPO 面板。

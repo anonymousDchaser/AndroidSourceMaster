@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/09_injection_keymap/事件注入与按键映射.md`](../09_injection_keymap/事件注入与按键映射.md)（同步模式语义、鉴权设计、映射原理都在专题里；本文只负责「从 Java API 一路走到 Native 注入点，每一步打开哪个文件、看哪几行、怎么自测」）
 > **前置知识**：知道 `InputManager` 是 App 能拿到的输入门面；知道 Binder 代理与服务端的分工；了解 JNI 的基本调用形态；读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md) 更佳（知道 `enqueueInboundEventLocked`）。
 > **预计时长**：2.5-3 小时（Stage 1-2 各 25 分钟，Stage 3 约 20 分钟，Stage 4 约 40 分钟，Stage 5 约 35 分钟，Stage 6 约 35 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自 `ssh yb103 "grep -n / sed -n"` 实测；与专题不一致处见「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自 `ssh aosp-host "grep -n / sed -n"` 实测；与专题不一致处见「卡点清单」。
 
 **一句话先记住**：注入链路是「**Java 校验参数 → Binder 到 IMS 鉴权 → JNI 转对象 → `InputDispatcher::injectInputEvent` 构造 Entry、打 `INJECTED|TRUSTED`、过拦截、入队 → 按同步模式等待 `InjectionState`**」；按键映射是另一条链「`.kl` scanCode→keyCode，`.kcm` keyCode+metaState→字符」。
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 三种模式常量 | `frameworks/base/core/java/android/hardware/input/InputManager.java` | 225 / 235 / 244 |
 | Java 注入入口 | 同上 | 1140（三参）/ 1179（两参） |
@@ -33,7 +33,7 @@
 
 ## Stage 1：Java API——三种同步模式与客户端快速失败
 
-**打开**：`Z:\yb103\frameworks\base\core\java\android\hardware\input\InputManager.java` 行 **220-245**、**1139-1181**。
+**打开**：`源码根目录\frameworks\base\core\java\android\hardware\input\InputManager.java` 行 **220-245**、**1139-1181**。
 
 **先看什么（带着问题）**：
 1. 三个 `INJECT_INPUT_EVENT_MODE_*` 分别对应 AIDL 的哪个值？语义差别是什么？
@@ -55,7 +55,7 @@
 
 ## Stage 2：Binder 服务端——鉴权、30 秒超时与 TARGET_MISMATCH 回退
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **318-326**、**860-925**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **318-326**、**860-925**。
 
 **先看什么（带着问题）**：
 1. 服务端为什么还要再查一次 `INJECT_EVENTS`？`checkCallingPermission` 的第三个参数是什么？
@@ -79,7 +79,7 @@
 
 ## Stage 3：JNI 桥——把 Java 对象变成 Native 事件
 
-**打开**：`Z:\yb103\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **1696-1737**、**2333**。
+**打开**：`源码根目录\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **1696-1737**、**2333**。
 
 **先看什么（带着问题）**：
 1. `injectIntoUid` 这个布尔在 JNI 变成了什么类型？为什么不用 `-1` 表示无效？
@@ -101,7 +101,7 @@
 
 ## Stage 4：Native 执行体——打标记、过拦截、构造 Entry
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4215-4318**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4215-4318**。
 
 **先看什么（带着问题）**：
 1. 入口第一件事算的 `endTime` 是什么？后面哪些等待都靠它？
@@ -125,7 +125,7 @@
 
 ## Stage 5：入队与三种同步模式——谁在等、等什么、何时超时
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4369-4445**；`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InjectionState.cpp` 行 **21-40**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **4369-4445**；`源码根目录\frameworks\native\services\inputflinger\dispatcher\InjectionState.cpp` 行 **21-40**。
 
 **先看什么（带着问题）**：
 1. `InjectionState` 挂在哪个 entry 上？初始 `refCount`、`injectionResult`、`pendingForegroundDispatches` 各是多少？
@@ -152,10 +152,10 @@
 ## Stage 6：按键映射——`.kl` 管到 keyCode，`.kcm` 管到字符
 
 **打开**：
-- `Z:\yb103\frameworks\native\libs\input\KeyLayoutMap.cpp` 行 **160-180**；
-- `Z:\yb103\frameworks\native\libs\input\KeyCharacterMap.cpp` 行 **273-312**；
-- `Z:\yb103\frameworks\base\core\java\android\view\KeyCharacterMap.java` 行 **351-362**、**385-390**、**494-496**；
-- `Z:\yb103\frameworks\base\core\java\android\view\KeyEvent.java` 行 **92 / 105 / 107 / 165**。
+- `源码根目录\frameworks\native\libs\input\KeyLayoutMap.cpp` 行 **160-180**；
+- `源码根目录\frameworks\native\libs\input\KeyCharacterMap.cpp` 行 **273-312**；
+- `源码根目录\frameworks\base\core\java\android\view\KeyCharacterMap.java` 行 **351-362**、**385-390**、**494-496**；
+- `源码根目录\frameworks\base\core\java\android\view\KeyEvent.java` 行 **92 / 105 / 107 / 165**。
 
 **先看什么（带着问题）**：
 1. `.kl` 的 `mapKey` 输入输出分别是什么？查不到时返回什么？

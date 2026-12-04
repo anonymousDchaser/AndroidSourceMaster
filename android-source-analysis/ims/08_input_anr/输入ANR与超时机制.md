@@ -1,10 +1,10 @@
 # 输入ANR与超时机制（功能 08）
 
-> **源码基线**：`Z:\yb103\`（本机真实 Android 源码树，含 MTK 平台定制）
+> **源码基线**：`源码根目录`（本机真实 Android 源码树，含 MTK 平台定制）
 >
 > **核心文件清单**
 >
-> | 作用 | 路径（相对 `Z:\yb103\`） |
+> | 作用 | 路径（相对 AOSP 源码根目录） |
 > | --- | --- |
 > | ANR 定时器容器 | `frameworks/native/services/inputflinger/dispatcher/AnrTracker.cpp` / `.h` |
 > | 超时判定与回调发起 | `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` |
@@ -87,7 +87,7 @@ flowchart TD
 
 ### 2.1 超时源头：5000 与倍率乘法
 
-`Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 84-101
+`源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 84-101
 
 ```cpp
 // 行 20-26：IInputConstants.aidl，未乘倍率的输入派发超时
@@ -124,7 +124,7 @@ constexpr std::chrono::milliseconds SLOW_INTERCEPTION_THRESHOLD = 50ms;    // �
 
 ### 2.2 时间戳写入：投递时刻 + 逐连接超时
 
-`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
+`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
 
 ```cpp
 // 行 3271-3276：startDispatchCycleLocked 投递前写时间戳
@@ -163,7 +163,7 @@ std::chrono::nanoseconds InputDispatcher::getDispatchingTimeoutLocked(
 
 ### 2.3 AnrTracker：O(1) 找下一个超时
 
-`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\AnrTracker.h`
+`源码根目录\frameworks\native\services\inputflinger\dispatcher\AnrTracker.h`
 
 ```cpp
 // 行 45-55：为什么用 multiset
@@ -177,7 +177,7 @@ private:
     std::multiset<std::pair<nsecs_t /*timeoutTime*/, sp<IBinder> /*connectionToken*/>> mAnrTimeouts;
 ```
 
-`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\AnrTracker.cpp`
+`源码根目录\frameworks\native\services\inputflinger\dispatcher\AnrTracker.cpp`
 
 ```cpp
 // 行 26-67：插入、删除、按 token 全删、取最早
@@ -227,7 +227,7 @@ const sp<IBinder>& AnrTracker::firstToken() const {
 
 ### 2.4 主循环判定：processAnrsLocked
 
-`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
+`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
 
 ```cpp
 // 行 648-663：dispatchOnce 把 ANR 检查并入唤醒时间
@@ -273,7 +273,7 @@ nsecs_t InputDispatcher::processAnrsLocked() {
 
 ### 2.5 分支一：连接无响应 onAnrLocked(connection)
 
-`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
+`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
 
 ```cpp
 // 行 5849-5882：连接超时的最终判定
@@ -318,7 +318,7 @@ sendWindowUnresponsiveCommandLocked(connectionToken, pid, std::move(reason));  /
 
 ### 2.6 分支二：无焦点窗口（独立计时器）
 
-`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
+`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`
 
 ```cpp
 // 行 1939-1956：发现「有焦点应用但无焦点窗口」时启动计时
@@ -364,7 +364,7 @@ void InputDispatcher::processNoFocusedWindowAnrLocked() {
 
 ### 2.7 Java 回传链：policy → AnrController → AMS
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java`
 
 ```java
 // 行 2923-2939：Native 回调进入 Java 的第一站
@@ -382,7 +382,7 @@ private void notifyWindowResponsive(IBinder token, int pid, boolean isPidValid) 
 }
 ```
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java`
 
 ```java
 // 行 45、97-111：WMS 侧接收者，只做转发
@@ -398,7 +398,7 @@ final class InputManagerCallback implements InputManagerService.WindowManagerCal
 }
 ```
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AnrController.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\AnrController.java`
 
 ```java
 // 行 43-47、63-78：职责与无焦点窗口归属
@@ -430,7 +430,7 @@ if (activity != null) { activity.inputDispatchingTimedOut(reason, pid); }       
 else { mService.mAmInternal.inputDispatchingTimedOut(pid, aboveSystem, reason); }    // 行 129
 ```
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
 
 ```java
 // 行 18003-18038：最终入口

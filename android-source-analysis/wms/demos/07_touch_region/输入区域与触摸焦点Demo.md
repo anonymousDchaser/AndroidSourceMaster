@@ -2,8 +2,8 @@
 
 > 对应专题：`wms/07` 输入区域与手势分发
 > 前置阅读：`wms/demos/02_focus_top`（按键焦点）、`wms/demos/01_global_watermark`（trusted overlay）
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + CVIAUTO 车机定制分支；行号均来自本基线真实 `grep`/`sed`）
-> 核心文件：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java`、`InputMonitor.java`、`InputWindowHandleWrapper.java`、`InputConfigAdapter.java`、`WindowManagerService.java`、`Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java`、`ViewTreeObserver.java`、`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`、`Z:\yb103\frameworks\native\services\surfaceflinger\Layer.cpp`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 `grep`/`sed`）
+> 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java`、`InputMonitor.java`、`InputWindowHandleWrapper.java`、`InputConfigAdapter.java`、`WindowManagerService.java`、`源码根目录\frameworks\base\core\java\android\view\WindowManager.java`、`ViewTreeObserver.java`、`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`、`源码根目录\frameworks\native\services\surfaceflinger\Layer.cpp`
 > 一句话摘要：**WMS 只负责「描述」窗口的可触摸区域，命中测试在 `InputDispatcher::findTouchedWindowAtLocked`**；区域由 `mTouchableInsets` 与 `isModal` 决定，坐标由 SF 从 surface 系换算到 display 系；`FLAG_NOT_TOUCH_MODAL` 根本不进 `inputConfig`，它改的是区域大小——这是「outside 收不到」「透明却点得到」的根源。
 
 ---
@@ -315,7 +315,7 @@ sequenceDiagram
     ID-->>APP: 送达 DOWN 与后续 MOVE UP
 ```
 
-本基线已有一段同类实现：`WindowState` 读 `persist.sys.cviauto.statusbar.click_exclude_area`（`left,top,right,bottom`，行 1255-1280），在 `getTouchableRegion` 末尾用 `Region.Op.DIFFERENCE` 抠掉（行 3856-3862）。**这是本篇的范式来源**：属性描述一块矩形、在 region 计算末端做集合运算、默认关闭。
+本基线已有一段同类实现：`WindowState` 读 `persist.sys.vendor.statusbar.click_exclude_area`（`left,top,right,bottom`，行 1255-1280），在 `getTouchableRegion` 末尾用 `Region.Op.DIFFERENCE` 抠掉（行 3856-3862）。**这是本篇的范式来源**：属性描述一块矩形、在 region 计算末端做集合运算、默认关闭。
 
 ---
 
@@ -587,7 +587,7 @@ button.getViewTreeObserver().addOnComputeInternalInsetsListener(listener);
 | 应用侧 | 可选 | `OnComputeInternalInsets` 形状热区 |
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m services -j32

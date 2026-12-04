@@ -2,7 +2,7 @@
 
 > 对应专题：`wms/` 窗口层级与叠加层
 > 协作专题：`sf/demos/01_watermark/全局水印完整Demo.md`（SurfaceFlinger 侧图层方案）
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/wm/WindowManagerService.java`、`.../wm/DisplayContent.java`、`.../wm/WindowState.java`、`.../wm/DisplayPolicy.java`、`.../wm/InputMonitor.java`、`.../policy/WindowManagerPolicy.java`、`.../wm/Watermark.java`、`core/java/android/view/WindowManager.java`
 > 一句话摘要：WMS 侧做水印有三条路——**独立系统窗口**（走 `addWindow` 与输入通道）、**Display Overlays 表面**（`DisplayContent.mOverlayLayer`，官方 `Watermark` 走这条）、**窗口 SurfaceControl 子层**（挂在 App 表面下）；三条路的层级、输入语义、多屏行为完全不同，选错一条就会出现「挡触摸、抢焦点、旋转时消失、副屏没有」四类事故。
 
@@ -607,7 +607,7 @@ Manifest 需要 `SYSTEM_ALERT_WINDOW` 与 `RECEIVE_BOOT_COMPLETED`，服务声�
 ### 6.2 方案 B
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m framework-services -j32

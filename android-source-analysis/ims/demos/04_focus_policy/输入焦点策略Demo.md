@@ -1,7 +1,7 @@
 # Demo 04：输入焦点策略（深度版，完整可照抄）
 
 > 对应专题：`ims/04_input_dispatcher`、`wms/` 焦点与层级 ｜ 前置：`wms/demos/02_focus_top`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`.../wm/DisplayContent.java`、`.../wm/InputMonitor.java`、`.../wm/WindowState.java`、`.../wm/WindowManagerService.java`、`.../wm/InputWindowHandleWrapper.java`、`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`.../FocusResolver.cpp`、`.../Connection.h`
 > 一句话摘要：**按键焦点是一条「WMS 提名 → 事务下发 → native 复核 → 命中投递」的四段链**；`DisplayContent.mCurrentFocus` 只是第一段，`FocusResolver.isTokenFocusable` 才是最终裁决者。想让某个窗口「永远持有焦点」，必须同时过 WMS 与 native 两道门。
 
@@ -600,7 +600,7 @@ mode 3 的风险必须写清楚：**它把 native 的安全校验对指定窗口
 ## 六、集成与编译
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m services -j16            # ImsDemoFocusLock + DisplayContent + InputMonitor + WMS

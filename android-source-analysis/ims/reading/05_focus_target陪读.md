@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/05_focus_target/焦点与窗口目标选择.md`](../05_focus_target/焦点与窗口目标选择.md)（原理、面试答案、模块关系都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md)，知道 `dispatchOnce` 如何取出 `mPendingEvent`；知道 `InputWindowInfo` 描述一个窗口「能不能收、收在哪」；知道 `InputTarget` 是「这一颗事件发给谁」的载体。不要求先读懂 `FocusResolver`。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 35 分钟，Stage 5 约 40 分钟，Stage 6 约 35 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。全部行号由 `ssh yb103 "grep -n / sed -n"` 在本基线实测；与专题不一致处集中在文末「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。全部行号由 `ssh aosp-host "grep -n / sed -n"` 在本基线实测；与专题不一致处集中在文末「卡点清单」。
 
 **一句话先记住**：**按键焦点是一个 token（WMS 提名、native `FocusResolver` 裁决），触摸焦点是一次手势的 `TouchState`（native 独占决定）；两者共用同一张 per-display 的 Z 序窗口表，但按键完全不看坐标，触摸完全不看 token 焦点。**
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 按键/触摸分叉 | `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` | 1680 / 1698 / 1707-1713 |
 | 按键选目标 | 同上 | 1915 / 1921 / 1944-1965 |
@@ -31,7 +31,7 @@
 
 ## Stage 1：先看分叉——同一颗事件为什么走两条路
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1680-1718**（`dispatchMotionLocked`）、行 **1518 起**（`dispatchKeyLocked`）。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1680-1718**（`dispatchMotionLocked`）、行 **1518 起**（`dispatchKeyLocked`）。
 
 **先看什么（带着问题）**：
 1. 分叉判据是「事件类型」还是「事件源」？行 1698 取的是哪个宏？
@@ -55,8 +55,8 @@
 
 ## Stage 2：窗口表从哪来——Java 写 Surface，native 监听
 
-**打开（写入端，Java）**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **319-328**、**358**、**644-651**。
-**打开（消费端，C++）**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **590**、**6364-6387**、**4714-4776**、**4694-4706**。
+**打开（写入端，Java）**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **319-328**、**358**、**644-651**。
+**打开（消费端，C++）**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **590**、**6364-6387**、**4714-4776**、**4694-4706**。
 
 **先看什么（带着问题）**：
 1. `InputMonitor` 是直接把窗口列表调给 dispatcher 吗？行 650 写到了哪里？
@@ -82,7 +82,7 @@
 
 ## Stage 3：按键焦点——`FocusResolver` 只认 token
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\FocusResolver.cpp` 行 **41-53**、**57-90**、**92-140**、**141-173**、**175-189**；`FocusResolver.h` 行 **75-106**；`InputDispatcher.cpp` 行 **4605-4608**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\FocusResolver.cpp` 行 **41-53**、**57-90**、**92-140**、**141-173**、**175-189**；`FocusResolver.h` 行 **75-106**；`InputDispatcher.cpp` 行 **4605-4608**。
 
 **先看什么（带着问题）**：
 1. `getFocusedWindowToken`（41）返回的是什么类型？为什么不是窗口对象？
@@ -108,7 +108,7 @@
 
 ## Stage 4：触摸命中——touchable region 怎么被查
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **475-493**（`windowAcceptsTouchAt`）、行 **1107-1134**（`findTouchedWindowAtLocked`）；`InputDispatcher.h` 行 **369-370**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **475-493**（`windowAcceptsTouchAt`）、行 **1107-1134**（`findTouchedWindowAtLocked`）；`InputDispatcher.h` 行 **369-370**。
 
 **先看什么（带着问题）**：
 1. 四个过滤条件的先后顺序是什么？为什么这么排？
@@ -136,7 +136,7 @@
 
 ## Stage 5：触摸焦点——`TouchState` 才是「这次手势发给谁」
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\TouchState.h` 行 **31-58**、`TouchedWindow.h` 行 **29-33**；`InputDispatcher.cpp` 行 **2036-2135**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\TouchState.h` 行 **31-58**、`TouchedWindow.h` 行 **29-33**；`InputDispatcher.cpp` 行 **2036-2135**。
 
 **先看什么（带着问题）**：
 1. 为什么先把 `mTouchStatesByDisplay[displayId]` 拷进 `tempTouchState`，而不是原地改？
@@ -162,7 +162,7 @@
 
 ## Stage 6：按键目标与「善后」——`InputState` 为什么要合成 CANCEL
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1915-2000**、**6280-6293**；`InputState.cpp` 行 **31 / 45 / 95 / 272**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1915-2000**、**6280-6293**；`InputState.cpp` 行 **31 / 45 / 95 / 272**。
 
 **先看什么（带着问题）**：
 1. 「有焦点应用、无焦点窗口」时，按键是立刻丢还是等？等多久？

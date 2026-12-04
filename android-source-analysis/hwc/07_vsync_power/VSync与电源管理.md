@@ -1,7 +1,7 @@
 # VSync 与电源管理（功能 07）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `nl -ba` 加 `sed` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `nl -ba` 加 `sed` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`DisplayHardware/HWComposer.cpp`、`HWComposer.h`、`HWC2.cpp`、`HWC2.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`PowerAdvisor.h`、`PowerAdvisor.cpp`；SF 侧 `SurfaceFlinger.cpp`、`SurfaceFlinger.h`、`DisplayDevice.cpp`；调度侧 `Scheduler/Scheduler.cpp`、`VSyncTracker.h`、`VSyncDispatch.h`、`DispSyncSource.cpp`。
 > 一句话摘要：**HWC 是 VSync 的唯一硬件源头**——Panel 产生硬件 VSync，Composer HAL 经 `IComposerCallback.onVsync` 上报时间戳，`HWComposer::onVsync` 只做去重，`Scheduler::addResyncSample` 喂给 `VSyncTracker` 与 `VSyncDispatch`，SF 全程只是消费者；`setVsyncEnabled` 是 SF 请求 HWC 开合硬件 VSync 的开关，`setPowerMode` 四态与 `setActiveConfigWithConstraints` 帧率切换都落到 HWC，`PowerAdvisor` 再把合成耗时回灌 ADPF。
 
@@ -636,7 +636,7 @@ adb shell dumpsys SurfaceFlinger | grep -iE "refresh rate|vsync|power mode|HWC"
 
 对应源码：`SurfaceFlinger.cpp:5916`、`:791`、`HWComposer.cpp:169`、`:392`、`:581`。
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **回调带周期是 2.4 之后能力**：HIDL 轨 `HidlComposerHal.cpp:72-89` 用 `mVsyncSwitchingSupported` 区分 `onVsync` 与 `onVsync_2_4`；AIDL 轨 `AidlComposerHal.cpp:186-189` 直接把 `in_vsyncPeriodNanos` 转成 `uint32_t`。
 - **SF 侧入口已收敛**：`HWComposer::onVsync`（`HWComposer.cpp:152`）只做去重与校验，不再有旧资料里的 DispSync 直接驱动；建模全在 `Scheduler/`。

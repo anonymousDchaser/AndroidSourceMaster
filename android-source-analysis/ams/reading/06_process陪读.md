@@ -3,17 +3,17 @@
 > **对应专题**：[`ams/06_process/进程管理.md`](../06_process/进程管理.md)（设计动机、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：`ProcessRecord` 是 AMS 侧的进程记账对象；Binder `linkToDeath` 的基本概念；AMS 持有 `mService` 全局锁与 `mProcLock`。
 > **预计时长**：约 70–90 分钟（6 个 Stage，Stage 4 与 Stage 5 建议连读）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；所有行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；所有行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：认清入口与记录对象 → 读 `startProcessLocked` 的同步/异步分支 → 到 Zygote 的边界 → pid 回填与超时兜底 → attach 收口 → Binder 死亡回调清理。
 
 ---
 
 ## Stage 1：鸟瞰——入口收敛与记账对象
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 801、2890-2901
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessRecord.java` 行 328-376
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\HostingRecord.java` 行 59-72
-- **打开 4**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 4290；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\BroadcastQueue.java` 行 1901
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 801、2890-2901
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessRecord.java` 行 328-376
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\HostingRecord.java` 行 59-72
+- **打开 4**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 4290；`源码根目录\frameworks\base\services\core\java\com\android\server\am\BroadcastQueue.java` 行 1901
 
 **先看什么（带着问题）**：
 1. AMS 自己 fork 进程吗？`mProcessList` 字段在哪一行？
@@ -35,7 +35,7 @@
 
 ## Stage 2：统一入口——同步 / 异步 fork 的分岔
 
-- **打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 1917-1970，接着行 1977-1985
+- **打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 1917-1970，接着行 1977-1985
 
 **先看什么（带着问题）**：
 1. `startSeq` 在哪里自增、挂进哪张表？为什么需要它？
@@ -56,9 +56,9 @@
 
 ## Stage 3：边界——进程参数如何交给 Zygote
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 2201-2215、2307
-- **打开 2**：`Z:\yb103\frameworks\base\core\java\android\os\Process.java` 行 662、719
-- **打开 3**：`Z:\yb103\frameworks\base\core\java\android\os\ZygoteProcess.java` 行 377、454、497-510
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 2201-2215、2307
+- **打开 2**：`源码根目录\frameworks\base\core\java\android\os\Process.java` 行 662、719
+- **打开 3**：`源码根目录\frameworks\base\core\java\android\os\ZygoteProcess.java` 行 377、454、497-510
 
 **先看什么（带着问题）**：
 1. `startProcess` 组装了哪些参数？哪一行切换 app zygote？
@@ -78,9 +78,9 @@
 
 ## Stage 4：pid 回填、mPidsSelfLocked 与超时兜底
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 2568-2662
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 944、965、517、526、1762、4677
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UidRecord.java` 行 39、45、75、81
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 2568-2662
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 944、965、517、526、1762、4677
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\UidRecord.java` 行 39、45、75、81
 
 **先看什么（带着问题）**：
 1. pid 在哪一行写回 `ProcessRecord`？写回前有哪些合法性校验？
@@ -103,7 +103,7 @@
 
 ## Stage 5：attach 收口——认领、绑定、补投组件
 
-- **打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 4766-4879、4992、5008、5061、5071、5119
+- **打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 4766-4879、4992、5008、5061、5071、5119
 
 **先看什么（带着问题）**：
 1. `attachApplicationLocked` 凭什么认领这个 pid？发现 pid 被别人占用时怎么处理？
@@ -126,9 +126,9 @@
 
 ## Stage 6：死亡链——Binder 回调到清理与降级判定
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1479-1503、3368-3423、3305-3319
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppErrors.java` 行 887-889、986、928-932
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 183、185-186、493、502、510
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1479-1503、3368-3423、3305-3319
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppErrors.java` 行 887-889、986、928-932
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 183、185-186、493、502、510
 
 **先看什么（带着问题）**：
 1. 死亡感知靠轮询还是回调？回调入口在哪几行？

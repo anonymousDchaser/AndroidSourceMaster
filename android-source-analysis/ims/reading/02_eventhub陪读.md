@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/02_eventhub/EventHub与输入设备节点.md`](../02_eventhub/EventHub与输入设备节点.md)（设计动机、面试答案、模块关系在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：会读 C++11 的 `std::unique_ptr`/lambda；知道 `epoll`/`inotify`/`pipe` 是 Linux 的等待与通知接口；知道 evdev 的 `struct input_event` 有 `type/code/value/time` 四个关键字段。**不需要**了解内核 input 子系统内部实现。
 > **预计时长**：2 小时（Stage 1-2 各 20 分钟，Stage 3-5 各 30 分钟，Stage 6 约 15 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文行号全部在本基线实地核出；专题正文个别行号有 1-5 行偏差（如 `readNotifyLocked`），以本文为准。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文行号全部在本基线实地核出；专题正文个别行号有 1-5 行偏差（如 `readNotifyLocked`），以本文为准。
 
 **一句话先记住**：**EventHub 不是线程、不是服务，它只是 `InputReader` 手里的一个「被动数据源」**：只有 reader 调 `getEvents()` 时它才干活，内部会阻塞在 `epoll_wait`，所以必须有唤醒管道把它踹醒。
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | `RawEvent` 定义 | `frameworks/native/services/inputflinger/reader/include/EventHub.h` | 54-64（`when` 56、`readTime` 59） |
 | 合成事件常量 | 同上 | 232 / 234 / 237 / 239 |
@@ -34,8 +34,8 @@
 ## Stage 1：先认「数据契约」和「三个 fd」，再看代码
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\include\EventHub.h` 行 **52-64**、**229-240**、**715-722**；
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **675-736**。
+- `源码根目录\frameworks\native\services\inputflinger\reader\include\EventHub.h` 行 **52-64**、**229-240**、**715-722**；
+- `源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **675-736**。
 
 **先看什么（带着问题）**：
 1. `RawEvent` 有几个字段？`when` 与 `readTime` 谁来自内核？
@@ -59,7 +59,7 @@
 
 ## Stage 2：`getEvents` 的前半段——合成事件优先于真实事件
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **1533-1618**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **1533-1618**。
 
 **先看什么（带着问题）**：
 1. 函数签名是什么？返回类型是什么？（别背网文，现场看。）
@@ -83,7 +83,7 @@
 
 ## Stage 3：epoll 分派——三类 fd 与一次批量转换
 
-**打开**：`Z:\yb103\` 的 `EventHub.cpp` 行 **1620-1745**、**1750-1770**。
+**打开**：`源码根目录` 的 `EventHub.cpp` 行 **1620-1745**、**1750-1770**。
 
 **先看什么（带着问题）**：
 1. `mPendingEventItems` 里的 fd 分几种？各自的处理动作是什么？
@@ -107,7 +107,7 @@
 
 ## Stage 4：设备识别——内核能力位如何变成 Android 设备类别
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **1932-2077**、**1850-1860**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **1932-2077**、**1850-1860**。
 
 **先看什么（带着问题）**：
 1. 打开设备用了哪些 flag？为什么必须 `O_NONBLOCK`？
@@ -131,7 +131,7 @@
 
 ## Stage 5：热插拔与唤醒——两条「打断阻塞」的路
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **2424-2470**、**1726-1745**、**1800-1811**、**1750-1770**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **2424-2470**、**1726-1745**、**1800-1811**、**1750-1770**。
 
 **先看什么（带着问题）**：
 1. `readNotifyLocked` 怎么区分监听的是 `/dev/input` 还是 `/dev`？

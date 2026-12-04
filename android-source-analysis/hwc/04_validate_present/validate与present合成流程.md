@@ -1,7 +1,7 @@
 # validate 与 present 合成流程（功能 04）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `awk` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `awk` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`DisplayHardware/HWComposer.cpp`、`HWComposer.h`、`HWC2.cpp`、`HWC2.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`Hal.h`；合成主链 `CompositionEngine/src/Output.cpp`、`CompositionEngine/src/Display.cpp`、`CompositionEngine/src/CompositionEngine.cpp`、`SurfaceFlinger.cpp`；契约 `hardware/interfaces/graphics/composer/2.1/IComposerClient.hal`。
 > 一句话摘要：`HWC2::Display` 用 `validate`、`acceptChanges`、`present` 把「协商 → 接受变更并重新验证 → 上屏」三段式落到 `Hwc2::Composer`；本基线 SF 侧入口已迁移为 `getDeviceCompositionChanges` 与 `presentAndGetReleaseFences`，一帧内命令缓冲在 validate 时刷出一次、present 时再刷一次，快路径用 `presentOrValidate` 合并并靠显式 `executeCommands` 补刷。
 
@@ -584,7 +584,7 @@ adb shell dumpsys SurfaceFlinger --timestats
 
 - `getChangedCompositionTypes: invalid layer` 对应 `HWC2.cpp:183`，出现即说明 HAL 回了 SF 侧不认识的 layerId；`error posting framebuffer` 对应 `FramebufferSurface.cpp:170`，是 client target 设置失败落点。
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **入口改名**：SF 侧收敛为 `getDeviceCompositionChanges`（`HWComposer.cpp:407`），返回 `std::optional<DeviceRequestedChanges>`（`HWComposer.h:78-91`）而非布尔值；老资料里的 `HWComposer::validateDisplay` 不成立。
 - **doComposition 已拆**：`SurfaceFlinger.cpp:2727` → `CompositionEngine.cpp:91` → `Output.cpp:464`，且新增 `canPredictCompositionStrategy`（`Output.cpp:485`）与 `prepareFrameAsync`（`:1072`）并行优化。

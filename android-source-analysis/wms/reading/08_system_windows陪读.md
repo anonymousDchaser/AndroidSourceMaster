@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/08_system_windows/系统窗口壁纸与窗口策略.md`](../08_system_windows/系统窗口壁纸与窗口策略.md)（策略接口、权限模型、层级演算在专题里；本文给读码路线与核对脚本）
 > **前置知识**：知道 `WindowManager.LayoutParams.type` 决定窗口类别；知道 `WindowToken` 是「同一应用/同一类窗口的令牌」；了解 `PhoneWindowManager` 是 `WindowManagerPolicy` 的手机实现。不需要读过 DisplayPolicy。
 > **预计时长**：3 小时（Stage 1-2 各 30 分钟，Stage 3-4 各 40 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自实际 `grep -n` / `sed`。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自实际 `grep -n` / `sed`。
 
 **关键行号速查表**：
 
@@ -27,8 +27,8 @@
 ## Stage 1：先建坐标系——系统窗口的 type 家族
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java` 行 **1284-1610**；
-- `Z:\yb103\frameworks\base\core\java\android\view\WindowManagerPolicyConstants.java` 行 **185-255**。
+- `源码根目录\frameworks\base\core\java\android\view\WindowManager.java` 行 **1284-1610**；
+- `源码根目录\frameworks\base\core\java\android\view\WindowManagerPolicyConstants.java` 行 **185-255**。
 
 **先看什么（带着问题）**：
 1. 系统窗口的 type 区间是多少？应用窗口、子窗口的区间呢？
@@ -51,8 +51,8 @@
 ## Stage 2：权限裁决——checkAddPermission 到底查什么
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1480-1500**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\policy\PhoneWindowManager.java` 行 **2517-2600**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1480-1500**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\policy\PhoneWindowManager.java` 行 **2517-2600**。
 
 **先看什么（带着问题）**：
 1. WMS 自己判断权限吗？它把这件事交给谁？
@@ -75,9 +75,9 @@
 ## Stage 3：层阶换算——从策略序号到真实 layer
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\policy\WindowManagerPolicy.java` 行 **500-618**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **1196-1216**；
-- `Z:\yb103\frameworks\base\core\java\android\view\WindowManagerPolicyConstants.java` 行 **219-252**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\policy\WindowManagerPolicy.java` 行 **500-618**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **1196-1216**；
+- `源码根目录\frameworks\base\core\java\android\view\WindowManagerPolicyConstants.java` 行 **219-252**。
 
 **先看什么（带着问题）**：
 1. `getWindowLayerFromTypeLw` 返回的是最终 layer 吗？
@@ -99,7 +99,7 @@
 
 ## Stage 4：状态栏与导航栏——DisplayPolicy 如何“认领”它们
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java` 行 **1139-1215**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java` 行 **1139-1215**。
 
 **先看什么（带着问题）**：
 1. WMS 靠什么把某个窗口认成状态栏/导航栏？靠包名还是 type？
@@ -122,8 +122,8 @@
 ## Stage 5：壁纸——为什么用 Token 管理，可见性由谁定
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WallpaperWindowToken.java` 行 **40-180**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WallpaperController.java` 行 **543-660**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WallpaperWindowToken.java` 行 **40-180**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WallpaperController.java` 行 **543-660**。
 
 **先看什么（带着问题）**：
 1. 壁纸为什么不是普通 `WindowState`，而要有 `WallpaperWindowToken`？

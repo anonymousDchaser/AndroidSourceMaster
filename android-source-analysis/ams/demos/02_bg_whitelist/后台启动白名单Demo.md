@@ -2,7 +2,7 @@
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 2
 > 机制基础：`ams/03` Service 启动、`ams/10` 后台限制
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
 > 核心文件：`services/core/java/com/android/server/wm/ActivityStarter.java`、`services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java`、`services/core/java/com/android/server/wm/BackgroundActivityStartCallback.java`、`services/core/java/com/android/server/wm/ActivityTaskManagerService.java`、`services/core/java/com/android/server/am/ActivityManagerService.java`、`services/core/java/com/android/server/am/ActiveServices.java`
 > 一句话摘要：后台启动不是「一个开关」，而是 **Activity 链（BAL）** 与 **Service 链（APP_START_MODE）** 两条独立判定，各自的 allowlist 完全不同；定制前先确认需求落在哪条链上，否则白名单加了也不生效。
 
@@ -621,10 +621,10 @@ public final class BackgroundStartPolicy {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 ```
 

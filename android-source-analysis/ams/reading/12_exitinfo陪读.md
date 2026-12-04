@@ -3,16 +3,16 @@
 > **对应专题**：[`ams/12_exitinfo/应用退出追踪AppExitInfo.md`](../12_exitinfo/应用退出追踪AppExitInfo.md)（原理、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：知道 `ProcessRecord` 代表一个应用进程；知道 `ApplicationExitInfo` 是应用可查询的退出记录载体；知道 `Handler` 可以把工作切到后台线程。
 > **预计时长**：约 90–120 分钟（5 个 Stage；Stage 2、Stage 3 是全链路核心）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；下列行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先认写入口与读入口 → 走死亡事件的多源交叉校验 → 看新增/合并与 pid 复用防御 → 看 KillHandler 线程模型 → 看落盘、回载与常量表。
 
 ---
 
 ## Stage 1：闭环两端——谁写、谁读
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 5081、5093、5111、5131
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 98、104、175、211、217、250、266、272、283-309
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 9256-9291
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 5081、5093、5111、5131
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 98、104、175、211、217、250、266、272、283-309
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 9256-9291
 
 **先看什么（带着问题）**：
 1. 进程真正死亡时，是谁把事件交给 Tracker？
@@ -35,7 +35,7 @@
 
 ## Stage 2：死亡主流程——多源交叉校验
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 370-400（`handleNoteProcessDiedLocked`）、行 405-422（`handleNoteAppKillLocked`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 370-400（`handleNoteProcessDiedLocked`）、行 405-422（`handleNoteAppKillLocked`）
 - **打开 2**：同文件行 339-351（lmkd/zygote 监听器 → 消息）
 
 **先看什么（带着问题）**：
@@ -59,8 +59,8 @@
 
 ## Stage 3：新增与合并——`isFresh` 防 pid 复用
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 425-447（`addExitInfoLocked`）、行 453-482（`updateExistingExitInfoRecordLocked`）
-- **打开 2**：`Z:\yb103\frameworks\base\core\java\android\app\ApplicationExitInfo.java` 行 65-162（`REASON_*`）、行 170-417（`SUBREASON_*`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 425-447（`addExitInfoLocked`）、行 453-482（`updateExistingExitInfoRecordLocked`）
+- **打开 2**：`源码根目录\frameworks\base\core\java\android\app\ApplicationExitInfo.java` 行 65-162（`REASON_*`）、行 170-417（`SUBREASON_*`）
 
 **先看什么（带着问题）**：
 1. isolated uid 在新增记录时怎么处理？
@@ -83,7 +83,7 @@
 
 ## Stage 4：线程模型——KillHandler
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 1607-1655
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 1607-1655
 - **打开 2**：同文件行 866-875（statsd 去抖）、行 104（落盘间隔）
 
 **先看什么（带着问题）**：
@@ -106,7 +106,7 @@
 
 ## Stage 5：持久化、回载与查询核心
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 651-689（回载）、行 721-742（写盘）、行 757-765（调度写盘）、行 526-567（查询）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 651-689（回载）、行 721-742（写盘）、行 757-765（调度写盘）、行 526-567（查询）
 - **打开 2**：AMS 行 9920（`dumpsys activity exit-info` 的 dump 分发）
 
 **先看什么（带着问题）**：

@@ -1,6 +1,6 @@
 # 合成策略与 HWC 交互（功能 05）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`DisplayHardware/HWComposer.cpp`、`ComposerHal.cpp`、`hardware/interfaces/graphics/composer/2.4/`
 > 行号来自真实 Grep/Read；未核实的以方法名级描述并标注边界。
 >
@@ -316,7 +316,7 @@ adb shell dumpsys SurfaceFlinger --list
 # 验证层数超限行为：开很多窗口后看 client 层数上升
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **CompositionEngine 拆分**：合成引擎从 SF 主体拆到 `CompositionEngine/` 子目录，职责更清晰。
 - **HWC2.4 + AIDL 双轨**：`composer/2.4/` 与 `aidl/` 并存，厂商驱动选其一。

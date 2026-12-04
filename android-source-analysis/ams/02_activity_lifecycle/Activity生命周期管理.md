@@ -1,13 +1,13 @@
 # Activity 生命周期管理（功能②）
 
-> 源码基线：`Z:\yb103\`
+> 源码基线：AOSP 源码根目录
 > 核心文件（首次出现给绝对路径，后文用相对路径）：
-> - `Z:\yb103\frameworks\base\core\java\android\app\Activity.java`
-> - `Z:\yb103\frameworks\base\core\java\android\app\Instrumentation.java`
-> - `Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java`
-> - `Z:\yb103\frameworks\base\core\java\android\app\servertransaction\`（`TransactionExecutor.java`、`TransactionExecutorHelper.java`、`ActivityLifecycleItem.java`、`LaunchActivityItem.java`、`PauseActivityItem.java`、`NewIntentItem.java`）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\`（`ActivityTaskManagerService.java`、`ActivityStarter.java`、`ActivityTaskSupervisor.java`、`TaskFragment.java`、`ActivityRecord.java`、`RootWindowContainer.java`、`ClientLifecycleManager.java`、`ActivityClientController.java`）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
+> - `源码根目录\frameworks\base\core\java\android\app\Activity.java`
+> - `源码根目录\frameworks\base\core\java\android\app\Instrumentation.java`
+> - `源码根目录\frameworks\base\core\java\android\app\ActivityThread.java`
+> - `源码根目录\frameworks\base\core\java\android\app\servertransaction\`（`TransactionExecutor.java`、`TransactionExecutorHelper.java`、`ActivityLifecycleItem.java`、`LaunchActivityItem.java`、`PauseActivityItem.java`、`NewIntentItem.java`）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\`（`ActivityTaskManagerService.java`、`ActivityStarter.java`、`ActivityTaskSupervisor.java`、`TaskFragment.java`、`ActivityRecord.java`、`RootWindowContainer.java`、`ClientLifecycleManager.java`、`ActivityClientController.java`）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
 >
 > 一句话摘要：本版本中 Activity 的**栈管理已完全迁出 AMS**，由 `com.android.server.wm` 包的 ATMS 体系负责；服务端不再逐个 Binder 调用客户端生命周期，而是把一次切换打包成 **ClientTransaction 事务**下发，由客户端 `TransactionExecutor` 用状态机补齐中间态。
 
@@ -96,7 +96,7 @@ graph TD
 
 ### 2.1 客户端起点：Activity → Instrumentation → ATMS Binder
 
-`Z:\yb103\frameworks\base\core\java\android\app\Activity.java`
+`源码根目录\frameworks\base\core\java\android\app\Activity.java`
 
 ```java
 // 行 5485-5497：startActivity 的所有重载最终都汇聚到 startActivityForResult
@@ -113,7 +113,7 @@ public void startActivityForResult(@RequiresPermission Intent intent, int reques
 }
 ```
 
-`Z:\yb103\frameworks\base\core\java\android\app\Instrumentation.java`
+`源码根目录\frameworks\base\core\java\android\app\Instrumentation.java`
 
 ```java
 // 行 1773-1805：先给 ActivityMonitor 一次拦截机会，再真正跨进程
@@ -132,7 +132,7 @@ try {
 
 ### 2.2 服务端入口：ATMS 组装 ActivityStarter
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java`
 
 ```java
 // 行 1223-1257：私有 startActivityAsUser —— 所有 startActivity 变体的收敛点
@@ -156,7 +156,7 @@ private int startActivityAsUser(IApplicationThread caller, String callingPackage
 
 ### 2.3 ActivityStarter：execute → executeRequest → startActivityInner
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityStarter.java`（类声明在行 150）
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityStarter.java`（类声明在行 150）
 
 ```java
 // 行 648-702：execute 只做「埋点 + 解析 + 加锁」，真正的权限与决策在 executeRequest
@@ -208,7 +208,7 @@ int startActivityInner(final ActivityRecord r, ActivityRecord sourceRecord, /* .
 
 ### 2.4 分流：进程在不在？—— startSpecificActivity
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskSupervisor.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskSupervisor.java`
 
 ```java
 // 行 1039-1068
@@ -252,7 +252,7 @@ mService.getLifecycleManager().scheduleTransaction(clientTransaction);// 行 929
 
 ### 2.5 客户端：TransactionExecutor 的两段式执行
 
-`Z:\yb103\frameworks\base\core\java\android\app\servertransaction\TransactionExecutor.java`
+`源码根目录\frameworks\base\core\java\android\app\servertransaction\TransactionExecutor.java`
 
 ```java
 // 行 69-100：execute —— 先跑所有回调项，再跑唯一的终态项
@@ -292,7 +292,7 @@ default: throw new IllegalArgumentException("Unexpected lifecycle state: " + sta
 
 ### 2.6 服务端收口：客户端状态回报
 
-`Z:\yb103\frameworks\base\core\java\android\app\servertransaction\PauseActivityItem.java`
+`源码根目录\frameworks\base\core\java\android\app\servertransaction\PauseActivityItem.java`
 
 ```java
 // 行 43-65
@@ -311,7 +311,7 @@ public void postExecute(ClientTransactionHandler client, IBinder token,
 }
 ```
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityClientController.java`（行 102 `extends IActivityClientController.Stub`）
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityClientController.java`（行 102 `extends IActivityClientController.Stub`）
 
 ```java
 // 行 186-200：activityPaused —— 撤销 PAUSE_TIMEOUT，推进 resume 下一个
@@ -332,7 +332,7 @@ public void activityIdle(IBinder token, Configuration config, boolean stopProfil
 
 ### 2.7 onNewIntent 的触发条件
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java`
 
 ```java
 // 行 4660-4693
@@ -754,7 +754,7 @@ adb shell am start -f 0x10000000 -n 包名/.类名
 adb logcat -s ActivityTaskManager ActivityManager
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **Android 10+ 事务化**：`ActivityThread.H` 已无 `LAUNCH_ACTIVITY`/`RESUME_ACTIVITY` 消息常量，统一走 `EXECUTE_TRANSACTION=159`（行 2095）。
 - **Android 10 拆分 ATMS**：本基线已拆分，`startActivity` 客户端直连 `"activity_task"`。

@@ -2,7 +2,7 @@
 
 > 对应专题：`wms/` 多窗口与窗口容器
 > 前置阅读：`wms/demos/02_focus_top`（层级与焦点）、`wms/demos/01_global_watermark`（层号基础）
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/StageCoordinator.java`、`.../common/split/SplitLayout.java`、`.../common/split/DividerView.java`、`.../common/split/SplitWindowManager.java`、`services/core/java/com/android/server/wm/ActivityTaskManagerService.java`、`.../wm/WindowOrganizerController.java`、`.../wm/WindowContainer.java`
 > 一句话摘要：本基线的分屏**已经是 WM Shell 实现**（`com.android.wm.shell.splitscreen`，`StageCoordinator` + `StageTaskListener`），不是旧 `SplitScreen`；车机「固定左右分屏 + 禁止拖动」的正确切入点不在 WMS，而在 Shell 的 `StageCoordinator` 与 `SplitLayout`/`DividerView`。
 
@@ -502,7 +502,7 @@ public final class FixedSplitPolicy {
 ### 6.1 编译 Shell
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m WindowManager-Shell -j32

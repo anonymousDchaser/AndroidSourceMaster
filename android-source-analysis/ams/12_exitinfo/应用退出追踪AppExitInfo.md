@@ -1,6 +1,6 @@
 # 应用退出追踪 AppExitInfo（功能⑫）
 
-> 源码基线：`Z:\yb103\`（Android 13 / SDK 33 / TP1A）
+> 源码基线：Android 13 / SDK 33 / TP1A
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/am/AppExitInfoTracker.java`
 > - `frameworks/base/services/core/java/com/android/server/am/ProcessList.java`
@@ -73,7 +73,7 @@ graph TD
 
 ### 2.1 入口：进程死亡与主动杀进程
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java`
 
 ```java
 // 行 5081 起：noteProcessDiedLocked（进程真正死亡时）
@@ -82,7 +82,7 @@ void noteProcessDiedLocked(final ProcessRecord app) {
 }
 ```
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
 
 ```java
 // 行 283 起：scheduleNoteProcessDied（未加载完不记录 行 288）
@@ -105,7 +105,7 @@ void scheduleNoteAppKill(final ProcessRecord app, final @Reason int reason,
 
 ### 2.2 死亡主流程：交叉校验原因
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
 
 ```java
 // 行 370 起：handleNoteProcessDiedLocked
@@ -127,7 +127,7 @@ void handleNoteProcessDiedLocked(final ApplicationExitInfo raw) {
 
 ### 2.3 新增与合并记录的细节
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
 
 ```java
 // 行 425 起：addExitInfoLocked（首次出现该 pid 的死亡）
@@ -163,7 +163,7 @@ private void updateExistingExitInfoRecordLocked(ApplicationExitInfo info,
 
 ### 2.4 持久化与加载（proto 文件）
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
 
 ```java
 // 行 651 起：loadExistingProcessExitInfo（开机回载）
@@ -188,7 +188,7 @@ void schedulePersistProcessExitInfo(boolean immediately) {
 
 ### 2.5 KillHandler 消息分发
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
 
 ```java
 // 行 1607 起：KillHandler，消息常量见行 1608-1612
@@ -214,9 +214,9 @@ final class KillHandler extends Handler {
 
 ### 2.6 查询入口：getHistoricalProcessExitReasons
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 的 `getHistoricalProcessExitReasons`（行 9255）是 Binder 入口：校验非 isolated 调用（行 9257）、拒绝 `USER_ALL`/`USER_CURRENT`（行 9260-9262）、按包名校验权限后取 uid（行 9274-9281），未指定包名则用 callingUid（行 9282-9287），最终转 `AppExitInfoTracker.getExitInfo` 并调 `NativeTombstoneManager.collectTombstones` 补充 tombstone（行 9280/9286/9289）。真正查询核心如下：
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 的 `getHistoricalProcessExitReasons`（行 9255）是 Binder 入口：校验非 isolated 调用（行 9257）、拒绝 `USER_ALL`/`USER_CURRENT`（行 9260-9262）、按包名校验权限后取 uid（行 9274-9281），未指定包名则用 callingUid（行 9282-9287），最终转 `AppExitInfoTracker.getExitInfo` 并调 `NativeTombstoneManager.collectTombstones` 补充 tombstone（行 9280/9286/9289）。真正查询核心如下：
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java`
 
 ```java
 // 行 526 起：getExitInfo（查询核心）
@@ -237,7 +237,7 @@ void getExitInfo(String packageName, int filterUid, int filterPid,
 
 ### 2.7 ApplicationExitInfo 的 REASON 常量全表
 
-`Z:\yb103\frameworks\base\core\java\android\app\ApplicationExitInfo.java`
+`源码根目录\frameworks\base\core\java\android\app\ApplicationExitInfo.java`
 
 ```java
 // 行 65-162：REASON_*（退出的主因，0~14）
@@ -510,7 +510,7 @@ adb shell ls /data/system/procexitstore/
 adb logcat -s ActivityManager | grep -iE "exit|kill|died"
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **Android 11 引入、13 完善**：早期版本只有崩溃信息，13 起多源交叉校验、落盘持久化、`setProcessStateSummary`（行 1031）等增强。
 - **lmkd 订阅 kill 事件**：`mAppExitInfoSourceLmkd`（行 217）通过 `LMK_SUBSCRIBE` 订阅（`ProcessList.java:352`），低内存杀进程的原因才能被记录。

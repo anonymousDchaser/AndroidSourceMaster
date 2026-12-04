@@ -2,7 +2,7 @@
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 1
 > 机制基础：`ams/01` 启动流程
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
 > 核心文件：`services/java/com/android/server/SystemServer.java`、`services/core/java/com/android/server/SystemServiceManager.java`、`services/core/java/com/android/server/am/ActivityManagerService.java`、`services/core/java/com/android/server/am/ActivityManagerConstants.java`、`services/core/java/com/android/server/pm/PackageManagerService.java`、`services/core/java/com/android/server/pm/DexOptHelper.java`
 > 一句话摘要：开机慢不是「AMS 启动慢」，而是 **system_server 在主线程上串行做完「服务初始化 + 包扫描 + dexopt + Home 启动」**；优化只能减工作量或把工作量挪出关键路径。
 
@@ -646,10 +646,10 @@ MTK 在关键节点插了 `sMtkSystemServerIns.addBootEvent(...)`（`ActivityMan
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 ```
 

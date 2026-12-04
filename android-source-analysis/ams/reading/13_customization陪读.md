@@ -3,7 +3,7 @@
 > **对应专题**：[`ams/13_customization/ActivityManagerService深度定制实战.md`](../13_customization/ActivityManagerService深度定制实战.md)（案例全文、风险清单、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：读过 `ams/01`、`ams/03`、`ams/08`、`ams/09`、`ams/10`、`ams/12` 的机制；知道 system_server 是 AMS 的宿主进程；知道改系统代码必须有开关与回退。
 > **预计时长**：约 90–120 分钟（5 个 Stage；路线固定为「hook 点表格 → 一个完整案例 → demo 代码 → 护栏 → 举一反三」）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；下列行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先看六职责面 hook 表 → 只用案例 2 走一遍完整决策 → 对照 `ams/demos/02_bg_whitelist` 找落点偏差 → 补上开关/锁/监控护栏 → 把其余 hook 点逐项映射到源码。
 
 ---
@@ -11,9 +11,9 @@
 ## Stage 1：先读 hook 点表格——把「需求」翻译成「职责面 + 决策点」
 
 - **打开 1**：专题 `ams/13` 的 `## 2. 核心代码剖析：六个职责面的 hook 点`（表格，先完整读一遍，不要跳）
-- **打开 2**：`Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 1092、1387、1455、2883
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8219（`systemReady`）
-- **打开 4**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\SystemService.java` 行 112、121
+- **打开 2**：`源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 1092、1387、1455、2883
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8219（`systemReady`）
+- **打开 4**：`源码根目录\frameworks\base\services\core\java\com\android\server\SystemService.java` 行 112、121
 
 **先看什么（带着问题）**：
 1. 六个职责面分别是什么？同一个需求可能落进几个面？
@@ -36,9 +36,9 @@
 ## Stage 2：再读一个完整案例——案例 2「后台启动白名单」
 
 - **打开 1**：专题 `ams/13` 的 `## 4. 实战 Top 10` → `### 案例 2：后台启动限制定制（白名单 / 差异策略）`（完整读背景/思路/修改/风险四段）
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 683、717-718、728-740、785-818（`startServiceLocked` 调用链）
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 6184-6244（`getAppStartModeLOSP` 定义）
-- **打开 4**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppRestrictionController.java` 行 195、1740、1808、2154
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 683、717-718、728-740、785-818（`startServiceLocked` 调用链）
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 6184-6244（`getAppStartModeLOSP` 定义）
+- **打开 4**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppRestrictionController.java` 行 195、1740、1808、2154
 
 **先看什么（带着问题）**：
 1. 案例 2 到底要改哪个方法的哪个返回值？
@@ -63,7 +63,7 @@
 
 - **打开 1**：`D:\lzxDChaserGithub\AndroidSourceMaster\android-source-analysis\ams\demos\02_bg_whitelist\后台启动白名单Demo.md`（全文，重点看第 2 节 diff 与第 4 节坑表）
 - **打开 2**：回看 Stage 2 的 AMS 行 6184 与 ActiveServices 行 790
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 427、429-435、771、797（厂商注入点）
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 427、429-435、771、797（厂商注入点）
 
 **先看什么（带着问题）**：
 1. demo 的 diff 头写的是哪个文件？与 Stage 2 核实的落点一致吗？
@@ -74,7 +74,7 @@
 **答案要点（读完核对）**：
 1. **demo 的 diff 头写的是 `ActiveServices.java`，但本基线 `getAppStartModeLOSP` 定义在 AMS 行 6184**；ActiveServices 行 790 只是调用点。照抄前必须把落点改到 AMS，否则补丁无处可插——这是本 Stage 最重要的纠错。
 2. demo 用 `persist.sys.demo.ams_whitelist`（逗号分隔包名）做白名单配置，验证命令含 `adb shell setprop ...` 与 `am start-foreground-service`，并给出「加签名校验」的完整做法；属性开关保证可回退。
-3. 本基线确实有厂商注入点：AMS 行 427 导入 `CVIAUTOVendorConfig`，行 429-435 导入 MTK `AmsExt` / `AnrManager` / `MtkSystemServer`，字段在行 771（`mAmsExt`）与行 797（`mAnrManager`）。**优先复用扩展点，不要硬改主流程**。
+3. 本基线确实有厂商注入点：AMS 行 427 导入 `VendorConfig`，行 429-435 导入 MTK `AmsExt` / `AnrManager` / `MtkSystemServer`，字段在行 771（`mAmsExt`）与行 797（`mAnrManager`）。**优先复用扩展点，不要硬改主流程**。
 4. demo 坑表里的「只放行 Service 没放行 Activity」与本基线一致（见 Stage 2 Q2-2）；「白名单被滥用」对应源码里的签名校验建议。
 5. 回到案例 2 的风险段：白名单要可动态更新、加签名校验，避免误放行恶意应用——与 demo 第 4 节一一对应。
 
@@ -86,10 +86,10 @@
 
 ## Stage 4：补护栏——开关、锁、监控与超时
 
-- **打开 1**：`Z:\yb103\frameworks\base\core\java\android\os\Build.java` 行 1226-1227
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java` 行 37、71、77
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\Watchdog.java` 行 99、193、779
-- **打开 4**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 429-435、797、1717
+- **打开 1**：`源码根目录\frameworks\base\core\java\android\os\Build.java` 行 1226-1227
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java` 行 37、71、77
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\Watchdog.java` 行 99、193、779
+- **打开 4**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 429-435、797、1717
 
 **先看什么（带着问题）**：
 1. 改 ANR 超时为什么不直接改死值？官方倍率常量在哪？
@@ -112,10 +112,10 @@
 
 ## Stage 5：举一反三——把剩余 hook 点映射到源码
 
-- **打开 1**：多用户面 `Z:\yb103\frameworks\base\core\java\android\os\UserManager.java` 行 2035；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 149、1808、1951、1964、1997
-- **打开 2**：进程面 `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 2594、3096、1498-1504；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessStateRecord.java` 行 466
-- **打开 3**：进程面 `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 390、396；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 149、184、791、232
-- **打开 4**：监控面 `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 98、526、757
+- **打开 1**：多用户面 `源码根目录\frameworks\base\core\java\android\os\UserManager.java` 行 2035；`源码根目录\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 149、1808、1951、1964、1997
+- **打开 2**：进程面 `源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 2594、3096、1498-1504；`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessStateRecord.java` 行 466
+- **打开 3**：进程面 `源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 390、396；`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 149、184、791、232
+- **打开 4**：监控面 `源码根目录\frameworks\base\services\core\java\com\android\server\am\AppExitInfoTracker.java` 行 98、526、757
 
 **先看什么（带着问题）**：
 1. 每个 hook 点改的是「决策条件」还是「阈值/时序」？
@@ -126,12 +126,12 @@
 **答案要点（读完核对）**：
 1. 多用户面：headless 开关 `UserManager.isHeadlessSystemUserMode`（行 2035）；切换超时 `USER_SWITCH_TIMEOUT_MS = 3000`（UserController 行 149）；屏障计数 `AtomicInteger`（行 1964）与归零推进（行 1997）。改超时只影响告警，不会让卡住的观察者自动结束。
 2. 进程面：adj 变化入口 `OomAdjuster` 行 2594，冻结决策行 3096；`ProcessStateRecord.setMaxAdj`（行 466）是保活微调点；minfree 数组 `mOomMinFreeLow`（ProcessList 行 390）/ `mOomMinFreeHigh`（行 396）；缓存进程上限 `DEFAULT_MAX_CACHED_PROCESSES = 32`（ActivityManagerConstants 行 149）。
-3. **本基线厂商冻结白名单**：`OomAdjuster.java` 行 1498-1504 通过 `mCVIAUTOVendorConfig.isFreezeWhitelisted(app.processName)`（行 1501）把指定包设为 `shouldNotFreeze`——这是车机定制的真实范例，比新写一套判定更稳妥。
+3. **本基线厂商冻结白名单**：`OomAdjuster.java` 行 1498-1504 通过 `mVendorConfig.isFreezeWhitelisted(app.processName)`（行 1501）把指定包设为 `shouldNotFreeze`——这是车机定制的真实范例，比新写一套判定更稳妥。
 4. 幽灵进程上限 `MAX_PHANTOM_PROCESSES` 默认 32（ActivityManagerConstants 行 184、字段行 791），可 DeviceConfig 改；FGS 契约超时行 232 同理。
 5. 监控面：`AppExitInfoTracker`（行 98）的查询 `getExitInfo`（行 526）与落盘 `schedulePersistProcessExitInfo`（行 757）可直接复用做数据上报——只加统计、不改决策，风险最低。
 
 **自测问题**：
-- Q5-1：车机冻结白名单在本基线通过哪个类判定？（`CVIAUTOVendorConfig`，OomAdjuster 行 1501）
+- Q5-1：车机冻结白名单在本基线通过哪个类判定？（`VendorConfig`，OomAdjuster 行 1501）
 - Q5-2：缓存进程数默认值是多少、定义在哪？（32，ActivityManagerConstants 行 149）
 
 ---
@@ -140,7 +140,7 @@
 
 1. **案例 2 的方法在 AMS 不在 ActiveServices**：`getAppStartModeLOSP` 定义行 6184，调用点行 790；demo diff 头写错，照抄前纠正。
 2. **AMS `systemReady` 是行 8219**，专题表格的 8218 有偏差。
-3. **厂商源码痕迹真实存在**：AMS 行 427（CVI AUTO config）、429-435（MTK 导入）、771/797（扩展字段）、1717/1764（ANR 消息拦截）、OomAdjuster 行 1498-1504（冻结白名单）。定制优先复用，不要另起炉灶。
+3. **厂商源码痕迹真实存在**：AMS 行 427（厂商 config）、429-435（MTK 导入）、771/797（扩展字段）、1717/1764（ANR 消息拦截）、OomAdjuster 行 1498-1504（冻结白名单）。定制优先复用，不要另起炉灶。
 4. **`tempAllowlistUidLocked` 签名与本基线不同**（AMS 行 16025）——跨专题参考代码时按方法名对齐，勿照抄参数。
 5. **混淆「绕过门禁」与「降低限制等级」**：前者改 `getAppStartModeLOSP` 返回值，后者改 `AppRestrictionController` 的 `RESTRICTION_LEVEL_*`，两条路径。
 6. **不要弱化兜底**：ANR 无限延长会掩盖真死锁；Watchdog 超时和锁检测必须保留。

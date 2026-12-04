@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/03_window_hierarchy/WindowState与窗口层级树.md`](../03_window_hierarchy/WindowState与窗口层级树.md)（层级设计、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过专题 01（知道 `mRoot = new RootWindowContainer(this)` 在 WMS 行 1261）、专题 02（知道 `WMS.addWindow` 行 1843 调 `mToken.addWindow`）；了解 Java 泛型与 `Comparator`；知道「Z 序」指图层上下顺序。
 > **预计时长**：2.5-3 小时（Stage 1 约 25 分钟，Stage 2-3 各 40 分钟，Stage 4 约 35 分钟，Stage 5 约 40 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`。所有行号均由作者在本基线用 `grep -n` / `sed -n` 核实，未核实处只写方法名。
+> **源码基线**：`源码根目录`。所有行号均由作者在本基线用 `grep -n` / `sed -n` 核实，未核实处只写方法名。
 
 **关键行号速查表**：
 
@@ -28,11 +28,11 @@
 ## Stage 1：先认清树的形状——五个类声明决定一切
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **134-141**、**148**、**175**、**193-194**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **169-170**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **263**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowToken.java` 行 **66-73**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **278-279**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **134-141**、**148**、**175**、**193-194**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **169-170**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **263**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowToken.java` 行 **66-73**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **278-279**。
 
 **先看什么（带着问题）**：
 1. 五个节点类各自的「父类型 / 子类型」是什么？
@@ -58,7 +58,7 @@
 
 ## Stage 2：树怎么改——`addChild` 与 `compareTo` 是 Z 序的全部秘密
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **696-721**、**768 起**、**828**、**912-914**、**2349-2363**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **696-721**、**768 起**、**828**、**912-914**、**2349-2363**。
 
 **先看什么（带着问题）**：
 1. `addChild(child, comparator)` 如何找到插入点？找不到时插到哪？
@@ -81,7 +81,7 @@
 
 ## Stage 3：`WindowToken`——归属层与「按类型排序」的比较器
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowToken.java` 行 **66-80**、**178-190**、**284-306**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowToken.java` 行 **66-80**、**178-190**、**284-306**。
 
 **先看什么（带着问题）**：
 1. `WindowToken` 持有的 `token` 与 `windowType` 分别来自哪里、给谁用？
@@ -106,8 +106,8 @@
 ## Stage 4：可见性——`isVisible` 与 `isVisibleRequested` 是两套语义
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **2003-2019**、**2053 起**、**2176**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **1234-1261**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **2003-2019**、**2053 起**、**2176**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **1234-1261**。
 
 **先看什么（带着问题）**：
 1. `WindowState.isVisible()` 由哪两个条件与运算而成？
@@ -133,8 +133,8 @@
 ## Stage 5：`DisplayArea` 与策略——层级不是硬编码，是「构建」出来的
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayArea.java` 行 **68-72**、**104-108**、**556-560**、**679-710**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicyBuilder.java` 行 **145**、**209**、**329-346**、**486-492**、**518-521**、**541-545**、**588-593**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayArea.java` 行 **68-72**、**104-108**、**556-560**、**679-710**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicyBuilder.java` 行 **145**、**209**、**329-346**、**486-492**、**518-521**、**541-545**、**588-593**。
 
 **先看什么（带着问题）**：
 1. `DisplayArea.Type` 有哪三种？`checkChild` 在哪一刻执行？

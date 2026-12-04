@@ -3,7 +3,7 @@
 > 对应专题：[SurfaceFlinger 总览](../01_overview/SurfaceFlinger总览.md)
 > 前置知识：Binder 基本用法、进程/线程概念、知道「窗口」和「画布」不是一回事；不需要懂 HWC 内部实现。
 > 预计时长：50–70 分钟（含 5 个 Stage 的自测与一次 `dumpsys` 验证）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；已核对 `build/make/core/version_defaults.mk` 中 `DEFAULT_PLATFORM_VERSION := TP1A`）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；已核对 `build/make/core/version_defaults.mk` 中 `DEFAULT_PLATFORM_VERSION := TP1A`）。
 > 陪读定位：这是「读码路线 + 提问脚本」，专题正文负责讲透原理。下文所有行号均来自本次真实 Grep/Read；厂商定制处单独标注。
 
 ---
@@ -23,7 +23,7 @@
 
 ## Stage 1：找到 SF 的「心跳」——真正调用 commit/composite 的是谁
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp`
 - **行号区间**：行 39–65（`Handler::dispatchFrame` 与 `Handler::handleMessage`）
 - **先看什么（带着问题）**：
   1. 一帧内多次 `dispatchFrame`，为什么最终只处理一次？（看 `mFramePending.exchange(true)`）
@@ -39,7 +39,7 @@
 
 ## Stage 2：拆开三段——commit / composite / present 各在哪一段源码
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
 - **行号区间**：行 2343–2364（`commit`）、行 2630–2745（`composite`）
 - **先看什么（带着问题）**：
   1. `commit` 的返回值决定了什么？它内部除了应用事务，还被厂商插入了什么？
@@ -56,9 +56,9 @@
 ## Stage 3：谁把 SF 叫醒——两路 VSync 连接与时钟源
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 4114–4124、行 3134–3135
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\EventThread.cpp` 行 236–251、行 290、行 393
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\DispSyncSource.cpp` 行 149–162、行 203–216
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 4114–4124、行 3134–3135
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\EventThread.cpp` 行 236–251、行 290、行 393
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\DispSyncSource.cpp` 行 149–162、行 203–216
 - **先看什么（带着问题）**：
   1. SF 同时持有哪两个连接句柄？分别给谁用？
   2. App 连接与 SF 连接是两套时钟吗？
@@ -74,9 +74,9 @@
 ## Stage 4：图层从哪来——WMS → SurfaceControl → SF Layer
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 832–833、行 2632
-  - `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java` 行 105、121、132、2844、2983–2985
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 5659–5673、5742、5778、3492
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 832–833、行 2632
+  - `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java` 行 105、121、132、2844、2983–2985
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 5659–5673、5742、5778、3492
 - **先看什么（带着问题）**：
   1. WMS 侧到底持有的是什么对象？它碰像素吗？
   2. `Transaction.apply()` 最终落到哪个 native 方法？
@@ -91,7 +91,7 @@
 
 ## Stage 5：合成结果交给谁——HWC 调用点
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
 - **行号区间**：行 395–405、行 407–412
 - **先看什么（带着问题）**：
   1. `setClientTarget` 把哪些信息交给 HAL？
@@ -135,7 +135,7 @@ adb logcat -s SurfaceFlinger
 3. **present 不是独立阶段**：本基线在 `composite()` 内部行 2727 调用 `mCompositionEngine->present`。专题的「三阶段」是概念划分。
 4. **另有厂商宏改变时间戳与工作时长**：行 2702–2704 `MTK_VDS_EXPECTED_PRESENT_TIME`；`VsyncConfiguration.cpp` 行 139–143 在 `MTK_SF_CTSONGSI_FIX` 下把 `hwc.min.duration` 默认设为 23ms（AOSP 分支为 0）。
 5. **Layer 类型优先 `BufferStateLayer`**：行 5673 先尝试它，失败/不满足才走 `createBufferQueueLayer`（行 5742）——别把「一个窗口对应一个 BufferQueueLayer」当硬性结论。
-6. **行号可能随厂商分支变化**：本清单行号只对 `Z:\yb103\` 有效；换分支后先 Grep 方法名再对行号。
+6. **行号可能随厂商分支变化**：本清单行号只对 `源码根目录` 有效；换分支后先 Grep 方法名再对行号。
 7. **「SF 负责绘制」是常见误解**：SF 只合成，内容由 App 的 Skia/HWUI/Vulkan 画进 buffer。
 8. **`frameTime` 不等于 vsync 时间**：`MessageQueue.cpp:54` 取 `systemTime()`，vsync 的精确时间信息在 `mExpectedVsyncTime`（行 42）里单独传递，混淆会误判帧预算起点。
 9. **两路 VSync 是「两条连接、一个时钟」**：`SurfaceFlinger.cpp:4119/4124` 的两个句柄来自同一 `DispSyncSource`（`DispSyncSource.cpp:162/216`），相位差由 `VsyncConfiguration.cpp:119-121` 决定，不是两套硬件信号。

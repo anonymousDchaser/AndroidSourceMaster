@@ -1,6 +1,6 @@
 # 输入焦点与 InputMonitor（功能⑥）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java`、`WindowManagerService.java`、`RootWindowContainer.java`、`frameworks/base/services/core/java/com/android/server/input/InputManagerService.java`
 > 所有行号来自真实 Grep/Read；IMS native / InputDispatcher 内部只描述调用点，并在第 6 章标注边界。
 
@@ -675,7 +675,7 @@ adb shell atrace input wm --time=5              # updateInputWindows 与 wmUpdat
 adb logcat -d | grep -i "Focus request"         # 对应 EventLog 行465
 ```
 
-### 8.3 版本差异（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异（本基线现状）
 
 - **InputWindowInfo 经 Surface 传递**：`applyChangesToSurface`（行 650）+ `syncInputWindows`（行 155），与老资料「WMS 调 `setInputWindows` 传 WindowHandle 数组」不同；native 侧最终仍由 `InputDispatcher::setInputWindows` 消费（行 156 注释）。
 - **`mPerDisplayFocusEnabled`**（行 269）：本基线支持 per-display focus 开关，影响 focusable 判定。

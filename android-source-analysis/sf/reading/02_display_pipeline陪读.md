@@ -3,7 +3,7 @@
 > 对应专题：[一帧显示的完整旅程](../02_display_pipeline/一帧显示的完整旅程.md)
 > 前置知识：已读完 `01_overview陪读.md`，知道「数据链路 vs 控制链路」；了解 Binder 与 native 方法的基本形态。
 > 预计时长：70–90 分钟（五个阶段各一次「打开源码 → 对答案 → 自测」）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；`build/make/core/version_defaults.mk` 中 `DEFAULT_PLATFORM_VERSION := TP1A`）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；`build/make/core/version_defaults.mk` 中 `DEFAULT_PLATFORM_VERSION := TP1A`）。
 > 陪读定位：只给读码路线与提问脚本，不重述专题原理。行号来自本次真实 Grep/Read；未核实处一律写方法级描述并标注。
 
 ---
@@ -26,9 +26,9 @@
 ## Stage 1：阶段 1——WMS 建窗，SF 才知道有这一层
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 832–833、行 2632
-  - `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java` 行 105、121、132、2844、2879、2983–2985
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 5659–5673、5742、5778
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 832–833、行 2632
+  - `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java` 行 105、121、132、2844、2879、2983–2985
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 5659–5673、5742、5778
 - **先看什么（带着问题）**：
   1. WMS 侧持有的是画布还是句柄？`mSurfaceControl` 与 `mSurfaceController` 分别是什么角色？
   2. 一次 `setPosition` 从 Java 到 native 经过哪几行？
@@ -44,9 +44,9 @@
 ## Stage 2：阶段 2——App 绘制，Choreographer 的一帧工作模型
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\base\core\java\android\view\Choreographer.java` 行 163、236、243、266、290、711、752、851、859、870、999、1244
-  - `Z:\yb103\frameworks\base\core\java\android\view\Surface.java` 行 456、484、510
-  - `Z:\yb103\frameworks\native\libs\gui\Surface.cpp` 行 2515、2610
+  - `源码根目录\frameworks\base\core\java\android\view\Choreographer.java` 行 163、236、243、266、290、711、752、851、859、870、999、1244
+  - `源码根目录\frameworks\base\core\java\android\view\Surface.java` 行 456、484、510
+  - `源码根目录\frameworks\native\libs\gui\Surface.cpp` 行 2515、2610
 - **先看什么（带着问题）**：
   1. VSync 到达后，消息是怎么变成 `doFrame` 的？
   2. `doFrame` 里三类回调的执行顺序由哪几行保证？
@@ -63,9 +63,9 @@
 ## Stage 3：阶段 3——缓冲流转，生产端与消费端各做什么
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\libs\gui\BufferQueueProducer.cpp` 行 94、454、882
-  - `Z:\yb103\frameworks\native\libs\gui\BufferQueueConsumer.cpp` 行 78、442
-  - `Z:\yb103\frameworks\native\libs\gui\Surface.cpp` 行 680、1229
+  - `源码根目录\frameworks\native\libs\gui\BufferQueueProducer.cpp` 行 94、454、882
+  - `源码根目录\frameworks\native\libs\gui\BufferQueueConsumer.cpp` 行 78、442
+  - `源码根目录\frameworks\native\libs\gui\Surface.cpp` 行 680、1229
 - **先看什么（带着问题）**：
   1. 四个操作分别在哪个文件、哪一行？谁生产、谁消费？
   2. `dequeueBuffer` 返回的 fence 表达什么？
@@ -81,8 +81,8 @@
 ## Stage 4：阶段 4——SF 合成，通知与干活为什么要分两步
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp` 行 39–65
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 2343、2630、2662–2670、2727
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp` 行 39–65
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp` 行 2343、2630、2662–2670、2727
 - **先看什么（带着问题）**：
   1. 「有 buffer 来了」与「该干活了」在源码里是同一步吗？
   2. `commit` 失败时会发生什么？
@@ -98,7 +98,7 @@
 
 ## Stage 5：阶段 5——HWC 上屏，client target 与 device layer 的分流
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp` 行 395–405、407–412
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp` 行 395–405、407–412
 - **先看什么（带着问题）**：
   1. `setClientTarget` 交给 HAL 的四个参数是什么？
   2. 什么时候不需要 client target？

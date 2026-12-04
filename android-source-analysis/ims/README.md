@@ -1,11 +1,11 @@
 # IMS（InputManagerService）全功能学习导航总览
 
-> 本索引是 `android-source-analyzer` 在源码根 `Z:\yb103\` 上对 **InputManagerService（IMS）/ InputFlinger** 全功能拆解的**总入口**。
+> 本索引是 `android-source-analyzer` 在源码根目录 上对 **InputManagerService（IMS）/ InputFlinger** 全功能拆解的**总入口**。
 > 共 13 个专题（12 功能专题 + 1 定制实战），每个专题遵循与 AMS/SF/WMS 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
 >
 > 输入链路跨 Java → JNI → Native C++ 三层，且时序性强，各专题图示密度较高。
 >
-> 路径约定：下文路径相对 AOSP 根目录 `Z:\yb103\`。所有类名/行号来自本基线真实 Grep/Read；与社区 AOSP 或网文不一致处集中列在「本基线差异」。
+> 路径约定：下文路径相对 AOSP 根目录。所有类名/行号来自本基线真实 Grep/Read；与社区 AOSP 或网文不一致处集中列在「本基线差异」。
 
 ## 一、功能地图
 
@@ -105,7 +105,7 @@ graph TD
 
 ## 六、本基线差异（与网文/社区 AOSP 不一致处）
 
-| 说法 | 本基线 `Z:\yb103\` 现状 |
+| 说法 | 本基线现状 |
 |---|---|
 | 使用 `InputReaderThread` / `InputDispatcherThread` | 已删除，仅 `InputManager.h:42` 留前向声明；实际用通用 `InputThread` + lambda（InputManager.cpp:73-89） |
 | Reader 直连 Dispatcher | 中间多了 `UnwantedInteractionBlocker` 与 `InputClassifier`（InputManager.cpp:64-65） |

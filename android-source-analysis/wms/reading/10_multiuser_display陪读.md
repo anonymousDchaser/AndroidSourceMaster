@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/10_multiuser_display/多用户与显示策略.md`](../10_multiuser_display/多用户与显示策略.md)（用户坐标、加窗校验、显示策略的原理与面试答案在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 Android 多用户与 profile 的基本概念；知道 `session.mUid` 由 Binder 驱动提供、客户端无法伪造；读过 `DisplayContent` 是「一块屏的窗口容器」；知道 WMS 用 `mGlobalLock` 保护窗口树（不熟可先读 11 篇 Stage 1-2）。
 > **预计时长**：2.5-3 小时（Stage 1 约 25 分钟，Stage 2 约 40 分钟，Stage 3 约 40 分钟，Stage 4 约 25 分钟，Stage 5 约 35 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文所有行号均为在该基线上真实 `grep -n` / `sed` 核实的结果；与专题正文差 1 行时以本文为准。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文所有行号均为在该基线上真实 `grep -n` / `sed` 核实的结果；与专题正文差 1 行时以本文为准。
 
 **关键行号速查表**（读码时贴在旁边）：
 
@@ -27,7 +27,7 @@
 ## Stage 1：先建立「用户坐标」——WMS 自己记着当前是谁
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **543-552**（两个字段及注释）、行 **3688-3726**（`setCurrentProfileIds` / `setCurrentUser` / `isCurrentProfile`）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **543-552**（两个字段及注释）、行 **3688-3726**（`setCurrentProfileIds` / `setCurrentUser` / `isCurrentProfile`）。
 
 **先看什么（带着问题）**：
 1. `mCurrentUserId` 是谁写进来的？WMS 会主动去 AMS 查吗？
@@ -50,7 +50,7 @@
 ## Stage 2：addWindow 的四道门——userId 只是其中一道
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1480-1502**（签名、`checkAddPermission`、进锁）、行 **1503-1552**（Display 存在性 / `hasAccess` / 重复添加 / Presentation 类型）、行 **1554-1566**（userId 校验）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1480-1502**（签名、`checkAddPermission`、进锁）、行 **1503-1552**（Display 存在性 / `hasAccess` / 重复添加 / Presentation 类型）、行 **1554-1566**（userId 校验）。
 
 **先看什么（带着问题）**：
 1. 哪些校验在 `synchronized (mGlobalLock)` 之外？为什么可以放外面？
@@ -73,9 +73,9 @@
 ## Stage 3：切换用户——从 UserController 到整棵窗口树
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 **1570-1602**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **3694-3717**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **1876-1904**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 **1570-1602**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **3694-3717**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **1876-1904**。
 
 **先看什么（带着问题）**：
 1. `UserController` 的前台/后台分支各做什么？哪一行真正调到 WMS？
@@ -98,8 +98,8 @@
 ## Stage 4：单个窗口的可见性——mShowUserId 与两条豁免
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **307**、**1147**、**3758-3804**（`showForAllUsers`）、**3807-3826**（`showToCurrentUser`）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java` 行 **9422-9424**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **307**、**1147**、**3758-3804**（`showForAllUsers`）、**3807-3826**（`showToCurrentUser`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java` 行 **9422-9424**。
 
 **先看什么（带着问题）**：
 1. `mShowUserId` 在哪里赋值？它等于窗口 uid 吗？
@@ -122,10 +122,10 @@
 ## Stage 5：显示策略的真实载体——不是 DisplayWindowPolicy
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\window\DisplayWindowPolicyController.java` 行 **35**、**59-63**（默认窗口模式）、**85-90**、**98-104**、**109-131**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayWindowPolicyControllerHelper.java` 行 **30**、**53-56**、**69-74**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **706-708**、**2749**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java` 行 **262**、**1310**、**1435-1437**。
+- `源码根目录\frameworks\base\core\java\android\window\DisplayWindowPolicyController.java` 行 **35**、**59-63**（默认窗口模式）、**85-90**、**98-104**、**109-131**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayWindowPolicyControllerHelper.java` 行 **30**、**53-56**、**69-74**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **706-708**、**2749**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java` 行 **262**、**1310**、**1435-1437**。
 
 **先看什么（带着问题）**：
 1. 本基线到底有没有 `DisplayWindowPolicy.java`？如果没有，真实类叫什么、在哪个包？

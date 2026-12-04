@@ -1,7 +1,7 @@
 # Demo 07：手套模式（深度版，完整可照抄）
 
 > 对应专题：`ims/03_input_reader` 触摸解析 ｜ 相关：`ims/demos/03_touch_filter`、`ims/demos/05_input_anr`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`native/services/inputflinger/reader/mapper/TouchInputMapper.cpp`、`.../MultiTouchInputMapper.cpp`、`.../MultiTouchInputMapper.h`、`.../accumulator/TouchButtonAccumulator.h`、`inputflinger/include/InputReaderBase.h`、`reader/EventHub.cpp`、`native/libs/input/InputDevice.cpp`、`inputflinger/UnwantedInteractionBlocker.cpp`
 > 一句话摘要：戴手套点不动，**九成不是「系统不认识手指」，而是第一层就没报点，或者报了点被判成 hover**。Framework 能改的只有「已经形成的原始事件流」——压力/面积换算、hover 判定口径、掌纹过滤开关；它改不了触摸 IC 的报点阈值。所以手套模式是「固件阈值 + IDC 校准 + 判定豁免」三段式，缺一段就会表现为「改了没效果」。
 
@@ -610,7 +610,7 @@ adb 等价命令：`setprop persist.sys.ims.demo.glove_gain 2` → `setprop pers
 | IDC 文件 | 不进 so，跟 vendor 分区 | `PRODUCT_COPY_FILES` |
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品>-userdebug
 m libinputreader libinputflinger -j32

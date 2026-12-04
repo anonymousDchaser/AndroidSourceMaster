@@ -1,7 +1,7 @@
 # Demo 03：触摸过滤（深度版，完整可照抄）
 
 > 对应专题：`ims/` 输入子系统总链路 ｜ 相关：`ims/demos/01_global_monitor`、`ims/demos/02_key_remap`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**触摸过滤的难点不在「怎么丢」，而在「在哪一层才看得懂坐标」**。EventHub 只有 `type/code/value`，看不懂屏幕坐标；`TouchInputMapper` 在 `cookPointerData` 之后才把设备坐标换算成屏幕坐标；`InputDispatcher` 只看窗口 `touchableRegion`，而且「哪儿都不命中」时会把事件兜底投给第一个前台窗口。选错层，要么丢不掉，要么把整台设备的触摸一起丢了。
 
 ---
@@ -622,7 +622,7 @@ adb shell dumpsys input | grep -A6 "Palm"
 **过滤器为什么必须编进 `libinputflinger_base.so` 而不是 reader**：reader 与 dispatcher 是两个独立 so，5.4 在 reader 里调 `ImsTouchFilter::get()`，5.5 在 dispatcher 里也调它；只有 base 库同时被三方链接（`reader/Android.bp` 行 97、`dispatcher/Android.bp` 行 89、`Android.bp` 行 97）。放进 reader 会让 dispatcher 链接期报 `undefined reference`，放进两边各编一份则会出现**两张互不同步的快照表**，规则改了只有一半生效。
 
 ```bash
-cd /z/yb103 && source build/envsetup.sh && lunch <车机产品>-userdebug
+cd /path/to/aosp && source build/envsetup.sh && lunch <车机产品>-userdebug
 m libinputflinger_base libinputreader libinputflinger -j32
 adb root && adb remount
 adb push out/target/product/<产品>/system/lib64/libinputflinger_base.so /system/lib64/

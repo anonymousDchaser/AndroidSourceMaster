@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/12_casting_security/投屏虚拟显示与窗口安全.md`](../12_casting_security/投屏虚拟显示与窗口安全.md)（投屏链路、FLAG_SECURE 语义、面试答案在专题里；本文给读码路线与安全链自测）
 > **前置知识**：知道 `SurfaceControl` 是 Java 侧对图层的句柄；知道 `Transaction` 是原子提交图层属性的载体；知道 MediaProjection 需要用户授权；读过 `addWindow` 的 Display 校验（不熟可先读 10 篇 Stage 2）。
 > **预计时长**：3 小时（Stage 1 约 20 分钟，Stage 2 约 40 分钟，Stage 3 约 35 分钟，Stage 4 约 40 分钟，Stage 5 约 35 分钟，Stage 6 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自实际 `grep -n` / `sed`。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自实际 `grep -n` / `sed`。
 
 **关键行号速查表**：
 
@@ -28,8 +28,8 @@
 ## Stage 1：先认清两个同名 FLAG_SECURE——这是最大的坑
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java` 行 **1873-1876**；
-- `Z:\yb103\frameworks\base\core\java\android\view\Display.java` 行 **210-216**。
+- `源码根目录\frameworks\base\core\java\android\view\WindowManager.java` 行 **1873-1876**；
+- `源码根目录\frameworks\base\core\java\android\view\Display.java` 行 **210-216**。
 
 **先看什么（带着问题）**：
 1. 两个常量同名，分别属于哪个类？
@@ -52,11 +52,11 @@
 ## Stage 2：从 Java flag 到图层属性——防截屏的最后一公里
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **2144-2149**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **2455-2462**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowSurfaceController.java` 行 **210-229**；
-- `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java` 行 **3391**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **3825-3830**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **2144-2149**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **2455-2462**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowSurfaceController.java` 行 **210-229**；
+- `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java` 行 **3391**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowContainer.java` 行 **3825-3830**。
 
 **先看什么（带着问题）**：
 1. `isSecureLocked` 有哪两条返回 true 的路径？
@@ -81,7 +81,7 @@
 ## Stage 3：MediaProjection——投屏的授权与建屏起点
 
 **打开**：
-- `Z:\yb103\frameworks\base\media\java\android\media\projection\MediaProjection.java` 行 **49**、**104-119**、**171-200**。
+- `源码根目录\frameworks\base\media\java\android\media\projection\MediaProjection.java` 行 **49**、**104-119**、**171-200**。
 
 **先看什么（带着问题）**：
 1. 这个类在哪个包？按旧路径 `core/java/android/media/projection` 能找到吗？
@@ -104,7 +104,7 @@
 ## Stage 4：DMS 的权限闸门——按 flag 分层放行
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java` 行 **1310-1315**（入口）、**1350-1360**（projection 校验）、**1364-1380**（AUTO_MIRROR / SECURE）、**1382-1409**（TRUSTED / OWN_DISPLAY_GROUP / ALWAYS_UNLOCKED）、**1411-1427**（系统装饰）、**1432-1437**（建屏与策略登记）、**3207**（Binder 入口）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java` 行 **1310-1315**（入口）、**1350-1360**（projection 校验）、**1364-1380**（AUTO_MIRROR / SECURE）、**1382-1409**（TRUSTED / OWN_DISPLAY_GROUP / ALWAYS_UNLOCKED）、**1411-1427**（系统装饰）、**1432-1437**（建屏与策略登记）、**3207**（Binder 入口）。
 
 **先看什么（带着问题）**：
 1. 为什么先校验 `IMediaProjection`，再 `applyVirtualDisplayFlags`？谁有权收紧 flag？
@@ -129,10 +129,10 @@
 ## Stage 5：VirtualDisplay 生命周期与跨 Display 归属
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\hardware\display\VirtualDisplay.java` 行 **36**、**59**、**82**、**97**、**102-113**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1512-1518**、**1540-1552**；
-- `Z:\yb103\frameworks\base\core\java\android\view\Display.java` 行 **1612-1619**、**1625-1628**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **2519-2528**。
+- `源码根目录\frameworks\base\core\java\android\hardware\display\VirtualDisplay.java` 行 **36**、**59**、**82**、**97**、**102-113**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1512-1518**、**1540-1552**；
+- `源码根目录\frameworks\base\core\java\android\view\Display.java` 行 **1612-1619**、**1625-1628**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **2519-2528**。
 
 **先看什么（带着问题）**：
 1. `VirtualDisplay.release()` 除了断开连接，还会对窗口做什么？

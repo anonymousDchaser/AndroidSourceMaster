@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/08_input_anr/输入ANR与超时机制.md`](../08_input_anr/输入ANR与超时机制.md)（超时设计、两条分支、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md)，知道三级队列 `mInboundQueue → outboundQueue → waitQueue`；知道 `Connection` 代表一条 InputChannel；了解 Binder/JNI 回调与 AMS 的 ANR 概念即可，不要求读过 `AnrController`。
 > **预计时长**：2.5-3 小时（Stage 1-2 各 25 分钟，Stage 3 约 30 分钟，Stage 4 约 25 分钟，Stage 5 约 35 分钟，Stage 6 约 45 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文行号全部由 `ssh yb103 "grep -n / sed -n"` 实地核出；与专题正文个别行号相差 1 行时以本文为准，原因见「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文行号全部由 `ssh aosp-host "grep -n / sed -n"` 实地核出；与专题正文个别行号相差 1 行时以本文为准，原因见「卡点清单」。
 
 **一句话先记住**：输入 ANR 的「判定」完全在 Native 的 `InputDispatcher`：事件投递时把 `timeoutTime = deliveryTime + 5000ms × ro.hw_timeout_multiplier` 塞进 `AnrTracker`，主循环取最早超时唤醒；「归属」才回到 Java，经 `InputManagerService → InputManagerCallback → AnrController → ActivityRecord → AMS` 落到 `AnrHelper.appNotResponding`。
 
 **关键行号速查表**（读码时贴在旁边）：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 未乘倍率超时常量 | `frameworks/native/libs/input/android/os/IInputConstants.aidl` | 26（=5000）、29、35 |
 | 默认超时（乘倍率） | `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` | 86-88 |
@@ -27,17 +27,17 @@
 | token 翻译 | `.../server/wm/AnrController.java` | 48 / 63 / 106 / 127 / 129 |
 | Activity 归属 | `.../server/wm/ActivityRecord.java` | 6727-6746 |
 | AMS 收口 | `.../server/am/ActivityManagerService.java` | 18003-18038（18014 / 18023 / 18033） |
-| 倍率函数 | `Z:\yb103\system\libbase\include\android-base\properties.h` | 100-102 |
+| 倍率函数 | `源码根目录\system\libbase\include\android-base\properties.h` | 100-102 |
 
 ---
 
 ## Stage 1：超时值到底是多少——5000 只是一个「未乘倍率」的基准
 
 **打开**：
-- `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 **20-29**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **84-106**；
-- `Z:\yb103\system\libbase\include\android-base\properties.h` 行 **100-102**；
-- `Z:\yb103\frameworks\base\core\java\android\os\InputConstants.java` 行 **20-24**；`Z:\yb103\frameworks\base\core\java\android\os\Build.java` 行 **1226-1227**。
+- `源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 **20-29**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **84-106**；
+- `源码根目录\system\libbase\include\android-base\properties.h` 行 **100-102**；
+- `源码根目录\frameworks\base\core\java\android\os\InputConstants.java` 行 **20-24**；`源码根目录\frameworks\base\core\java\android\os\Build.java` 行 **1226-1227**。
 
 **先看什么（带着问题）**：
 1. AIDL 里这个常量的**准确名字**是什么？值是 5000 还是别的？
@@ -62,7 +62,7 @@
 ## Stage 2：计时起点与「逐连接」取值——同一系统不同窗口超时可能不同
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **3260-3280**（`startDispatchCycleLocked` 写时间戳）；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **3260-3280**（`startDispatchCycleLocked` 写时间戳）；
 - 同文件 行 **733-744**（`getDispatchingTimeoutLocked`）；
 - 同文件 行 **3429-3438**（事件从 outbound 移到 waitQueue 时插入 tracker）。
 
@@ -89,9 +89,9 @@
 ## Stage 3：AnrTracker 与主循环——ANR 不是独立线程在轮询
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\AnrTracker.h` 行 **40-56**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\AnrTracker.cpp` 行 **26-70**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **648-663**、**698-731**。
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\AnrTracker.h` 行 **40-56**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\AnrTracker.cpp` 行 **26-70**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **648-663**、**698-731**。
 
 **先看什么（带着问题）**：
 1. 容器为什么是 `multiset<pair<nsecs_t, sp<IBinder>>>` 而不是 `map`？
@@ -159,7 +159,7 @@ deadline = deliveryTime + timeout(connection)
 ## Stage 5：两条上报分支与现场快照——报之前还要复查
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **5849-5894**（两个 `onAnrLocked` 重载）；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **5849-5894**（两个 `onAnrLocked` 重载）；
 - 同文件 行 **5908-5921**（`updateLastAnrStateLocked` 写快照）、**5949-5956**（`sendWindowUnresponsiveCommandLocked`）、**5973-5990**（连接 → pid）；
 - 同文件 行 **1939-1965**（无焦点窗口启动）、**672-691**（到期二次确认）、**1843-1850**（reset）。
 
@@ -186,11 +186,11 @@ deadline = deliveryTime + timeout(connection)
 ## Stage 6：Java 回传链——Native 只负责「发现」，Java 负责「归谁」
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **2918-2942**、**3287-3330**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java` 行 **45-112**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AnrController.java` 行 **48-78**、**106-143**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java` 行 **6727-6746**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **18003-18038**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **2918-2942**、**3287-3330**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java` 行 **45-112**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\AnrController.java` 行 **48-78**、**106-143**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityRecord.java` 行 **6727-6746**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **18003-18038**。
 
 **先看什么（带着问题）**：
 1. `InputManagerService.notifyWindowUnresponsive` 把 pid 包装成什么类型？为什么？

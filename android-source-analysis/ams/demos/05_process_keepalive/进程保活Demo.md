@@ -1,7 +1,7 @@
 # AMS Demo 05：进程保活（深度版，完整可照抄）
 
 > 对应专题：`ams/13` 案例 5 ｜ 机制基础：`ams/07`、`ams/09`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/am/ProcessList.java`、`CachedAppOptimizer.java`、`OomAdjuster.java`、`ActiveServices.java`、`ActivityManagerService.java`、`services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java`、`apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java`、`system/memory/lmkd/lmkd.cpp`
 > 一句话摘要：Android 13 的保活不是“让进程不死”，而是**在 oom_adj、冻结、FGS、BAL、standby 五道闸门里，让关键进程始终处于“系统愿意为它付内存”的那一档**。
 
@@ -643,12 +643,12 @@ final class KeepAlivePolicy {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 mmma packages/apps/VendorKeepAlive -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
-adb push out/target/product/yb103/system/priv-app/VendorKeepAlive/VendorKeepAlive.apk \
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/priv-app/VendorKeepAlive/VendorKeepAlive.apk \
          /system/priv-app/VendorKeepAlive/VendorKeepAlive.apk
 adb reboot
 ```

@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/11_lock_stability/全局锁与窗口稳定性.md`](../11_lock_stability/全局锁与窗口稳定性.md)（锁的设计动机、ANR 因果链、面试答案在专题里；本文只给读码路线、诊断脚本与 trace 实操）
 > **前置知识**：知道 `synchronized` 的对象锁语义；知道 `system_server` 里 ATMS / WMS / IMS 三个服务的大致职责；了解 `dumpsys window` 能看窗口树；不要求读过 WindowState。
 > **预计时长**：3-3.5 小时（Stage 1-2 各 25 分钟，Stage 3 约 45 分钟，Stage 4 约 35 分钟，Stage 5 约 30 分钟，Stage 6 约 50 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自实际 `grep -n` / `sed`。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自实际 `grep -n` / `sed`。
 
 **关键行号速查表**：
 
@@ -28,8 +28,8 @@
 ## Stage 1：这把锁到底是什么——一个空类的使命
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerGlobalLock.java` 全文（行 **1-9**）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **373-382**、**962-963**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerGlobalLock.java` 全文（行 **1-9**）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **373-382**、**962-963**。
 
 **先看什么（带着问题）**：
 1. 这个类有几个字段、几个方法？为什么可以这么空？
@@ -50,8 +50,8 @@
 ## Stage 2：共享链——一把锁如何串起 ATMS / WMS
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **463**、**1168**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **597**、**1214-1222**、**7177**。
+- `源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **463**、**1168**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **597**、**1214-1222**、**7177**。
 
 **先看什么（带着问题）**：
 1. 锁是谁创建的？SystemServer 是创建者还是搬运工？
@@ -73,7 +73,7 @@
 ## Stage 3：持锁边界——锁外做什么、锁内做什么
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1484-1502**（addWindow 锁外/进锁）、行 **2317-2326**（pokeDrawLock）、行 **2333-2345**（relayoutWindow）、行 **3694-3717**（setCurrentUser）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1484-1502**（addWindow 锁外/进锁）、行 **2317-2326**（pokeDrawLock）、行 **2333-2345**（relayoutWindow）、行 **3694-3717**（setCurrentUser）。
 
 **先看什么（带着问题）**：
 1. `addWindow` 的 `checkAddPermission` 与 `clearCallingIdentity` 为什么在锁外？
@@ -96,8 +96,8 @@
 ## Stage 4：IMS 回调、焦点与冻结屏幕——锁嵌套点
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java` 行 **45**、**76-87**、**97-105**、**116**、**243**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **6144-6149**、**6155-6200**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java` 行 **45**、**76-87**、**97-105**、**116**、**243**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **6144-6149**、**6155-6200**。
 
 **先看什么（带着问题）**：
 1. IMS 自己持有 `mGlobalLock` 吗？它怎么「共享」？
@@ -120,7 +120,7 @@
 ## Stage 5：诊断入口——dumpsys window 的权威清单
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **6870-6871**（`dumpLastANRLocked`）、**6941-6957**（`doDump` 与权限）、**6970-7000**（帮助文本）、**7016-7046**（子命令分支）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **6870-6871**（`dumpLastANRLocked`）、**6941-6957**（`doDump` 与权限）、**6970-7000**（帮助文本）、**7016-7046**（子命令分支）。
 
 **先看什么（带着问题）**：
 1. `dumpsys window` 的帮助文本在哪几行？它列了哪些子命令？

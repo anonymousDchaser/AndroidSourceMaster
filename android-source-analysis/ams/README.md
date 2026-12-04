@@ -1,9 +1,9 @@
 # AMS 全功能学习导航总览
 
-> 本索引是 `android-source-analyzer` 在源码根 `Z:\yb103\` 上对 **ActivityManagerService（AMS）** 全功能拆解的**总入口**。
+> 本索引是 `android-source-analyzer` 在源码根目录 上对 **ActivityManagerService（AMS）** 全功能拆解的**总入口**。
 > 共 12 个功能专题，每个专题均含：设计理念 + 源码级剖析（绝对路径+行号）+ Mermaid 时序/状态图 + 大厂面试题 Top10 + 新手阅读指引（含答案）+ 边界说明，并提供 Markdown 与 HTML5 双格式。
 >
-> 路径约定：下文所有 `frameworks/base/...` 均**相对 AOSP 根目录**，即你指定的 `Z:\yb103\`。不同 Android 版本中部分 Helper 类（如 `ContentProviderHelper`、`PhantomProcessList`）可能拆分或改名，建议在 `am/`、`wm/` 包内 `grep` 确认。
+> 路径约定：下文所有 `frameworks/base/...` 均**相对 AOSP 根目录**，即你指定的 `源码根目录`。不同 Android 版本中部分 Helper 类（如 `ContentProviderHelper`、`PhantomProcessList`）可能拆分或改名，建议在 `am/`、`wm/` 包内 `grep` 确认。
 
 ## 一、功能地图
 

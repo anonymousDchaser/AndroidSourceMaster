@@ -305,7 +305,7 @@ if (needForceBySecure || (state.bufferTransform & ui::Transform::ROT_INVALID)) {
 ### 6.1 编译
 
 ```bash
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh && lunch <产品>
 mmm frameworks/native/services/surfaceflinger/CompositionEngine -j$(nproc)
 mmm frameworks/native/services/surfaceflinger -j$(nproc)

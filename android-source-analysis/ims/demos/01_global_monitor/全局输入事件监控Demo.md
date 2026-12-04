@@ -1,7 +1,7 @@
 # Demo 01：全局输入事件监控（深度版，完整可照抄）
 
 > 对应专题：`ims/` 输入子系统总链路 ｜ 前置：`ims/demos/02_key_remap`、`ims/demos/03_touch_filter`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**全局监控的难点是「选层」而不是「打点」**——InputReader 旁路看得最早（evdev 原始码）、InputDispatcher 打点看得最准（带 `dropReason`，能区分「没来」与「来了被丢」）、官方 monitor 通道最安全但只看得到「已判定要投递」的事件。选错层，代价不是慢一点，而是关键时刻没有证据或直接掉帧。
 
 ---
@@ -630,7 +630,7 @@ final class CarInputMonitor {
 | `InputManagerService.java`、`CarInputMonitor.java` | `services.jar` | 随 `m services` 编译 |
 
 ```bash
-cd /z/yb103 && source build/envsetup.sh && lunch <车机产品>-userdebug
+cd /path/to/aosp && source build/envsetup.sh && lunch <车机产品>-userdebug
 m libinputflinger libinputreader libinputflinger_base services -j32
 adb root && adb remount
 adb push out/target/product/<产品>/system/lib64/libinputflinger.so      /system/lib64/

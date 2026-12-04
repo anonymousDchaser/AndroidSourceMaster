@@ -1,6 +1,6 @@
 # Demo 02：单应用专属 Surface 深度版（VirtualDisplay 通道独占 + 区域置顶）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，含 MTK 补丁）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 补丁）
 > 核心文件：`DisplayManager.java`、`DisplayManagerService.java`、`VirtualDisplayAdapter.java`、`SurfaceFlinger.cpp`、`CompositionEngine/src/Output.cpp`、`Layer.cpp`
 > 一句话：专属 Surface 有两条完全不同的路——**换层栈**（VirtualDisplay / own-content）和**换 Z 序**（专用 DisplayArea 置顶）；前者是内容隔离，后者只是排队靠前，不能混为一谈。
 

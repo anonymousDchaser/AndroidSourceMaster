@@ -3,16 +3,16 @@
 > **对应专题**：[`ams/08_error_anr/异常处理ANR与Crash.md`](../08_error_anr/异常处理ANR与Crash.md)（设计动机、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：Binder `DeathRecipient`、AMS 主锁概念、`ProcessRecord.mErrorState` 是 ANR/Crash 状态载体；知道「Crash 是应用上报，ANR 是 AMS 判定」。
 > **预计时长**：约 100–130 分钟（6 个 Stage；Stage 4/5 是 ANR 核心，建议连读）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；所有行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；所有行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先分清三类入口 → Crash 汇流与降级策略 → 四类 ANR 超时源 → AnrHelper 异步队列 → ANR 主函数与 Watchdog 独立链路。
 
 ---
 
 ## Stage 1：鸟瞰——三类异常的唯一起点
 
-- **打开 1**：`Z:\yb103\frameworks\base\core\java\com\android\internal\os\RuntimeInit.java` 行 161-192
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\NativeCrashListener.java` 行 45、51、55、77-88、105-137、196、276
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java` 行 34-36、37、71、77
+- **打开 1**：`源码根目录\frameworks\base\core\java\com\android\internal\os\RuntimeInit.java` 行 161-192
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\NativeCrashListener.java` 行 45、51、55、77-88、105-137、196、276
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java` 行 34-36、37、71、77
 
 **先看什么（带着问题）**：
 1. Java Crash 的杀进程动作是谁做的？AMS 在这个链路里只负责什么？
@@ -33,9 +33,9 @@
 
 ## Stage 2：Crash 汇流与降级策略——为什么不弹框
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8574-8580、8583-8586、8684-8693
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppErrors.java` 行 885-889、898、908-932、942-944、1050-1054、1073-1074
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 183、185-186、493、502、510
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8574-8580、8583-8586、8684-8693
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppErrors.java` 行 885-889、898、908-932、942-944、1050-1054、1073-1074
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 183、185-186、493、502、510
 
 **先看什么（带着问题）**：
 1. Java 与 Native 在哪一行汇流？为什么 Native 跳过 Binder 入口那层？
@@ -57,10 +57,10 @@
 
 ## Stage 3：四类 ANR 触发源与真实超时
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 209、212、5733、5736、5769、5780、5848
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\BroadcastQueue.java` 行 2063、2078、2090、2097、2105、2115、2179-2184；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\BroadcastConstants.java` 行 52、104
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 529-530、18003-18034；`Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 26；`Z:\yb103\frameworks\base\core\java\android\os\Build.java` 行 1226-1227
-- **打开 4**：`Z:\yb103\frameworks\base\core\java\android\content\ContentResolver.java` 行 786-787、794-795；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 908-929、1159-1165
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 209、212、5733、5736、5769、5780、5848
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\BroadcastQueue.java` 行 2063、2078、2090、2097、2105、2115、2179-2184；`源码根目录\frameworks\base\services\core\java\com\android\server\am\BroadcastConstants.java` 行 52、104
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 529-530、18003-18034；`源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 26；`源码根目录\frameworks\base\core\java\android\os\Build.java` 行 1226-1227
+- **打开 4**：`源码根目录\frameworks\base\core\java\android\content\ContentResolver.java` 行 786-787、794-795；`源码根目录\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 908-929、1159-1165
 
 **先看什么（带着问题）**：
 1. Service / 广播 / 输入 / Provider 四类超时，各自的常量写在哪个文件？
@@ -82,7 +82,7 @@
 
 ## Stage 4：AnrHelper——三重去重、异步队列与过期降级
 
-- **打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java` 行 45、50、77-101、103-106、130-160、165-168
+- **打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java` 行 45、50、77-101、103-106、130-160、165-168
 
 **先看什么（带着问题）**：
 1. `appNotResponding` 为什么要「只入队」？
@@ -102,9 +102,9 @@
 
 ## Stage 5：ANR 执行体与 traces 文件
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessErrorStateRecord.java` 行 254-356、411-458、534-579、645-647
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 3486、3521、3555、3569-3578、3666
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8998-9019、9069、9074；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\DropboxRateLimiter.java` 行 32、34、36、59、73、81、99
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessErrorStateRecord.java` 行 254-356、411-458、534-579、645-647
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 3486、3521、3555、3569-3578、3666
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8998-9019、9069、9074；`源码根目录\frameworks\base\services\core\java\com\android\server\am\DropboxRateLimiter.java` 行 32、34、36、59、73、81、99
 
 **先看什么（带着问题）**：
 1. `appNotResponding` 的五个提前返回条件是什么？
@@ -127,8 +127,8 @@
 
 ## Stage 6：Watchdog——system_server 自己卡死
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\Watchdog.java` 行 92、99、103-105、115、193、315-327、424、517、762、857、895-897、947、950
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 2508-2509、16386
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\Watchdog.java` 行 92、99、103-105、115、193、315-327、424、517、762、857、895-897、947、950
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 2508-2509、16386
 
 **先看什么（带着问题）**：
 1. Watchdog 监控的是谁？和 ANR 的判定者有什么不同？

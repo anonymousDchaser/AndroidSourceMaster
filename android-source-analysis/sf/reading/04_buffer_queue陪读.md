@@ -3,7 +3,7 @@
 > 对应专题：[BufferQueue 与缓冲管理](../04_buffer_queue/BufferQueue与缓冲管理.md)
 > 前置知识：已读完 `02_display_pipeline陪读.md` 的 Stage 3；理解「生产者/消费者」与「槽位」两个词。
 > 预计时长：70–90 分钟（含末尾缓冲槽数演算任务）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；`build/make/core/version_defaults.mk` 默认版本 TP1A）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；`build/make/core/version_defaults.mk` 默认版本 TP1A）。
 > 陪读定位：读码路线 + 提问脚本。所有行号来自本次真实 Grep/Read；未核实处写方法级描述并标注。
 
 ---
@@ -27,9 +27,9 @@
 ## Stage 1：状态核心——槽、队列、计数都在 Core
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\libs\gui\BufferQueueCore.cpp` 行 120–122、233–263
-  - `Z:\yb103\frameworks\native\libs\ui\include\ui\BufferQueueDefs.h` 行 25
-  - `Z:\yb103\frameworks\native\libs\gui\include\gui\BufferQueueDefs.h` 行 26–27
+  - `源码根目录\frameworks\native\libs\gui\BufferQueueCore.cpp` 行 120–122、233–263
+  - `源码根目录\frameworks\native\libs\ui\include\ui\BufferQueueDefs.h` 行 25
+  - `源码根目录\frameworks\native\libs\gui\include\gui\BufferQueueDefs.h` 行 26–27
 - **先看什么（带着问题）**：
   1. `mMaxBufferCount` 初值是多少？`NUM_BUFFER_SLOTS` 又是多少？
   2. 实际可用槽数是怎么被「收紧」的？
@@ -44,7 +44,7 @@
 
 ## Stage 2：生产者 dequeue——取一块「可写」的 buffer
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\libs\gui\BufferQueueProducer.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\libs\gui\BufferQueueProducer.cpp`
 - **行号区间**：行 94、289–293、412、454、524、622、673–681（fence 就绪语义另见 `Surface.cpp:748`）
 - **先看什么（带着问题）**：
   1. 空闲槽是怎么被取出的？没有空闲槽时走哪条分支？
@@ -61,7 +61,7 @@
 
 ## Stage 3：生产者 queue / cancel——交回与放弃是两条路
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\libs\gui\BufferQueueProducer.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\libs\gui\BufferQueueProducer.cpp`
 - **行号区间**：行 882、903、939–947、960、1041、1081、1165、742
 - **先看什么（带着问题）**：
   1. `queueBuffer` 的入参里 fence 叫什么？它为什么不能是 NULL？
@@ -78,7 +78,7 @@
 
 ## Stage 4：消费者 acquire / release——取走与归还
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\libs\gui\BufferQueueConsumer.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\libs\gui\BufferQueueConsumer.cpp`
 - **行号区间**：行 78、101、166、224、261、270、442、450、470、496
 - **先看什么（带着问题）**：
   1. 消费者从哪里取帧？取之前要等什么？
@@ -95,8 +95,8 @@
 ## Stage 5：生产端门面——App 眼里的「画布」是什么
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\base\core\java\android\view\Surface.java` 行 456、484、510
-  - `Z:\yb103\frameworks\native\libs\gui\Surface.cpp` 行 680、1229、2515、2610
+  - `源码根目录\frameworks\base\core\java\android\view\Surface.java` 行 456、484、510
+  - `源码根目录\frameworks\native\libs\gui\Surface.cpp` 行 680、1229、2515、2610
 - **先看什么（带着问题）**：
   1. `lockCanvas` / `unlockCanvasAndPost` 在 Java 与 native 两侧分别对应什么？
   2. ANativeWindow 的 `dequeueBuffer` / `queueBuffer` 在 Surface.cpp 的哪几行？
@@ -151,7 +151,7 @@
 5. **Fence 双重名字**：生产者侧 release = 消费者侧 acquire；本基线行 903（`queueBuffer` 的 fence 不能为 NULL）与 `Consumer.cpp:78` 的等待是一对。
 6. **`Surface.lockCanvas` 到 native 的映射**：Java 在 `Surface.java:456/484/510`，native 在 `Surface.cpp:2515/2610`，不要只查一个文件。
 7. **Gralloc / Fence 内核实现属边界**：DMA-BUF、Ion、sync_file 的具体实现不在本陪读范围，只讲「内存从哪来」「何时可读写」。
-8. **行号仅对 `Z:\yb103\` 有效**：厂商分支可能改动 Producer/Consumer 的策略分支，换分支先 Grep 方法名。
+8. **行号仅对 `源码根目录` 有效**：厂商分支可能改动 Producer/Consumer 的策略分支，换分支先 Grep 方法名。
 
 ---
 

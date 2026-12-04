@@ -1,15 +1,15 @@
 # 内存与 OOM 管理（功能 7）
 
-> 源码基线：`Z:\yb103\`（Android 13 / SDK 33 / TP1A）
+> 源码基线：Android 13 / SDK 33 / TP1A
 > 核心文件：
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessStateRecord.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\LmkdConnection.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\LowMemDetector.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\CacheOomRanker.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppProfiler.java`
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessStateRecord.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\LmkdConnection.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\LowMemDetector.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\CacheOomRanker.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\AppProfiler.java`
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java`
 >
 > 一句话摘要：AMS 用 `OomAdjuster` 为每个进程算出 `oom_adj`（杀进程优先级）与 `procState`（进程状态）两套独立值，`oom_adj` 经 lmkd socket 下发内核供 lowmemorykiller 决策；本篇先引官方 `OomAdjuster.md` 设计，再逐层剖析常量、计算、下发与内存压力联动。
 
@@ -640,7 +640,7 @@ graph TD
 - `adb shell am watch-apps <pkg>`：观察 adj 随前后台切换的变化。
 - `logcat -s ActivityManager`：`OOM_ADJ` / `Making top` / `Making empty` 等计算日志（`reportOomAdjMessageLocked`）。
 
-### 版本差异（本基线 Z:\yb103\ 为 Android 13 / TP1A 现状）
+### 版本差异（本基线 源码根目录 为 Android 13 / TP1A 现状）
 
 - 老版本是内核 lowmemorykiller 驱动直接读 `oom_adj`；现版本是 **lmkd 用户态守护进程**通过 socket 协议与内核交互，AMS 只与 lmkd 通信。
 - Android R 起新增 **Process Capabilities**（进程能力位，`OomAdjuster.md` 官方说明），与 adj/procState 并列计算。

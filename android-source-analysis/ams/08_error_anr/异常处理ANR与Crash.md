@@ -1,10 +1,10 @@
 # 异常处理：ANR 与 Crash（功能 8）
 
-> **源码基线**：`Z:\yb103\`（本机真实 Android 源码树，含 MTK 平台定制）
+> **源码基线**：`源码根目录`（本机真实 Android 源码树，含 MTK 平台定制）
 >
 > **核心文件清单**
 >
-> | 作用 | 路径（相对 `Z:\yb103\`） |
+> | 作用 | 路径（相对 AOSP 源码根目录） |
 > | --- | --- |
 > | AMS 主体（崩溃入口 / dropbox / dumpStackTraces） | `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java` |
 > | Java Crash 策略中枢 | `frameworks/base/services/core/java/com/android/server/am/AppErrors.java` |
@@ -93,7 +93,7 @@ graph TD
 
 ### 2.1 Java Crash 起点：应用进程自杀前的最后一次 Binder 调用
 
-`Z:\yb103\frameworks\base\core\java\com\android\internal\os\RuntimeInit.java`
+`源码根目录\frameworks\base\core\java\com\android\internal\os\RuntimeInit.java`
 
 ```java
 // 行 160-194：KillApplicationHandler.uncaughtException
@@ -122,7 +122,7 @@ public void uncaughtException(Thread t, Throwable e) {
 
 ### 2.2 AMS 收口：Java 与 Native 汇流
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
 
 ```java
 // 行 8573-8580：Binder 入口，仅做 processName 归一
@@ -150,7 +150,7 @@ void handleApplicationCrashInner(String eventType, ProcessRecord r, String proce
 
 ### 2.3 崩溃策略核心：什么时候不弹框、直接杀
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppErrors.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppErrors.java`
 
 ```java
 // 行 860-946（节选）：handleAppCrashLSPB
@@ -180,7 +180,7 @@ if (quickCrash || isProcOverCrashLimitLBp(app, now)) {                      // �
 }
 ```
 
-**真实常量值**（`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java`）：
+**真实常量值**（`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java`）：
 
 | 常量 | 默认值 | 行号 | 含义 |
 | --- | --- | --- | --- |
@@ -197,7 +197,7 @@ final boolean shouldThottle = crashShowErrorTime != null
 
 ### 2.4 ANR 异步排队：为什么必须异步
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\AnrHelper.java`
 
 ```java
 // 行 77-101：入队即返回，调用方（持 AMS 锁的线程）不阻塞
@@ -236,7 +236,7 @@ public void run() {
 
 ### 2.5 ANR 执行体：收集 pid → dump → CPU → dropbox → 弹框
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessErrorStateRecord.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessErrorStateRecord.java`
 
 ```java
 // 行 254-356（节选）：appNotResponding 的前半段
@@ -306,7 +306,7 @@ mService.mUiHandler.sendMessageDelayed(msg, anrDialogDelayMs);            // 行
 
 ### 2.6 traces 文件怎么来的
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java`
 
 ```java
 // 行 3485-3564（节选）：dumpStackTraces
@@ -341,7 +341,7 @@ long remainingTime = 20 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 
 #### (1) Service 超时
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java`
 
 ```java
 // 行 208-212：常量
@@ -419,16 +419,16 @@ mAnrHelper.appNotResponding(proc, activityShortComponentName, aInfo,
 ```
 
 超时值（Native 常量，Java 侧有镜像）：
-- `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 26：`const int UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000; // 5 seconds`
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 86-88：`DEFAULT_INPUT_DISPATCHING_TIMEOUT = UNMULTIPLIED_... * HwTimeoutMultiplier()`
-- Java 镜像：`Z:\yb103\frameworks\base\core\java\android\os\InputConstants.java` 行 21-22 `DEFAULT_DISPATCHING_TIMEOUT_MILLIS`
+- `源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 26：`const int UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000; // 5 seconds`
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 86-88：`DEFAULT_INPUT_DISPATCHING_TIMEOUT = UNMULTIPLIED_... * HwTimeoutMultiplier()`
+- Java 镜像：`源码根目录\frameworks\base\core\java\android\os\InputConstants.java` 行 21-22 `DEFAULT_DISPATCHING_TIMEOUT_MILLIS`
 
 **即输入事件 ANR 是 5 秒 × multiplier，而且窗口可以自定义（`InputDispatcher.cpp` 行 741 `window->getDispatchingTimeout(...)`）。**
 
 #### (4) ContentProvider 发布超时
 
 ```java
-// ContentResolver.java（Z:\yb103\frameworks\base\core\java\android\content\ContentResolver.java）行 786-787
+// ContentResolver.java（源码根目录\frameworks\base\core\java\android\content\ContentResolver.java）行 786-787
 public static final int CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS =
         10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 // 行 794-795：等待 provider 就绪的时间 = publish + 10 秒
@@ -460,7 +460,7 @@ void processContentProviderPublishTimedOutLocked(ProcessRecord app) {
 
 ### 2.8 Watchdog：system_server 自己卡死
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\Watchdog.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\Watchdog.java`
 
 ```java
 // 行 99：真实超时值
@@ -508,7 +508,7 @@ Watchdog 落 dropbox 的 tag：半超时 `"pre_watchdog"`（行 947），全超�
 
 ### 2.9 DropBox 限流
 
-`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\DropboxRateLimiter.java`
+`源码根目录\frameworks\base\services\core\java\com\android\server\am\DropboxRateLimiter.java`
 
 ```java
 // 行 32-36
@@ -988,7 +988,7 @@ adb logcat -d | grep -E "WATCHDOG KILLING|Watchdog"
 adb shell dumpsys activity processes | grep -iE "anr|crash|died"
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **ANR 从同步改异步**：现代版本 `AnrHelper` 彻底异步化（入队 + `AnrConsumerThread`），旧版是在 AMS 主锁里同步 dump。
 - **BroadcastQueueModernImpl**：新版广播可能走 `BroadcastQueueModernImpl`（部分厂商/版本），超时判定与旧 `BroadcastQueue` 并存，排查时注意区分。

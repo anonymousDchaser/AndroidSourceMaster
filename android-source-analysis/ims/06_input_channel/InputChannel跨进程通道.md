@@ -1,6 +1,6 @@
 # InputChannel 跨进程通道（功能06）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/libs/input/InputTransport.cpp`、`frameworks/native/include/input/InputTransport.h`、`frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`frameworks/base/core/java/android/view/InputChannel.java`、`frameworks/base/core/jni/android_view_InputChannel.cpp`、`frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java`、`WindowState.java`、`frameworks/base/services/core/java/com/android/server/input/InputManagerService.java`
 > 行号来自真实 Grep/Read。**路径纠正**：本基线 JNI 是 `android_view_InputChannel.cpp`，不存在题述的 `com_android_server_input_InputChannel.cpp`；`InputTransport.h` 位于 `frameworks/native/include/input/`。
 
@@ -688,7 +688,7 @@ graph TD
 4. **「行 5508 和 5542 是同一个调用」——不准确。** 5508 直接调底层，5542 调包装（行 366）再转调。
 5. **「事件发出就完事」——错。** 必须等 FINISHED（行 501→722），否则 ANR。
 
-### 8.3 版本差异与厂商痕迹（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异与厂商痕迹（本基线现状）
 
 - **JNI 路径**：本基线为 `android_view_InputChannel.cpp`，无 `com_android_server_input_InputChannel.cpp`。
 - **`InputTransport.h` 位置**：`frameworks/native/include/input/InputTransport.h`。

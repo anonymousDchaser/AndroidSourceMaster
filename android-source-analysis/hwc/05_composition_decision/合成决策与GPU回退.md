@@ -1,7 +1,7 @@
 # 合成决策与 GPU 回退（功能 05）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `awk` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\CompositionEngine\src\OutputLayer.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `awk` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\CompositionEngine\src\OutputLayer.cpp`。
 > 核心文件：`CompositionEngine/src/Output.cpp`、`OutputLayer.cpp`、`Display.cpp`、`DisplayColorProfile.cpp`、`RenderSurface.cpp`；枚举 `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/Composition.aidl` 与 `2.1/IComposerClient.hal`；HWC 侧 `DisplayHardware/HWC2.cpp`、`AidlComposerHal.cpp`、`HWComposer.cpp`、`HWComposer.h`。
 > 一句话摘要：每个 Layer 的 `Composition` 类型由 SF 侧 `writeCompositionTypeToHWC` 经 `setLayerCompositionType` 写进 Writer，HAL 在 validate 后用 `getChangedCompositionTypes` 把叠不了的层改回 `CLIENT`，SF 经 `applyChangedTypesToLayers` 接受并让 RenderEngine 画进 client target；本基线实测**没有 Refresher 类型**，且 SF 侧不数 plane，plane 超限与格式不支持由 HAL 通过 changed 请求回退，只有 secure 层、非法旋转、圆角、dataspace 不支持等由 SF 侧主动强制 Client。
 
@@ -572,7 +572,7 @@ adb shell logcat -d | grep -iE "Invalid device requested composition type change
 adb shell dumpsys SurfaceFlinger --displays
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **枚举第 6 值改名**：composer3 AIDL 用 `DISPLAY_DECORATION`（`Composition.aidl:88`）取代旧资料中的 `Refresher`；`getDisplayDecorationSupport`（`HWC2.cpp:629-634`）是配套能力查询。
 

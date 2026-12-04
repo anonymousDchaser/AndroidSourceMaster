@@ -3,15 +3,15 @@
 > **对应专题**：[`ams/10_fgs_bgstart/前台服务与后台启动限制.md`](../10_fgs_bgstart/前台服务与后台启动限制.md)（设计权衡、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：知道 `startService` / `startForegroundService` 的区别；知道 `ServiceRecord` 是服务端的服务记录；知道 `CompatChanges` 按 uid/targetSdk 灰度。
 > **预计时长**：约 120–150 分钟（5 个 Stage；Stage 3、Stage 4 是两条不同的时间闸，务必连续读完再对照）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；下列行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先记两道时间闸 → 看 `startServiceLocked` 总闸门 → 读四态门禁 → 走 FGS 契约与超时 → 拆分层框架与临时白名单。
 
 ---
 
 ## Stage 1：鸟瞰——常量表与总入口
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 232、234、669、675
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 217、344、352、683-758
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 232、234、669、675
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 217、344、352、683-758
 - **打开 3**：同文件行 785-818
 
 **先看什么（带着问题）**：
@@ -36,8 +36,8 @@
 
 ## Stage 2：四态门禁——`getAppStartModeLOSP`
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 6103、6151、6180、6184-6244
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\android\app\ActivityManager.java`（方法级检索 `APP_START_MODE_NORMAL` / `APP_START_MODE_DELAYED` / `APP_START_MODE_DISABLED`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 6103、6151、6180、6184-6244
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\android\app\ActivityManager.java`（方法级检索 `APP_START_MODE_NORMAL` / `APP_START_MODE_DELAYED` / `APP_START_MODE_DISABLED`）
 
 **先看什么（带着问题）**：
 1. 什么条件下才进入限制分支？uid 在前台时走哪条路？
@@ -60,7 +60,7 @@
 
 ## Stage 3：FGS 契约——`startForeground` 的校验链
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 1799-1882（`setServiceForegroundInnerLocked`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 1799-1882（`setServiceForegroundInnerLocked`）
 - **打开 2**：同文件行 217、2258、2280、2308（`mFgsNotificationDeferred`）
 - **打开 3**：同文件行 6423-6447（`setFgsRestrictionLocked` 定义）、6482、6722、6802（豁免原因）
 
@@ -87,8 +87,8 @@
 
 ## Stage 4：超时链——别把 ANR 和 Crash 搞混
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 5859-5868（调度）、行 5784-5820（超时处理）、行 5838-5846（crash）、行 4590 与 4644-4669（`bringDownServiceLocked` 中的 fgRequired 分支）
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1529、1531、1725-1735
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 5859-5868（调度）、行 5784-5820（超时处理）、行 5838-5846（crash）、行 4590 与 4644-4669（`bringDownServiceLocked` 中的 fgRequired 分支）
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1529、1531、1725-1735
 
 **先看什么（带着问题）**：
 1. 超时消息发出时，哪一行设置 `fgWaiting = true`？
@@ -112,10 +112,10 @@
 
 ## Stage 5：分层框架与临时白名单
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppRestrictionController.java` 行 195、1523、1740、1808、2154、3098-3102
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppFGSTracker.java` 行 781、792、799、824、829、834、839、939
-- **打开 3**：`Z:\yb103\frameworks\base\core\java\android\app\ActivityManager.java` 行 982-1035（`RESTRICTION_LEVEL_*`）
-- **打开 4**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1251、1279、1282、6270、15988-16018、16025-16048
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppRestrictionController.java` 行 195、1523、1740、1808、2154、3098-3102
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppFGSTracker.java` 行 781、792、799、824、829、834、839、939
+- **打开 3**：`源码根目录\frameworks\base\core\java\android\app\ActivityManager.java` 行 982-1035（`RESTRICTION_LEVEL_*`）
+- **打开 4**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1251、1279、1282、6270、15988-16018、16025-16048
 
 **先看什么（带着问题）**：
 1. 为什么说限制是「分层框架」而不是散装 if？

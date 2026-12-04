@@ -2,8 +2,8 @@
 
 > 对应专题：`wms/08` 窗口策略与性能场景
 > 前置阅读：`wms/demos/02_focus_top`（焦点与层号）、`sf/demos/06`（SF 侧全局帧率覆盖）
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK MSync 3.0 + CVIAUTO 车机定制；行号均来自本基线真实 `grep`/`sed`）
-> 核心文件：`Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java`、`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java`、`RefreshRatePolicy.java`、`WindowState.java`、`WindowManagerService.java`、`Z:\yb103\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java`、`DisplayModeDirector.java`、`LocalDisplayAdapter.java`、`Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`、`DisplayHardware\HWComposer.cpp`、`Scheduler\FrameRateOverrideMappings.cpp`、`Layer.cpp`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK MSync 3.0 + 厂商车机定制；行号均来自本基线真实 `grep`/`sed`）
+> 核心文件：`源码根目录\frameworks\base\core\java\android\view\WindowManager.java`、`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java`、`RefreshRatePolicy.java`、`WindowState.java`、`WindowManagerService.java`、`源码根目录\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java`、`DisplayModeDirector.java`、`LocalDisplayAdapter.java`、`源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`、`DisplayHardware\HWComposer.cpp`、`Scheduler\FrameRateOverrideMappings.cpp`、`Layer.cpp`
 > 一句话摘要：**窗口侧的 `preferredRefreshRate` 只是「一票」，不是「命令」**——它经 WMS 汇总成 display 级请求，交给 `DisplayModeDirector` 与用户设置、低电量、温控、UDFPS 一起投票，最后由 SF 的 `RefreshRateConfigs` 选模并调 HWC 的 `setActiveConfig`；应用若想精确控制，应改用 `Surface.setFrameRate` 走图层帧率通道。
 
 ---
@@ -579,7 +579,7 @@ holder.getSurface().setFrameRate(30f,
 | `.../server/wm/WindowManagerService.java` | 修改 | 持有策略对象 |
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m services -j32

@@ -3,16 +3,16 @@
 > **对应专题**：[`ams/05_contentprovider/ContentProvider管理.md`](../05_contentprovider/ContentProvider管理.md)（原理、面试题、模块关系看专题；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：Binder 基础（`IApplicationThread` 反向 Binder 调用）、AMS 持有 `mService` 全局锁的概念、`ProcessRecord` 大致是什么。
 > **预计时长**：约 60–90 分钟（5 个 Stage，Stage 3 建议单独留出 25 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；本文所有行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；本文所有行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先认清 4 个数据结构 → 跟客户端 `query` 到 AMS → 啃 `getContentProviderImpl` 三分支 → 看两种等待与唤醒 → 看发布、计数与死亡清理。
 
 ---
 
 ## Stage 1：鸟瞰——先认清四张表与四个结构
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProviderMap.java` 行 56-63
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ContentProviderRecord.java` 行 43、51、61-63、190-225
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ContentProviderConnection.java` 行 44-55
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProviderMap.java` 行 56-63
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ContentProviderRecord.java` 行 43、51、61-63、190-225
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ContentProviderConnection.java` 行 44-55
 
 **先看什么（带着问题）**：
 1. `ProviderMap` 为什么要维护**四张**表而不是一张？名字索引与类名索引各解决什么问题？
@@ -33,9 +33,9 @@
 
 ## Stage 2：客户端慢路径——从 query 到 Binder 调用
 
-- **打开 1**：`Z:\yb103\frameworks\base\core\java\android\content\ContentResolver.java` 行 1203-1232、786-795
-- **打开 2**：`Z:\yb103\frameworks\base\core\java\android\app\ContextImpl.java` 行 3395-3438
-- **打开 3**：`Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 7207-7234、7062-7123
+- **打开 1**：`源码根目录\frameworks\base\core\java\android\content\ContentResolver.java` 行 1203-1232、786-795
+- **打开 2**：`源码根目录\frameworks\base\core\java\android\app\ContextImpl.java` 行 3395-3438
+- **打开 3**：`源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 7207-7234、7062-7123
 
 **先看什么（带着问题）**：
 1. `ContentResolver.query` 为什么先拿 unstable，再在异常里换 stable？
@@ -57,8 +57,8 @@
 
 ## Stage 3：心脏——`getContentProviderImpl` 的三条出口
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 6639-6644、6692-6720
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 113-138、158-314、316-529
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 6639-6644、6692-6720
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 113-138、158-314、316-529
 
 **先看什么（带着问题）**：
 1. AMS 里还找得到 `getContentProviderImpl` 吗？找不到的话它去哪了？
@@ -82,9 +82,9 @@
 
 ## Stage 4：两种等待、两条唤醒通道
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 535-605
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\android\app\ActivityThread.java` 行 7083-7098、1924-1934
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1867-1871
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 535-605
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\android\app\ActivityThread.java` 行 7083-7098、1924-1934
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 1867-1871
 
 **先看什么（带着问题）**：
 1. `caller != null`（普通 App）时，AMS 的 Binder 线程会挂住 20 秒吗？
@@ -106,9 +106,9 @@
 
 ## Stage 5：发布、计数与死亡清理
 
-- **打开 1**：`Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 7032-7055、7470-7534、7596、288、7315
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 645-734、1368-1437、1706-1787、1159-1165
-- **打开 3**：`Z:\yb103\frameworks\base\core\java\android\content\ContentProvider.java` 行 2420-2453
+- **打开 1**：`源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 7032-7055、7470-7534、7596、288、7315
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ContentProviderHelper.java` 行 645-734、1368-1437、1706-1787、1159-1165
+- **打开 3**：`源码根目录\frameworks\base\core\java\android\content\ContentProvider.java` 行 2420-2453
 
 **先看什么（带着问题）**：
 1. Provider 的 `onCreate` 与 `Application.onCreate` 谁先？夹在中间的是哪个方法？

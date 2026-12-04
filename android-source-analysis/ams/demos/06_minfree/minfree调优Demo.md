@@ -1,7 +1,7 @@
 # AMS Demo 06：minfree 调优（深度版，完整可照抄）
 
 > 对应专题：`ams/13` 案例 6 ｜ 机制基础：`ams/07` 的内存与 OOM 章节
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/am/ProcessList.java`、`ActivityManagerConstants.java`、`system/memory/lmkd/lmkd.cpp`、`system/memory/lmkd/reaper.cpp`、`core/res/res/values/config.xml`
 > 一句话摘要：minfree 只是“**给 lmkd 的一组水位线**”，它决定“内存低到什么程度开始杀”，不决定“先杀谁”；在 A13 默认 PSI 策略下，**改 minfree 甚至不会改变 lmkd 的选择**。
 
@@ -641,10 +641,10 @@ ro.lmk.psi_complete_stall_ms=700
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 
 # 确认最终水位

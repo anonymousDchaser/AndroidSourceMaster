@@ -1,7 +1,7 @@
 # AMS Demo 07：开机预加载（深度版，完整可照抄）
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 7 ｜ 机制基础：`ams/01` 启动流程、`ams/06` 进程启动
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + Cviauto 车机定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`core/java/com/android/internal/os/ZygoteInit.java`、`services/core/java/com/android/server/pm/InitAppsHelper.java`、`pm/DexOptHelper.java`、`pm/PackageManagerService.java`、`services/java/com/android/server/SystemServer.java`、`core/java/android/app/ActivityThread.java`、`services/core/java/com/android/server/am/ActivityManagerService.java`、`core/java/android/app/ActivityManagerInternal.java`
 > 一句话摘要：预加载不是「让 App 提前跑起来」，而是**把「fork 进程 + 加载 dex + 跑 Application.onCreate」这段固定成本，从用户点击那一刻挪到开机后的空闲窗口**；它必然拿开机时间与内存换首次体验，所以必须先量化、再限额。
 
@@ -35,7 +35,7 @@
 
 分级结论：**安全件走常驻**（`android:persistent`，由 `startPersistentApps` 拉起，`ActivityManagerService.java` 行 6587）；**体验件走预加载**（开机完成后拉进程，占 cached 档，可被回收）；其余不预加载。
 
-本基线就是车机分支：`ActivityManagerService.java` 行 6594 读 `ro.cviauto.systemui.package`，行 6612 给每个 persistent 应用加 1000ms 串行延迟。这就是「常驻应用也要排队，避免同时初始化打爆内存」的现成证据。
+本基线就是车机分支：`ActivityManagerService.java` 行 6594 读 `ro.vendor.systemui.package`，行 6612 给每个 persistent 应用加 1000ms 串行延迟。这就是「常驻应用也要排队，避免同时初始化打爆内存」的现成证据。
 
 ### 1.3 业务痛点
 
@@ -177,8 +177,8 @@ Zygote 在 fork 出任何进程之前，把类、资源、HAL、图形驱动、�
 **必须纠正的旧结论**：很多资料写「改 `ActivityThread.preloadResources` / `preloadClass`」。本基线实测：
 
 ```bash
-ssh yb103 "grep -n 'preloadResources\|preloadClass\|preloadDrawables' \
-  ~/yb103/frameworks/base/core/java/android/app/ActivityThread.java"   # 输出为空
+ssh aosp-host "grep -n 'preloadResources\|preloadClass\|preloadDrawables' \
+  ~/aosp/frameworks/base/core/java/android/app/ActivityThread.java"   # 输出为空
 ```
 
 即 **`ActivityThread` 在本基线已无这三个符号**，资源预加载全部收敛到 `ZygoteInit.preloadResources`。按旧资料改，连编译都过不了。
@@ -315,11 +315,11 @@ ssh yb103 "grep -n 'preloadResources\|preloadClass\|preloadDrawables' \
             try {
                 final List<ApplicationInfo> apps = AppGlobals.getPackageManager()
                         .getPersistentApplications(STOCK_PM_FLAGS | matchFlags).getList();
-                final String cviautoSystemUI = SystemProperties.get("ro.cviauto.systemui.package", "com.cviauto.systemui");
+                final String vendorSystemUI = SystemProperties.get("ro.vendor.systemui.package", "com.vendor.systemui");
                 for (ApplicationInfo app : apps) {
                     if (!"android".equals(app.packageName)) {
-                        //20260205 Modify by Joey. Let Cviauto SystemUI start direct. {@
-                        if (!TextUtils.isEmpty(cviautoSystemUI) && cviautoSystemUI.equals(app.packageName)) {
+                        //20260205 Modify by Joey. Let vendor SystemUI start direct. {@
+                        if (!TextUtils.isEmpty(vendorSystemUI) && vendorSystemUI.equals(app.packageName)) {
                             synchronized (ActivityManagerService.this) {
                             final ProcessRecord proc = addAppLocked(
                                     app, null, false, null /* ABI override */,
@@ -333,7 +333,7 @@ ssh yb103 "grep -n 'preloadResources\|preloadClass\|preloadDrawables' \
                         }
 ```
 
-这是车机分支的真实定制：**Cviauto SystemUI 直接起，其余 persistent 应用走行 6612 的 `postDelayed(..., 1000)` 串行排队**。它解决「多个常驻应用同时初始化导致峰值内存爆掉」，代价是最后一个晚 1s 起。**串行 + 间隔不是保守，而是必需**，本 Demo 的 `gap_ms` 就来自这里。
+这是车机分支的真实定制：**厂商 SystemUI 直接起，其余 persistent 应用走行 6612 的 `postDelayed(..., 1000)` 串行排队**。它解决「多个常驻应用同时初始化导致峰值内存爆掉」，代价是最后一个晚 1s 起。**串行 + 间隔不是保守，而是必需**，本 Demo 的 `gap_ms` 就来自这里。
 
 被调用的底层入口是 `ActivityManagerInternal.startProcess`（声明在 `frameworks/base/core/java/android/app/ActivityManagerInternal.java` 行 483），AMS 实现在 `ActivityManagerService.java` 行 17521-17541：加锁后调 `startProcessLocked(processName, info, knownToBeDead, 0, new HostingRecord(hostingType, hostingName, isTop), ZYGOTE_POLICY_FLAG_LATENCY_SENSITIVE, false, false)`。
 
@@ -640,15 +640,15 @@ public final class BootPreloadDispatcher {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 
 # warmup 服务侧
 mmma packages/apps/VendorNav -j16
-adb push out/target/product/yb103/system/app/VendorNav/VendorNav.apk /system/app/VendorNav/
+adb push out/target/product/aosp/system/app/VendorNav/VendorNav.apk /system/app/VendorNav/
 ```
 
 SELinux 检查：`adb shell getprop persist.sys.ams.demo.preload`，以及 `adb logcat -b all | grep avc | grep ams.demo`。本 Demo 只读属性，`system_server` 需 `get_prop` 权限；若后续要写属性还需 `set_prop`。

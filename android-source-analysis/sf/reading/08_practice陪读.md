@@ -3,7 +3,7 @@
 > 对应专题：[显示定制实战：全局水印 / 专属 Surface / 多屏异显 / 一屏多显](../08_practice/显示定制实战.md)
 > 前置知识：已读完 `01`–`05` 与 `07_customization陪读.md`；理解「图层归属 = Layer 归哪个 Display / 区域」，知道 Transaction 批量提交属性；不需要驱动知识。
 > 预计时长：90–110 分钟（四个实战共用一条路线 + 对照 4 个 demo + 一轮验证命令）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；多屏/合成路径带 MTK 宏，见卡点清单）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；多屏/合成路径带 MTK 宏，见卡点清单）。
 > 陪读定位：这是「读码路线 + 提问脚本」。四个实战共享同一套路：**先读官方实现 → 再读定制 hook → 再对照 demo 代码 → 再验证命令**，不要按专题顺序把四个案例当四篇独立文章读。
 
 ---
@@ -24,8 +24,8 @@
 ## Stage 1：先读官方实现——四个实战共用的底座
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
 - **行号区间**：`SurfaceFlinger.cpp` 行 2343、2630、2662、2727、5659、3492、1421/1448/1563；`HWComposer.cpp` 行 395、516
 - **先看什么（带着问题）**：
   1. Layer 是怎么被创建的？创建后按什么顺序进入合成？
@@ -42,9 +42,9 @@
 ## Stage 2：实战一 / 二的 hook——加层、置顶、裁剪、归属
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java`
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java`
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicy.java`
+  - `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java`
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java`
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicy.java`
 - **行号区间**：`SurfaceControl.java` 行 105/129、1192、1461、2793、3068、3244、1337、3391；`WindowState.java` 行 832–833、5828；`DisplayAreaPolicy.java` 行 49/95/97/117
 - **先看什么（带着问题）**：
   1. 创建水印层的代码骨架，每个方法对应 native 层的哪一行？
@@ -61,10 +61,10 @@
 ## Stage 3：实战三 / 四的 hook——多屏注册与区域裁剪
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicy.java`
-  - `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicy.java`
+  - `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java`
+  - `源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`
 - **行号区间**：`SurfaceFlinger.cpp` 行 3492、3625、3647、1421/1448/1563、2248、2727；`DisplayAreaPolicy.java` 行 166–186；`SurfaceControl.java` 行 3244；`HWComposer.cpp` 行 395/516
 - **先看什么（带着问题）**：
   1. 显示加入/移除的源码锚点在哪？热插拔时谁调用它们？
@@ -141,7 +141,7 @@ adb shell getprop persist.sys.demo.watermark
 - 能用自己的话讲出四个实战的主链：**需求翻译成层归属 → 官方底座（createLayer / traverseInZOrder / processDisplayAdded / mDisplays）→ hook（SurfaceControl / Transaction / DisplayAreaPolicy / setCrop）→ demo 代码 → dumpsys + input 三方验证**。
 - 能在源码里指出关键分支：置顶惯用法（`WindowState.java:5828`）、区域裁剪（`SurfaceControl.java:3244`）、显示注册与移除（`SurfaceFlinger.cpp:3492/3647`）、厂商归属扩展点（`DisplayAreaPolicy.java:166-186`）、Z 序收集（`SurfaceFlinger.cpp:2662`）。
 - 能回答全部 5 个 Stage 自测问题，并说明「为什么裁剪后必须同步 touchableRegion」。
-- 能独立核实一个 demo：把它的每个 API 在 `Z:\yb103\` 里 Grep 到声明，再用 `dumpsys display` + `dumpsys input` 说出验证时该看什么。
+- 能独立核实一个 demo：把它的每个 API 在 `源码根目录` 里 Grep 到声明，再用 `dumpsys display` + `dumpsys input` 说出验证时该看什么。
 
 ---
 

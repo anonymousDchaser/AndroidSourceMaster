@@ -1,6 +1,6 @@
 # 窗口 Surface 生命周期与 BLAST（功能 07）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，含 MTK 厂商定制）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 厂商定制）
 > 核心文件：
 > - `frameworks/base/core/java/android/view/ViewRootImpl.java`
 > - `frameworks/base/services/core/java/com/android/server/wm/Session.java`
@@ -677,7 +677,7 @@ Java 层（行 27）是壳，native 层是真正的 buffer 队列。它一边通
 
 `adb shell dumpsys SurfaceFlinger --list` 列出所有 Layer；`dumpsys SurfaceFlinger --latency <Layer名>` 看帧提交延迟；`dumpsys window` 看 WMS 窗口状态与 `mHasSurface`；`settings get global development_use_blast_adapter_vr` 查 BLAST 全局开关（WMS 行 1264 读取的键）。完整命令见第 5 章阶段四。
 
-### 8.3 版本差异（本基线 `Z:\yb103\` 现状）
+### 8.3 版本差异（本基线现状）
 
 - **BLAST 是 Android 12+ 的新架构**：本基线 `BLASTBufferQueue.java` 已完整存在，但保留了 `mUseBLAST` 开关（行 1264）和 `forceDisableBLAST`（行 10998）作为回退手段。老版本 AOSP（Android 11 及以前）没有此类。
 - **`LOCAL_LAYOUT` 分支是新增优化**：`ViewRootImpl.java` 行 8217 起，部分布局计算下沉 App 侧（`computeFrames` 行 8242），但 SurfaceControl 仍需 WMS 创建。照搬老代码结论会漏掉这个分支。

@@ -3,7 +3,7 @@
 > 对应专题：[性能与卡顿分析](../06_performance/性能与卡顿分析.md)
 > 前置知识：知道 VSync 与帧的概念、能看懂 `dumpsys` 输出、了解 App 有主线程/渲染线程；不需要会调 GPU 驱动。
 > 预计时长：60–80 分钟（含 5 个 Stage 的自测与一组 gfxinfo / timestats / atrace 对照）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；FrameTimeline 为本基线标准实现，厂商统计钩子见卡点清单）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；FrameTimeline 为本基线标准实现，厂商统计钩子见卡点清单）。
 > 陪读定位：这是「读码路线 + 提问脚本」，专题正文负责讲透原理。下文所有行号均来自本次真实 Grep/Read。
 
 ---
@@ -23,7 +23,7 @@
 
 ## Stage 1：帧预算的标尺——16.6ms 从哪来
 
-- **打开哪个文件**：`Z:\yb103\frameworks\base\core\java\android\view\Choreographer.java`
+- **打开哪个文件**：`源码根目录\frameworks\base\core\java\android\view\Choreographer.java`
 - **行号区间**：行 203、行 286–305、行 999–1002
 - **先看什么（带着问题）**：
   1. `mFrameIntervalNanos` 是常量还是算出来的？刷新率从哪拿？
@@ -39,7 +39,7 @@
 
 ## Stage 2：分段计时的数据源——FrameTimeline 怎么记录一帧
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\FrameTimeline\FrameTimeline.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\FrameTimeline\FrameTimeline.cpp`
 - **行号区间**：行 767–778、835–852、890–924、1014–1023、1387–1423；辅助看行 42、431
 - **先看什么（带着问题）**：
   1. SF 段的起点和终点分别用什么方法打点？
@@ -55,7 +55,7 @@
 
 ## Stage 3：SF 侧的计时出口——present 之后还记了什么
 
-- **打开哪个文件**：`Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+- **打开哪个文件**：`源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
 - **行号区间**：行 2727–2740、行 6074–6096（dumpsys 选项表）
 - **先看什么（带着问题）**：
   1. `recordFrameDuration` 在什么位置调用？它量的是哪一段时间？
@@ -72,9 +72,9 @@
 ## Stage 4：合成侧的两个抓手——层数与合成方式
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\CompositionEngine\src\Display.cpp`
-  - `Z:\yb103\frameworks\native\libs\gui\BufferQueueCore.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\CompositionEngine\src\Display.cpp`
+  - `源码根目录\frameworks\native\libs\gui\BufferQueueCore.cpp`
 - **行号区间**：`SurfaceFlinger.cpp` 行 2642/2662–2670、2688、2820–2826、4783；`Display.cpp` 行 321–322；`BufferQueueCore.cpp` 行 120
 - **先看什么（带着问题）**：
   1. 哪些代码直接决定「这一帧要合成多少层」？
@@ -92,9 +92,9 @@
 ## Stage 5：按需合成与帧率覆盖——省电与高刷的开关
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\FrameRateOverrideMappings.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
-  - `Z:\yb103\frameworks\base\core\java\android\view\Choreographer.java`
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\FrameRateOverrideMappings.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\base\core\java\android\view\Choreographer.java`
 - **行号区间**：`FrameRateOverrideMappings.cpp` 行 22–23、54、86、110、124、134；`SurfaceFlinger.cpp` 行 2248、4114、4058–4064；`Choreographer.java` 行 999
 - **先看什么（带着问题）**：
   1. 「按 UID 覆盖帧率」的接口在哪？谁调用它？

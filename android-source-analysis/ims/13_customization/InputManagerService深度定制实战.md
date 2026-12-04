@@ -1,18 +1,18 @@
 # InputManagerService 深度定制实战 Top 10（功能 13）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，含 MTK 定制）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 定制）
 > 核心文件（首次出现给出绝对路径）：
-> - `Z:\yb103\frameworks\native\services\inputflinger\InputManager.cpp`（管线装配行 60-67、启停行 73-89）
-> - `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp`（线程行 63-70、循环行 81-143）
-> - `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 1060-1075、ANR 行 5849-5894）
-> - `Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp`（getEvents 行 1533、epoll_wait 行 1760）
-> - `Z:\yb103\frameworks\native\services\inputflinger\UnwantedInteractionBlocker.cpp`（触摸过滤行 328-354）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java`（start 行 475、注入行 869、策略回调行 2986-3018）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java`（类声明行 45、ANR 回调行 97-106）
-> - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AnrController.java`（类声明行 48、归属翻译行 63-78）
-> - `Z:\yb103\frameworks\base\core\java\android\view\KeyCharacterMap.java`（字符映射行 385）
-> - `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl`（超时基准行 26）
-> - `Z:\yb103\frameworks\base\core\jni\android_view_InputChannel.cpp`（通道 JNI 行 143-170）
+> - `源码根目录\frameworks\native\services\inputflinger\InputManager.cpp`（管线装配行 60-67、启停行 73-89）
+> - `源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp`（线程行 63-70、循环行 81-143）
+> - `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 1060-1075、ANR 行 5849-5894）
+> - `源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp`（getEvents 行 1533、epoll_wait 行 1760）
+> - `源码根目录\frameworks\native\services\inputflinger\UnwantedInteractionBlocker.cpp`（触摸过滤行 328-354）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java`（start 行 475、注入行 869、策略回调行 2986-3018）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java`（类声明行 45、ANR 回调行 97-106）
+> - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\AnrController.java`（类声明行 48、归属翻译行 63-78）
+> - `源码根目录\frameworks\base\core\java\android\view\KeyCharacterMap.java`（字符映射行 385）
+> - `源码根目录\frameworks\native\libs\input\android\os\IInputConstants.aidl`（超时基准行 26）
+> - `源码根目录\frameworks\base\core\jni\android_view_InputChannel.cpp`（通道 JNI 行 143-170）
 >
 > 一句话摘要：IMS 定制 = 在「采集 / 加工 / 策略 / 分发 / 焦点 / ANR / 通道 / 时延 / 热插拔 / 安全」十个职责面上找到最小 hook 点，注入产品策略，并用属性开关保证可回退。机制基础见本系列 01-10 专题；案例配套 demo 路径按规范给出。
 
@@ -100,7 +100,7 @@ graph TD
 | 14 | 触摸安全 | `InputDispatcher.cpp` 行 5059-5071、2821-2825 | 不可信触摸拦截、遮挡透明度阈值 |
 | 15 | 时延与丢弃 | `InputDispatcher.cpp` 行 572-584、1060-1075、941-949；`LatencyTracker.cpp` 行 68-85 | PerfBoost、陈旧事件裁剪、时延统计 |
 
-> 说明：表中相对路径均相对 `Z:\yb103\`；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS`（`IInputConstants.aidl` 行 26），值为 5000，并非名为 `INPUT_DISPATCHING_TIMEOUT_MILLIS` 的常量。
+> 说明：表中相对路径均相对 AOSP 源码根目录；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS`（`IInputConstants.aidl` 行 26），值为 5000，并非名为 `INPUT_DISPATCHING_TIMEOUT_MILLIS` 的常量。
 
 ### 2.1 管线装配：从两条线程到四段过滤
 

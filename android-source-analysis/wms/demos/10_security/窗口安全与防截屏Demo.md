@@ -1,8 +1,8 @@
 # WMS Demo 10：窗口安全与防截屏（深度版，完整可照抄）
 
 > 对应专题：`wms/12_casting_security` ｜ 机制基础：`wms/02`、`wms/03`，以及 SurfaceFlinger 的 secure 合成
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + CVIAUTO 车机定制分支；行号均来自本基线真实 grep/sed）
-> 核心文件：`Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java`、`Display.java`、`SurfaceControl.java`，`frameworks/base/services/core/java/com/android/server/wm/WindowState.java`、`WindowStateAnimator.java`、`WindowSurfaceController.java`、`WindowManagerService.java`、`DisplayContent.java`、`WindowContainer.java`、`RootWindowContainer.java`，以及 `frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`、`LogicalDisplay.java`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
+> 核心文件：`源码根目录\frameworks\base\core\java\android\view\WindowManager.java`、`Display.java`、`SurfaceControl.java`，`frameworks/base/services/core/java/com/android/server/wm/WindowState.java`、`WindowStateAnimator.java`、`WindowSurfaceController.java`、`WindowManagerService.java`、`DisplayContent.java`、`WindowContainer.java`、`RootWindowContainer.java`，以及 `frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`、`LogicalDisplay.java`
 > 一句话摘要：窗口侧的防截屏只有一条主链——**`LayoutParams.FLAG_SECURE` → `WindowState.isSecureLocked` → `WindowSurfaceController.setSecure` → `SurfaceControl.Transaction.setSecure` → SF 合成时排除 secure layer**。WMS 不抓屏、不涂黑，也不拦截 `screencap`；它只负责把“这个窗口不许被看见”翻译成 Surface 的 SECURE 位。
 
 ---
@@ -617,13 +617,13 @@ final class WindowSecurityPolicy {
 | `.../server/wm/RootWindowContainer.java` | 复用 | `refreshSecureSurfaceState` 已有 |
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 
 adb shell setprop persist.sys.wms.demo.secure.enable 1

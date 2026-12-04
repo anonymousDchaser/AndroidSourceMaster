@@ -1,6 +1,6 @@
 # Demo 03：多屏异显深度版（DMS 到 HWC 的全链路 + 车机三屏配置）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，含 MTK 补丁）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 补丁）
 > 核心文件：`LogicalDisplayMapper.java`、`LogicalDisplay.java`、`RootWindowContainer.java`、`DisplayAreaPolicy.java`、`SurfaceFlinger.cpp`、`HWComposer.cpp`、`HWC2.cpp`
 > 一句话：多屏异显不是「多开一个窗口」，而是「DisplayManager 分配 displayId 与 layerStack → WMS 为每屏建一棵 DisplayArea 树 → SF 为每屏跑一遍合成 → HWC 逐屏 validate/present」，四段任何一段错位，表现都是黑屏或串屏。
 

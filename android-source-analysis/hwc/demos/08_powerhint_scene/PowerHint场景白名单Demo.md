@@ -315,7 +315,7 @@ ADPF 的设计把场景判断放在**应用侧**：应用自己决定是否创�
 ### 6.1 编译
 
 ```bash
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh && lunch <产品>
 mmm frameworks/native/services/surfaceflinger -j$(nproc)
 ```

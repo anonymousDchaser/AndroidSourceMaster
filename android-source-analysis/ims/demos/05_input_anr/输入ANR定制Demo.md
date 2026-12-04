@@ -1,7 +1,7 @@
 # Demo 05：输入 ANR 定制（深度版，完整可照抄）
 
 > 对应专题：`ims/08_input_anr` ｜ 机制基础：`ams/08` ANR 与 Watchdog ｜ 分工对照：`ams/demos/03_anr`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`.../AnrTracker.cpp`、`.../Connection.h`、`services/core/java/com/android/server/input/InputManagerService.java`、`.../wm/AnrController.java`、`.../wm/ActivityRecord.java`、`.../am/ActivityManagerService.java`、`native/libs/input/android/os/IInputConstants.aidl`
 > 一句话摘要：输入 ANR 是**唯一一条从 native 发起的 ANR 链**——`InputDispatcher` 用 `AnrTracker` 记录每条连接最早的超时时刻，到点后 `onAnrLocked` 生成 reason，经 policy 回调穿过 JNI 到 WMS `AnrController`，再由 AMS 走通用的 `AnrHelper` 流程。改超时在 native，改弹框在后处理，两者不能混为一谈。
 
@@ -583,7 +583,7 @@ static bool shouldSuppressInputAnrLocked(const DispatchEntry& entry, const char*
 ## 六、集成与编译
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 m libinputflinger -j16     # 5.4 与 5.5

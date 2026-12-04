@@ -356,7 +356,7 @@ SF 的整个帧调度建立在「周期是可信的」这一前提上：`VsyncSc
 ### 6.1 编译
 
 ```bash
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh && lunch <产品>
 mmm frameworks/native/services/surfaceflinger -j$(nproc)
 ```

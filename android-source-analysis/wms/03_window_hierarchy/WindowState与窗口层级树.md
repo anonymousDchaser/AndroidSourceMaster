@@ -1,6 +1,6 @@
 # WindowState 与窗口层级树（功能 03）
 
-> 源码基线：`Z:\yb103\`（厂商定制基线）
+> 源码基线：AOSP 源码根目录（厂商定制基线）
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/wm/WindowContainer.java`
 > - `frameworks/base/services/core/java/com/android/server/wm/WindowState.java`

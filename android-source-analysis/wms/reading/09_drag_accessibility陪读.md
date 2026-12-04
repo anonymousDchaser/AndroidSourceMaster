@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/09_drag_accessibility/拖拽手势与无障碍窗口.md`](../09_drag_accessibility/拖拽手势与无障碍窗口.md)（拖拽状态机、无障碍窗口观察原理在专题里；本文给读码路线与自测脚本）
 > **前置知识**：知道 `IWindowSession` 是 App 与 WMS 的窗口会话接口；知道 `InputChannel` + `InputEventReceiver` 的事件接收模型；了解 `View.startDragAndDrop` 会带一个「拖影 Surface」。不需要读过 DragState。
 > **预计时长**：3 小时（Stage 1-2 各 30 分钟，Stage 3-4 各 40 分钟，Stage 5 约 35 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自实际 `grep -n` / `sed`。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自实际 `grep -n` / `sed`。
 
 **关键行号速查表**：
 
@@ -26,7 +26,7 @@
 
 ## Stage 1：Binder 入口——App 调 startDragAndDrop 之后第一站
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **320-345**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **320-345**。
 
 **先看什么（带着问题）**：
 1. `performDrag` 的入参里，哪一个是「拖影图层」？
@@ -48,7 +48,7 @@
 
 ## Stage 2：DragDropController.performDrag——五道门禁与一次状态创建
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DragDropController.java` 行 **40-70**、行 **97-210**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DragDropController.java` 行 **40-70**、行 **97-210**。
 
 **先看什么（带着问题）**：
 1. 普通拖拽和无障碍拖拽的超时各是多少？
@@ -73,7 +73,7 @@
 ## Stage 3：DragState 与输入拦截——拖影是 App 的，输入层是 WMS 的
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DragState.java` 行 **76-200**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DragState.java` 行 **76-200**；
 - 同文件 行 **348-385**（`InputInterceptor`）。
 
 **先看什么（带着问题）**：
@@ -96,7 +96,7 @@
 
 ## Stage 4：结束与清理——endDragLocked 只做决策，closeLocked 才真清理
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DragState.java` 行 **196-282**（`closeLocked`）、行 **567-578**（`endDragLocked`）、行 **580-594**（`cancelDragLocked`）。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DragState.java` 行 **196-282**（`closeLocked`）、行 **567-578**（`endDragLocked`）、行 **580-594**（`cancelDragLocked`）。
 
 **先看什么（带着问题）**：
 1. `endDragLocked` 一定会走到清理吗？什么情况下它只是启动返回动画？
@@ -119,8 +119,8 @@
 ## Stage 5：无障碍——窗口信息从哪来、焦点变化怎么通知
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AccessibilityController.java` 行 **123-160**、行 **350-380**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AccessibilityWindowsPopulator.java` 行 **53-70**、行 **140-160**、行 **520-545**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\AccessibilityController.java` 行 **123-160**、行 **350-380**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\AccessibilityWindowsPopulator.java` 行 **53-70**、行 **140-160**、行 **520-545**；
 - `DisplayContent.java` 行 **3718**。
 
 **先看什么（带着问题）**：

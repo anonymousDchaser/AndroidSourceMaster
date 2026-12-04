@@ -1,7 +1,7 @@
 # FramebufferSurface 与 VirtualDisplay（功能 06）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与 `sed -n | nl -ba` 取得，用户指定的 5 条查证命令已复核。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\FramebufferSurface.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与 `sed -n | nl -ba` 取得，用户指定的 5 条查证命令已复核。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\FramebufferSurface.cpp`。
 > 核心文件：`DisplayHardware/FramebufferSurface.h/.cpp`、`VirtualDisplaySurface.h/.cpp`、`CompositionEngine/include/compositionengine/DisplaySurface.h`、`CompositionEngine/src/RenderSurface.cpp`、`DisplayHardware/HWComposer.cpp`、`DisplayHardware/HWC2.cpp`、`SurfaceFlinger.cpp`、`CompositionEngine/src/CompositionEngine.cpp`、`CompositionEngine/src/Output.cpp`。
 > 一句话摘要：物理屏用 `FramebufferSurface` 作为 BufferQueue 消费者，把 GPU client target 通过 `setClientTarget` 交给 HWC；虚拟屏用 `VirtualDisplaySurface` 同时面对 GLES 生产端、外部 sink 与 HWC output buffer，本基线实测**没有 OutputRank 或 mOutputRank**，三种配置由 `CompositionType::Gpu / Hwc / Mixed` 与 `Source { SOURCE_SINK, SOURCE_SCRATCH }` 表达。
 
@@ -581,7 +581,7 @@ adb shell logcat -d | grep -iE "error latching next FramebufferSurface buffer|er
 - `no buffer, bailing out` 对应 `VirtualDisplaySurface.cpp:244`、`:497`，查 `refreshOutputBuffer` 的 sink dequeue 是否失败。
 - `composition type changed` 对应 `VirtualDisplaySurface.cpp:196-199`，可用来观察 Gpu / Hwc / Mixed 切换。
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **OutputRank 命名已不存在**：本基线用 `CompositionType` 位标志与 `Source` 枚举表达三种配置；旧资料若写 `mOutputRank`，对照源码时应先标注「需核实」。
 - **GpuVirtualDisplayId 快路径**：`VirtualDisplaySurface.cpp:160-171`、`:459-478` 对纯 GPU 虚拟屏直接从 sink dequeue 并 queue，绕过 HWC output buffer 路径；`SurfaceFlinger.cpp:3519-3537` 的 MTK 宏影响 id 选择，厂商策略内部**需核实**。

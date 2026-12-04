@@ -1,11 +1,11 @@
 # WMS 全功能学习导航总览
 
-> 本索引是 `android-source-analyzer` 在源码根 `Z:\yb103\` 上对 **WindowManagerService（WMS）** 全功能拆解的**总入口**。
+> 本索引是 `android-source-analyzer` 在源码根目录 上对 **WindowManagerService（WMS）** 全功能拆解的**总入口**。
 > 共 13 个专题（12 功能专题 + 1 定制实战），每个专题遵循与 AMS/SF 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
 >
 > WMS 属于窗口/图形类系统服务，图示密度按 `_SPEC.md` 一.5 执行（高于普通专题）。
 >
-> 路径约定：下文所有 `frameworks/base/...` 均相对 AOSP 根目录 `Z:\yb103\`。所有类名/行号来自本基线真实 Grep/Read；与社区 AOSP 或网文不一致之处，在文末「本基线差异」集中说明。
+> 路径约定：下文所有 `frameworks/base/...` 均相对 AOSP 根目录。所有类名/行号来自本基线真实 Grep/Read；与社区 AOSP 或网文不一致之处，在文末「本基线差异」集中说明。
 
 ## 一、功能地图
 
@@ -109,7 +109,7 @@ graph TD
 
 ## 六、本基线差异（与网文/社区 AOSP 不一致处）
 
-| 说法 | 本基线 `Z:\yb103\` 现状 |
+| 说法 | 本基线现状 |
 |---|---|
 | ViewRootImpl 调 `Session.addToDisplay` | 实际主链是 `addToDisplayAsUser`：ViewRootImpl 行 1252 → Session 行 211 → WMS.addWindow 行 1480 |
 | `WindowManagerPolicy.java` 在 `android/view/` | 已迁移到 `frameworks/base/services/core/java/com/android/server/policy/` 行 135；但 `WindowManagerPolicyConstants` 仍在 `android/view/` |

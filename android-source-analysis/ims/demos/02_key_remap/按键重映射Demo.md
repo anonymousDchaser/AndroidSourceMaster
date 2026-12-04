@@ -1,7 +1,7 @@
 # Demo 02：按键重映射（深度版，完整可照抄）
 
 > 对应专题：`ims/` 输入子系统总链路 ｜ 相关：`ims/demos/01_global_monitor`、`ims/demos/03_touch_filter`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**按键重映射只有一个真问题——你的覆盖写在第几层**。改 `.kl` 是改「查表结果」，改 `processKey` 是改「一次事件」，改 `EventHub::mapKey` 尾部是改「映射的最终裁决」（但状态查询走 KL 反查，看不见这层覆盖），改 `PhoneWindowManager` 是改「事件要不要投出去」。选错层，症状不是报错，而是「改了没反应」「只对部分 App 生效」「一改全键盘废」。
 
 ---
@@ -228,7 +228,7 @@ status_t EventHub::mapKey(int32_t deviceId, int32_t scanCode, int32_t usageCode,
 | 用户仓库 | 行 128-140 | `$ANDROID_DATA/system/devices/keylayout/`，即 `/data/system/devices/keylayout/` |
 | 实际加载了谁 | `EventHub.cpp` 行 2529-2532 | `dumpsys input` 每设备打印 `KeyLayoutFile: /xxx.kl` |
 
-**这张表里最有用的不是搜索顺序，而是最后一行**：排查「我的 `.kl` 生效了吗」不要猜，直接 `dumpsys input | grep -A2 KeyLayoutFile` 看路径。本基线车机用的是**设备名命名**而非 VID/PID：`device/mediateksample/auto2715m3_64_bsp/mtk-kpd.kl` 由 `device.mk` 行 95 拷到 `system/usr/keylayout/mtk-kpd.kl`，设备名就叫 `mtk-kpd`。
+**这张表里最有用的不是搜索顺序，而是最后一行**：排查「我的 `.kl` 生效了吗」不要猜，直接 `dumpsys input | grep -A2 KeyLayoutFile` 看路径。本基线车机用的是**设备名命名**而非 VID/PID：`device/mediateksample/aosp_64_bsp/mtk-kpd.kl` 由 `device.mk` 行 95 拷到 `system/usr/keylayout/mtk-kpd.kl`，设备名就叫 `mtk-kpd`。
 
 ### 2.7 本基线实测：车机键已映射过，私有键被厂商吞掉
 
@@ -621,7 +621,7 @@ public final class ImsKeyRemapConfig {
 | `.kl` 文件 | 无需编译 | `device.mk` 行 95 的 `PRODUCT_COPY_FILES` |
 
 ```bash
-cd /z/yb103 && source build/envsetup.sh && lunch <车机产品>-userdebug
+cd /path/to/aosp && source build/envsetup.sh && lunch <车机产品>-userdebug
 m libinputreader services -j32
 adb root && adb remount
 adb push out/target/product/<产品>/system/lib64/libinputreader.so /system/lib64/

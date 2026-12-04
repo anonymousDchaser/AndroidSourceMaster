@@ -1,6 +1,6 @@
 # Demo 01：全局水印深度版（AOSP 官方实现解剖 + 动态增强）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，含 MTK 补丁）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 补丁）
 > 核心文件：`WindowManagerService.java`、`Watermark.java`、`InputMonitor.java`、`SurfaceFlinger.cpp`、`InputDispatcher.cpp`
 > 一句话：水印不是画在某个 App 上，而是在 WMS 里造一个挂在 `Display Overlays` 容器下的独立 Layer，由 BLAST 提交缓冲，SF 按 Z 序合成，Input 侧用 trusted overlay 把它从遮挡判定里摘掉。
 

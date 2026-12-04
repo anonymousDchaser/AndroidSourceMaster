@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/01_launch/IMS启动与体系结构.md`](../01_launch/IMS启动与体系结构.md)（原理推导、面试答案、模块关系都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `system_server` 是 Zygote fork 的第一个 Java 进程；知道 `SystemServiceManager.startService` 靠反射造服务；了解 JNI 里 `native` 方法通过 `JNINativeMethod` 表注册。**不需要**预先知道 `inputflinger` 的对象树。
 > **预计时长**：2.5 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 40 分钟，Stage 5 约 20 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文行号全部由 `ssh yb103 "grep -n / sed -n"` 在本基线实地核出；与专题正文有出入处以本文为准，差异已汇总在「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文行号全部由 `ssh aosp-host "grep -n / sed -n"` 在本基线实地核出；与专题正文有出入处以本文为准，差异已汇总在「卡点清单」。
 
 **一句话先记住**：**`InputManagerService`（Java，Binder 门面）≠ `NativeInputManager`（JNI，策略适配器）≠ `InputManager`（native，管线装配者）。** 三个名字都带 "InputManager"，跨了 Java→JNI→C++ 三界，读的时候每跳一次都要问一句「现在是哪种语言、跑在哪条线程」。
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 直接 `new`（不走 SystemServiceManager） | `frameworks/base/services/java/com/android/server/SystemServer.java` | 1626 |
 | 传给 WMS.main | 同上 | 1642-1643 |
@@ -34,7 +34,7 @@
 
 ## Stage 1：SystemServer 的四个时刻——IMS 不是「被启动的服务」
 
-**打开**：`Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **1620-1650**、**1670-1685**、**3070-3080**。三段都只看方法调用，跳过 `try`/`trace`。
+**打开**：`源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **1620-1650**、**1670-1685**、**3070-3080**。三段都只看方法调用，跳过 `try`/`trace`。
 
 **先看什么（带着问题）**：
 1. IMS 是 `mSystemServiceManager.startService(...)` 拉起来的吗？
@@ -59,8 +59,8 @@
 ## Stage 2：Java 侧构造——Handler 在 DisplayThread，`mPtr` 只是句柄
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **415-440**、**475-490**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\input\NativeInputManagerService.java` 行 **194-212**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **415-440**、**475-490**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\input\NativeInputManagerService.java` 行 **194-212**。
 
 **先看什么（带着问题）**：
 1. `InputManagerService(Context)` 这个公开构造把 Looper 固定成了哪条线程的？
@@ -84,7 +84,7 @@
 
 ## Stage 3：JNI 一跳——`nativeInit` 造出 native 对象树
 
-**打开**：`Z:\yb103\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **1498-1519**、**2308-2316**、**406-427**、**251-254**。
+**打开**：`源码根目录\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **1498-1519**、**2308-2316**、**406-427**、**251-254**。
 
 **先看什么（带着问题）**：
 1. `nativeInit` 的三个参数分别是什么 Java 对象？为什么要取 `MessageQueue`？
@@ -108,7 +108,7 @@
 
 ## Stage 4：Native 装配——从下游往上游连，从上游往下游启
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\InputManager.cpp` 行 **56-67**、**73-107**；`Z:\yb103\frameworks\native\services\inputflinger\InputThread.cpp` 行 **24-46**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\InputManager.cpp` 行 **56-67**、**73-107**；`源码根目录\frameworks\native\services\inputflinger\InputThread.cpp` 行 **24-46**。
 
 **先看什么（带着问题）**：
 1. 行 56-59 的注释写的事件流顺序是什么？
@@ -133,9 +133,9 @@
 ## Stage 5：两条线程的诞生——`InputThread` + lambda，不是 `XxxThread` 类
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **63-70**；
-- `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **612-620**；
-- `Z:\yb103\frameworks\native\services\inputflinger\InputManager.h` 行 **40-44**。
+- `源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **63-70**；
+- `源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **612-620**；
+- `源码根目录\frameworks\native\services\inputflinger\InputManager.h` 行 **40-44**。
 
 **先看什么（带着问题）**：
 1. 本基线还有 `InputReaderThread` / `InputDispatcherThread` 的实现文件吗？

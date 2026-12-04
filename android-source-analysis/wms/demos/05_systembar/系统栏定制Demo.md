@@ -1,8 +1,8 @@
 # WMS Demo 05：系统栏定制（深度版，完整可照抄）
 
 > 对应专题：`wms/05` ｜ 输入与手势基础：`wms/07`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + CVIAUTO 车机定制分支；行号均来自本基线真实 grep/sed）
-> 核心文件：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java`、`InsetsPolicy.java`、`InsetsSourceProvider.java`、`InsetsStateController.java`、`Session.java`、`WindowState.java`、`ImmersiveModeConfirmation.java`、`SystemGesturesPointerEventListener.java`、`Z:\yb103\frameworks\base\core\java\android\view\InsetsController.java`、`WindowLayout.java`、`Z:\yb103\frameworks\base\services\core\java\com\cviauto\vendor\config\CVIAUTOVendorConfig.java`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
+> 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java`、`InsetsPolicy.java`、`InsetsSourceProvider.java`、`InsetsStateController.java`、`Session.java`、`WindowState.java`、`ImmersiveModeConfirmation.java`、`SystemGesturesPointerEventListener.java`、`源码根目录\frameworks\base\core\java\android\view\InsetsController.java`、`WindowLayout.java`、`源码根目录\frameworks\base\services\core\java\com\vendor\config\VendorConfig.java`
 > 一句话摘要：系统栏不是「一个 View」，而是 **SystemUI 的窗口 + WMS 的 InsetsSource + 应用侧的 InsetsController** 三方共管；应用调 `hide` 只是「请求」，真正决定栏是否可见的是 `InsetsPolicy` 选出的控制目标与 `InsetsSourceProvider` 的 `mServerVisible && mClientVisible`，而窗口 frame 只认服务端的 insets 可见性——这就是「隐藏了状态栏还被顶开」的全部原因。
 
 ---
@@ -289,7 +289,7 @@ graph TD
 ```java
 // frameworks/base/services/core/java/com/android/server/wm/InsetsPolicy.java 行 197-210
     void showTransient(@InternalInsetsType int[] types, boolean isGestureOnSystemBar) {
-        // 读取 CVIAUTOVendorConfig 的 insets-policy 段配置的屏蔽包名（且配置非空）时，禁止瞬态
+        // 读取 VendorConfig 的 insets-policy 段配置的屏蔽包名（且配置非空）时，禁止瞬态
         // 系统栏闪现（滑动 / 边缘触摸均不显示），保证全屏画面不被状态栏/导航栏打断。
         if (isBlockedFullscreenPackage()) {
             Log.d(TAG, "Suppress transient bars for blocked fullscreen package: "
@@ -298,7 +298,7 @@ graph TD
         }
 ```
 
-`isBlockedFullscreenPackage`（行 240-253）先看 `mHasInsetsPolicyPackages`，再查 `CVIAUTOVendorConfig.isInsetsPolicyPackage`（`CVIAUTOVendorConfig.java` 行 534）。配置来自 `/vendor/etc/cvi_vendor_config.xml` 的 `<insets-policy>` 段（行 103、111；解析在行 201、374-379）。**车机「全屏时禁止滑出系统栏」不需要改代码，只要在 vendor 配置里加包名。** 本篇 Demo 在此之上再解决「固定条」与「防下拉」。
+`isBlockedFullscreenPackage`（行 240-253）先看 `mHasInsetsPolicyPackages`，再查 `VendorConfig.isInsetsPolicyPackage`（`VendorConfig.java` 行 534）。配置来自 `/vendor/etc/vendor_config.xml` 的 `<insets-policy>` 段（行 103、111；解析在行 201、374-379）。**车机「全屏时禁止滑出系统栏」不需要改代码，只要在 vendor 配置里加包名。** 本篇 Demo 在此之上再解决「固定条」与「防下拉」。
 
 ### 2.10 端到端时序
 
@@ -375,7 +375,7 @@ graph TD
     PROP[属性 persist.sys.wms.demo.systembar] --> POLICY[SystemBarPolicy]
     POLICY --> DP[DisplayPolicy 叠加 disableFlags 与固定高度]
     POLICY --> IP[InsetsPolicy 固定模式返回 dummy 目标]
-    POLICY --> XML[vendor cvi_vendor_config insets-policy]
+    POLICY --> XML[vendor vendor_config insets-policy]
     DP --> SUI[SystemUI 状态栏 禁止展开]
     IP --> SUI
     XML --> IP
@@ -550,15 +550,15 @@ final class SystemBarPolicy {
 
 ### 5.6 厂商配置：禁止 transient
 
-`/vendor/etc/cvi_vendor_config.xml`：
+`/vendor/etc/vendor_config.xml`：
 
 ```xml
-<cvi-vendor-config>
+<vendor-config>
     <insets-policy>
         <package name="com.example.nav" />
         <package name="com.example.dvr" />
     </insets-policy>
-</cvi-vendor-config>
+</vendor-config>
 ```
 
 命中名单的应用在前台时，`InsetsPolicy.showTransient` 直接 return（行 199-205），边缘滑动不会拉出栏。这是本基线已实现的能力，**不需要改代码**，只需产线写入配置。
@@ -572,16 +572,16 @@ final class SystemBarPolicy {
 | `.../server/wm/SystemBarPolicy.java` | 新增 | 属性与掩码计算 |
 | `.../server/wm/DisplayPolicy.java` | 修改 | 叠加 flags、固定顶层取值、跳过沉浸 |
 | `.../server/wm/InsetsPolicy.java` | 修改 | 固定模式返回 dummy 目标 |
-| `/vendor/etc/cvi_vendor_config.xml` | 修改 | insets-policy 名单 |
+| `/vendor/etc/vendor_config.xml` | 修改 | insets-policy 名单 |
 
 ```bash
-cd /z/yb103
-source build/envsetup.sh && lunch yb103-userdebug
+cd /path/to/aosp
+source build/envsetup.sh && lunch aosp-userdebug
 m services -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
-adb push vendor/etc/cvi_vendor_config.xml /vendor/etc/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
+adb push vendor/etc/vendor_config.xml /vendor/etc/
 adb reboot
 ```
 
@@ -594,7 +594,7 @@ adb shell setprop persist.sys.wms.demo.systembar.height 48
 adb shell stop && adb shell start
 ```
 
-SELinux：`setprop` 需要 `system_server` 的 `set_prop` 权限；vendor 配置读取需要 `system_server` 对 `/vendor/etc/cvi_vendor_config.xml` 的 `r_file_perms`。
+SELinux：`setprop` 需要 `system_server` 的 `set_prop` 权限；vendor 配置读取需要 `system_server` 对 `/vendor/etc/vendor_config.xml` 的 `r_file_perms`。
 
 ---
 
@@ -729,7 +729,7 @@ adb shell stop && adb shell start
 - `DisplayPolicy` 调 `InsetsPolicy.showTransient`，把栏临时显示（`InsetsPolicy.java` 行 197）；
 - 本基线已有 `insets-policy` 名单，命中时直接 return（行 199-205）。
 
-**加分项**：名单来自 `/vendor/etc/cvi_vendor_config.xml`，是产线可配的，不需要改代码。
+**加分项**：名单来自 `/vendor/etc/vendor_config.xml`，是产线可配的，不需要改代码。
 
 ### Q5：多屏车机怎么让仪表屏完全没有系统栏？
 

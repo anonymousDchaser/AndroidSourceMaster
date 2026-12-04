@@ -2,7 +2,7 @@
 
 > 本目录是 `wms/13_customization/WindowManagerService深度定制实战.md` Top10 案例的可执行配套。
 > 规范依据：`android-source-analysis/_SPEC.md` 一.6（定制专题与 Demo 库规范）。
-> 源码基线：`Z:\yb103\`。本基线带厂商定制痕迹（MTK 扩展、高刷开关等），落地前请在自己的分支上重新核对行号。
+> 源码基线：AOSP 源码根目录。本基线带厂商定制痕迹（MTK 扩展、高刷开关等），落地前请在自己的分支上重新核对行号。
 
 ## 一、Demo 清单
 
@@ -22,8 +22,8 @@
 ## 二、通用环境准备
 
 ```bash
-# 源码根目录 Z:\yb103\，Git Bash 下 /z/yb103/
-cd /z/yb103
+# 源码根目录 源码根目录，Git Bash 下 /path/to/aosp
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <你的产品名>-userdebug        # 例如车机产品对应的 userdebug 变体
 m -j$(nproc)                        # 或仅编译 framework / services 模块

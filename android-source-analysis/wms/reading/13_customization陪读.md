@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/13_customization/WindowManagerService深度定制实战.md`](../13_customization/WindowManagerService深度定制实战.md)（十个职责面、Top10 案例、风险清单在专题里；本文只负责「先读哪张表、再跟哪个案例、对照哪份 demo、最后怎么落自己的补丁」）
 > **前置知识**：读完 01-12 任选主链（至少知道 `addWindow`、`relayoutWindow`、`Transacton` 三件事）；会看 `dumpsys window` / `dumpsys input`；知道属性开关 `persist.sys.*` 的用途。
 > **预计时长**：3.5-4 小时（Stage 1 约 50 分钟，Stage 2 约 60 分钟，Stage 3 约 45 分钟，Stage 4 约 50 分钟，Stage 5 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号均来自实际 `grep -n` / `sed`；demo 路径均已在 `wms/demos/` 下核实存在。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号均来自实际 `grep -n` / `sed`；demo 路径均已在 `wms/demos/` 下核实存在。
 
 **关键行号速查表**（对应专题 2.0 的 hook 总表）：
 
@@ -63,11 +63,11 @@
 > 选案例 1（全局窗口水印），因为它贯穿「初始化 → 建层 → 输入豁免 → 尺寸同步 → 逐帧绘制」，且官方代码就在基线里，最适合第一次跟完整链。
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1429-1436**（`onInitReady` → `createWatermark`）、行 **6363-6385**（`createWatermark`）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\Watermark.java` 行 **57-80**（构造与文字解码）、**110-131**（建层）、**134-141**（尺寸同步）、**143-150**（逐帧绘制）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **1011-1012**（尺寸同步调用）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowAnimator.java` 行 **181-182**（逐帧绘制调用）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **687**（输入豁免）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1429-1436**（`onInitReady` → `createWatermark`）、行 **6363-6385**（`createWatermark`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\Watermark.java` 行 **57-80**（构造与文字解码）、**110-131**（建层）、**134-141**（尺寸同步）、**143-150**（逐帧绘制）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **1011-1012**（尺寸同步调用）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowAnimator.java` 行 **181-182**（逐帧绘制调用）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputMonitor.java` 行 **687**（输入豁免）。
 
 **先看什么（带着问题）**：
 1. 水印是什么时候创建的？为什么改配置后必须重启？
@@ -128,9 +128,9 @@
 > 目标不是写一个「大而全」的定制，而是写一个**可开关、可验证、可回退**的最小补丁。下面以「对白名单包强制防截屏」为例，走完五步。
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1500**（进锁）、**1685**（`new WindowState`）、**2459-2460**（relayout 同步 secure）；
-- `Z:\yb103\frameworks\base\core\java\android\view\WindowManager.java` 行 **1876**（`FLAG_SECURE` 常量）；
-- `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java` 行 **3391**（最终落地边界）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1500**（进锁）、**1685**（`new WindowState`）、**2459-2460**（relayout 同步 secure）；
+- `源码根目录\frameworks\base\core\java\android\view\WindowManager.java` 行 **1876**（`FLAG_SECURE` 常量）；
+- `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java` 行 **3391**（最终落地边界）。
 
 **第 1 步：归类**
 - 需求属于「安全面」；参考 hook 点 #5（`FLAG_SECURE` 同步，WMS 行 2459-2460）与 #12（`SurfaceControl.setSecure` 行 3391）。

@@ -1,7 +1,7 @@
 # Demo 06：事件注入（深度版，完整可照抄）
 
 > 对应专题：`ims/09_injection_keymap` ｜ 机制基础：`ims/04_input_dispatcher`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`core/java/android/hardware/input/InputManager.java`、`services/core/java/com/android/server/input/InputManagerService.java`、`services/core/jni/com_android_server_input_InputManagerService.cpp`、`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`native/libs/input/android/os/InputEventInjectionSync.aidl`、`core/res/AndroidManifest.xml`、`system/core/rootdir/ueventd.rc`、`native/services/inputflinger/tests/UinputDevice.cpp`
 > 一句话摘要：注入有三条完全不同的路——**API 注入**走 `injectInputEvent` 进 dispatcher 的 inbound 队列并按真实事件分发；**uinput** 从内核伪造一个设备，对上层是「真按键」；**测试框架**只是 API 注入的外壳。三者的权限、可信标记、ANR 归因完全不同，混用会踩安全与合规的坑。
 
@@ -267,7 +267,7 @@ void UinputDevice::init() {
 
 1. **权限由设备节点决定**：`/dev/uinput` 在 `system/core/rootdir/ueventd.rc` 行 55 是 `0660 uhid uhid`，普通应用与 `shell` 都打不开，只有 `uhid` 组（HAL 级）能写。所以「App 用 uinput 模拟点击」在权限模型上就不成立。
 2. **对上层是「真设备」**：EventHub 会把它当成新插入的输入设备，`deviceId` 是真实的，`policyFlags` 不带 `POLICY_FLAG_INJECTED`，因此**不会绕过不可信触摸过滤**，也不会被注入审计识别。
-3. **内核侧实现不在本基线源码树内**：`~/yb103/kernel-5.15` 只有 `Android.mk` 与 `emt1512bwq0/bwq1` 预编译目录，没有 `drivers/input`；uinput 驱动的具体实现**需核实**（标准 Linux 为 `drivers/input/misc/uinput.c`），本文只描述接口行为，不猜测内部。
+3. **内核侧实现不在本基线源码树内**：`~/aosp/kernel-5.15` 只有 `Android.mk` 与 `emt1512bwq0/bwq1` 预编译目录，没有 `drivers/input`；uinput 驱动的具体实现**需核实**（标准 Linux 为 `drivers/input/misc/uinput.c`），本文只描述接口行为，不猜测内部。
 
 ### 2.8 源码点 7：测试框架只是 API 注入的外壳
 
@@ -583,7 +583,7 @@ public final class VoiceTapClient {
 ## 六、集成与编译
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <车机产品名>-userdebug
 

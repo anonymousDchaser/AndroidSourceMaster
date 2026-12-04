@@ -3,16 +3,16 @@
 > **对应专题**：[`ams/07_memory_oom/内存与OOM管理.md`](../07_memory_oom/内存与OOM管理.md)（设计权衡、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：`ProcessRecord.mState` 是 oom_adj / procState 的载体；了解 lmkd 是用户态守护进程；知道「数值越大越容易被杀」。
 > **预计时长**：约 90–120 分钟（5 个 Stage；Stage 3、Stage 4 各有一次手工演算，务必拿纸笔算完再往下走）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；所有行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；所有行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先分清两套值与常量表 → 跟更新入口与 LRU 遍历 → 手工演算 OOM 评分 → 手工演算 minfree 映射并跟到 lmkd → 看内存压力联动。
 
 ---
 
 ## Stage 1：地基——两套值、官方总纲与常量表
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.md`（与源码同目录，已确认文件存在）
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessStateRecord.java` 行 62、68、74、80、117、135
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 189-281、347-356
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.md`（与源码同目录，已确认文件存在）
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessStateRecord.java` 行 62、68、74、80、117、135
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 189-281、347-356
 
 **先看什么（带着问题）**：
 1. `OomAdjuster` 到底调几类东西？官方怎么描述「算完再应用」？
@@ -34,7 +34,7 @@
 
 ## Stage 2：更新入口——从事件触发到 LRU 遍历
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 431-445、454、491、500-522
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 431-445、454、491、500-522
 - **打开 2**：同文件行 754、795-832
 
 **先看什么（带着问题）**：
@@ -49,7 +49,7 @@
 4. 行 828-830：只有 `mCacheOomRanker.useOomReranking()` 为真才重排序；随后**无条件** `assignCachedAdjIfNecessary`（行 832，方法定义在行 913）把 cache 进程分配到 900-999 档。
 5. `OOM_ADJ_REASON_*` 常量在行 129（`ACTIVITY`）、行 135（`GET_PROVIDER`）等，用于日志归因。
 
-> 行 1498-1504 有 `CVI AUTO` 厂商冻结白名单（`mCVIAUTOVendorConfig.isFreezeWhitelisted`），AOSP 无——见卡点清单。
+> 行 1498-1504 有 `厂商` 厂商冻结白名单（`mVendorConfig.isFreezeWhitelisted`），AOSP 无——见卡点清单。
 
 **自测问题**：
 - Q2-1：为什么遍历要从 LRU 尾部向头部？（让最近使用的进程优先拿到更优 adj，越老越容易归为 cached。）
@@ -59,7 +59,7 @@
 
 ## Stage 3：算法实战——`computeOomAdjLSP` 分支判定 + 手工演算 OOM 评分
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 1458-1505（前置校验）、行 1586-1662（if/else 主链）、行 1665-1675（Activity 修正）、行 1685-1697（前台服务提升）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 1458-1505（前置校验）、行 1586-1662（if/else 主链）、行 1665-1675（Activity 修正）、行 1685-1697（前台服务提升）
 
 **先看什么（带着问题）**：
 1. 两个前置提前返回分别拦住什么进程？
@@ -93,8 +93,8 @@
 
 ## Stage 4：下发内核——差异检测、lmkd 协议 + 手工演算 minfree 映射
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 2613-2625、2627-2631
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 1396-1416、1421-1429、1450、1483、384-399
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 2613-2625、2627-2631
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 1396-1416、1421-1429、1450、1483、384-399
 
 **先看什么（带着问题）**：
 1. 什么条件下才真正下发？下发后哪些字段被更新？
@@ -129,10 +129,10 @@
 
 ## Stage 5：压力反向联动——onTrimMemory 与缓存重排序
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\LowMemDetector.java` 行 46、72、83、90、93
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\AppProfiler.java` 行 952、966-968、1021、1037、1066-1070、1131
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 303、306；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 149、340、752-757、763
-- **打开 4**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\CacheOomRanker.java` 行 39-40、44、61、65、69、256
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\LowMemDetector.java` 行 46、72、83、90、93
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\AppProfiler.java` 行 952、966-968、1021、1037、1066-1070、1131
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ProcessList.java` 行 303、306；`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 149、340、752-757、763
+- **打开 4**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\CacheOomRanker.java` 行 39-40、44、61、65、69、256
 
 **先看什么（带着问题）**：
 1. 低内存感知靠什么？Java 侧怎么拿到压力事件？
@@ -156,7 +156,7 @@
 1. **两套值别混**：`mCurAdj`（下轮打算下发）与 `mSetAdj`（上轮已下发）成对；procState 决定后台限制，不写内核。面试高频陷阱。
 2. **分支顺序即优先级**：行 1586→1647 命中即停；前台服务（行 1685）是**之后**的修正，不是主链分支，别背成「第 8 种状态」。
 3. **`UNKNOWN_ADJ=1001` 不下发**：`setOomAdj` 行 1401-1402 直接 return，它比 `CACHED_APP_MAX_ADJ=999` 大只是哨兵设计。
-4. **厂商定制**：`OomAdjuster.java` 行 1498-1504 的 `CVI AUTO` 冻结白名单（`mCVIAUTOVendorConfig.isFreezeWhitelisted`）；AOSP 原版没有，跨基线对照会偏移。
+4. **厂商定制**：`OomAdjuster.java` 行 1498-1504 的 `厂商` 冻结白名单（`mVendorConfig.isFreezeWhitelisted`）；AOSP 原版没有，跨基线对照会偏移。
 5. **lmkd 不是内核**：AMS 只写 socket（`ProcessList.java` 行 1410）；`/proc/<pid>/oom_score_adj` 由 lmkd 写、内核 lowmemorykiller 据此选 victim。本文不推测 Native 内部实现。
 6. **调度组异步**：adj 与 schedGroup 两条独立下发通道，`dumpsys` 抓到不一致可能是正常瞬态。
 7. **`assignCachedAdjIfNecessary` 无条件执行**（行 832）；`CacheOomRanker` 才是可选的（行 828）。

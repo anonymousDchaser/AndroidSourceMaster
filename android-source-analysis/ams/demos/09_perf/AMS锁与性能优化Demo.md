@@ -2,7 +2,7 @@
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 9
 > 机制基础：`ams/01` 线程模型、`ams/08` ANR 与 Watchdog
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；以下行号全部来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；以下行号全部来自本基线真实 grep/sed）
 > 核心文件：`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`（本基线 18860 行）、`.../am/ActivityManagerGlobalLock.java`、`.../am/ActivityManagerProcLock.java`、`.../am/ProcessList.java`、`.../wm/ActivityTaskManagerService.java`、`.../wm/WindowManagerGlobalLock.java`、`.../wm/WindowManagerService.java`、`.../server/Watchdog.java`、`art/runtime/monitor.cc`
 > 一句话摘要：本基线早已不是「一把 `synchronized(this)` 打天下」——AMS 是 **两把锁**（`mGlobalLock` 就是 AMS 实例本身 + `mProcLock` 独立对象，`ENABLE_PROC_LOCK` 硬编码 `true`），ATMS/WMS 另有 **一把共享锁** `WindowManagerGlobalLock`；卡顿几乎全部来自「持 AMS 锁做 Binder 调用 / socket IO / 回调」，而不是锁本身的实现。
 
@@ -635,11 +635,11 @@ void processAllLru() {
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 
 adb shell setprop persist.sys.ams.demo.lockprobe 1

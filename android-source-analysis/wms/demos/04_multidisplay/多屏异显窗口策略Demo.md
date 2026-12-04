@@ -1,8 +1,8 @@
 # WMS Demo 04：多屏异显窗口策略（深度版，完整可照抄）
 
 > 对应专题：`wms/04` ｜ 机制基础：`wms/02`、`wms/03`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + CVIAUTO 车机定制分支；行号均来自本基线真实 grep/sed）
-> 核心文件：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java`、`DisplayAreaPolicy.java`、`TaskDisplayArea.java`、`RootWindowContainer.java`、`ActivityStarter.java`、`ActivityTaskSupervisor.java`、`ActivityRecord.java`、`ActivityTaskManagerService.java`、`DisplayAreaOrganizerController.java`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
+> 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java`、`DisplayAreaPolicy.java`、`TaskDisplayArea.java`、`RootWindowContainer.java`、`ActivityStarter.java`、`ActivityTaskSupervisor.java`、`ActivityRecord.java`、`ActivityTaskManagerService.java`、`DisplayAreaOrganizerController.java`
 > 一句话摘要：多屏异显在窗口侧的实质是 **一个 displayId 一棵 DisplayArea 树 + 每棵树至少一个 TaskDisplayArea + 每个 Task 只能属于一个 TDA**；应用落到哪块屏由 `getOrCreateRootTask` 的六级优先级决定，`launchDisplayId` 只是其中一级，且必须同时过 `canPlaceEntityOnDisplay` 与 DWPC 两道闸门。
 
 ---
@@ -573,13 +573,13 @@ final WindowContainerToken tdaToken = tda.getDisplayAreaInfo().token;
 | `device/.../system.prop` | 修改 | 预置 `persist.sys.wms.demo.multidisplay` |
 
 ```bash
-cd /z/yb103
-source build/envsetup.sh && lunch yb103-userdebug
+cd /path/to/aosp
+source build/envsetup.sh && lunch aosp-userdebug
 m services -j16 && m CarDisplayRouter -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
-adb push out/target/product/yb103/system/app/CarDisplayRouter/CarDisplayRouter.apk \
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/app/CarDisplayRouter/CarDisplayRouter.apk \
         /system/app/CarDisplayRouter/
 adb reboot
 ```

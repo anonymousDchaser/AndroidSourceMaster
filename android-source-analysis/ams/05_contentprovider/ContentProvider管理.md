@@ -1,6 +1,6 @@
 # ContentProvider 管理（功能⑤）
 
-> 源码基线：`Z:\yb103\`
+> 源码基线：AOSP 源码根目录
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java`（1899 行）
 > - `ContentProviderRecord.java` / `ContentProviderConnection.java` / `ProviderMap.java`
@@ -574,7 +574,7 @@ adb shell dumpsys activity providers | grep -i "launching\|published"
 
 ### 8.3 版本差异（本基线现状）
 
-- 本基线（`Z:\yb103\`）**已把 Provider 逻辑整体抽离**到 `ContentProviderHelper.java`（1899 行），`ActivityManagerService.java` 仅做 trace + 转发（`mCpHelper`，行 1178/2465）。老网文在 AMS 里找 `getContentProviderImpl` 在本基线找不到，正确位置是 `ContentProviderHelper.java` 行 158。
+- 本基线（`源码根目录`）**已把 Provider 逻辑整体抽离**到 `ContentProviderHelper.java`（1899 行），`ActivityManagerService.java` 仅做 trace + 转发（`mCpHelper`，行 1178/2465）。老网文在 AMS 里找 `getContentProviderImpl` 在本基线找不到，正确位置是 `ContentProviderHelper.java` 行 158。
 - 等待点已挪回客户端：`caller != null` 时 AMS 不阻塞 Binder 线程，只发 `WAIT_FOR_CONTENT_PROVIDER_TIMEOUT_MSG`（行 554）；仅 `caller == null` 的外部调用者（adb `content` 命令等）才在 `cpr.wait()`（行 573-605），且必须退出 `synchronized (mService)` 后等。
 - `Clone Profile`（应用分身）重定向：`isAuthorityRedirectedForCloneProfile`（行 198、`ContentProvider.java`）命中且当前 user 是 clone profile 时，把 userId 重定向到 `getProfileParentId`，分身共用主用户 Provider。
 - `UriGrantsManagerService` 位于 `com/android/server/uri/` 而非 `am/` 包——查阅时注意路径差异。

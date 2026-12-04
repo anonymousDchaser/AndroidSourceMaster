@@ -2,7 +2,7 @@
 
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 3
 > 机制基础：`ams/08` ANR 与 Watchdog
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
 > 核心文件：`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`services/core/java/com/android/server/am/ActivityManagerService.java`、`services/core/java/com/android/server/am/AnrHelper.java`、`services/core/java/com/android/server/am/ProcessErrorStateRecord.java`、`services/core/java/com/android/server/am/AppErrors.java`、`services/core/java/com/android/server/am/ActiveServices.java`、`services/core/java/com/android/server/am/BroadcastQueue.java`、`core/java/android/app/AnrController.java`
 > 一句话摘要：ANR 不是「App 卡了」这一件事，而是 **四条互不相同的超时链**（输入 / 广播 / 服务 / Provider）在超时后汇入 **同一个 `AnrHelper` 串行队列**，再由 `ProcessErrorStateRecord` 统一 dump traces、写 dropbox、弹框；定制必须分清「改哪条超时」和「改哪一段后处理」。
 
@@ -648,11 +648,11 @@ MTK 在 `inputDispatchingTimedOut` 里插了 `mAnrManager.isAnrDeferrable()`（�
 新增 `.../server/am/CarAnrController.java`（延迟弹框控制器）与 `.../server/am/CarAnrCollector.java`（摘要采集），修改 `ActivityManagerService.java`（注册控制器）与 `ProcessErrorStateRecord.java`（采集钩子）。都在 `com.android.server.am` 包内，随 `services.jar` 编译，不需要改 `Android.bp`。
 
 ```bash
-source build/envsetup.sh && lunch yb103-userdebug
+source build/envsetup.sh && lunch aosp-userdebug
 m services -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 
 # 打开开关

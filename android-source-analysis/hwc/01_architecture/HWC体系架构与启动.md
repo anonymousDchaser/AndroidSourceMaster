@@ -1,7 +1,7 @@
 # HWC 体系架构与启动（功能 01）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `sed` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `sed` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`SurfaceFlinger.cpp`、`SurfaceFlingerDefaultFactory.cpp`、`DisplayHardware/HWComposer.cpp`、`HWComposer.h`、`ComposerHal.cpp`、`ComposerHal.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`HWC2.h`、`DisplayDevice.h`、`CompositionEngine/include/compositionengine/Output.h`。
 > 一句话摘要：HWC 是「SF 侧 HWComposer 封装 + Hwc2 Composer 抽象接口 + 独立进程 Composer HAL」三层软件边界；启动时 `Composer::create` 判定 AIDL 或 HIDL，注册回调时 HAL 同步上报物理屏，SF 据此建立 DisplayDevice 与 HWC handle 映射。
 
@@ -584,7 +584,7 @@ adb shell dumpsys SurfaceFlinger --list
 
 对应源码：`SurfaceFlinger.cpp:387`、`AidlComposerHal.cpp:232`、`SurfaceFlinger.cpp:2205`、`HWComposer.cpp:926`。
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **双轨并存**：`hardware/interfaces/graphics/composer/` 实测 `2.1 2.2 2.3 2.4 aidl`，默认优先 AIDL composer3，HIDL 回退；老资料「只有 HWC2」在本基线不成立。
 - **CompositionEngine 已拆分**：`Output.h:64` 与 `Display.h:35` 独立成目录，不再是 SF 主体内部类。

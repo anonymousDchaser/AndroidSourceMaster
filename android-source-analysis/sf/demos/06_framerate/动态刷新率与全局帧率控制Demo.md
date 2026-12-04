@@ -2,7 +2,7 @@
 
 > 对应：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 3「动态刷新率」
 > 落地方式：Java 场景策略服务 + `Scheduler/RefreshRateConfigs` C++ 硬闸门，属性开关 `persist.sys.sf.demo.framerate_policy` / `persist.sys.sf.demo.force_refresh_rate`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支）；所有行号均在 `~/yb103` 上亲自核对
+> 源码基线：Android 13 / TP1A（MTK 定制分支）；所有行号均在 `~/aosp` 上亲自核对
 > 一句话：**刷新率不是「设一个数字」，而是「App 投票 + DMS 划范围 + SF 评分仲裁 + HWC 切面板」的四级流水线。**
 
 ---

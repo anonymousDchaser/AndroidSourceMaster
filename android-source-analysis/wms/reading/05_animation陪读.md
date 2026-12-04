@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/05_animation/窗口动画与转场机制.md`](../05_animation/窗口动画与转场机制.md)（原理、面试答案、模块关系在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `SurfaceControl` / `SurfaceControl.Transaction` 是「图层句柄 + 批量属性提交」；知道 `Choreographer` 按 VSync 回调；理解「窗口」在 WMS 里是 `WindowState`、在 SurfaceFlinger 眼里是 `SurfaceControl`。不需要预先读过动画代码。
 > **预计时长**：3 小时（Stage 1 约 25 分钟，Stage 2-5 各 30-40 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文行号全部来自该基线上实际执行的 `grep -n` / `sed`，与专题正文不一致处以本文为准。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文行号全部来自该基线上实际执行的 `grep -n` / `sed`，与专题正文不一致处以本文为准。
 
 **关键行号速查表**（读码时贴在旁边）：
 
@@ -28,7 +28,7 @@
 
 ## Stage 1：先看「心跳」——WindowAnimator 一帧到底做了什么
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowAnimator.java` 行 **92-170**、行 **210-225**、行 **295-305**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowAnimator.java` 行 **92-170**、行 **210-225**、行 **295-305**。
 
 **先看什么（带着问题）**：
 1. 本类专属的 `SurfaceControl.Transaction` 从哪里来？为什么不直接 `new`？
@@ -53,7 +53,7 @@
 
 ## Stage 2：再看「状态机」——AppTransition 的三个数值与两个动作
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AppTransition.java` 行 **150-200**、行 **354-380**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\AppTransition.java` 行 **150-200**、行 **354-380**。
 
 **先看什么（带着问题）**：
 1. 默认动画时长、转场超时、自定义动画上限分别是多少？
@@ -75,7 +75,7 @@
 
 ## Stage 3：转场门禁——handleAppTransitionReady 为什么常常「什么都不做」
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AppTransitionController.java` 行 **182-300**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\AppTransitionController.java` 行 **182-300**。
 
 **先看什么（带着问题）**：
 1. 三个 `transitionGoodToGo` 分别检查谁？任一不过会怎样？
@@ -98,8 +98,8 @@
 ## Stage 4：动画落到窗口——WindowStateAnimator 选资源、挂 Animation
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AppTransitionController.java` 行 **834-852**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowStateAnimator.java` 行 **611-680**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\AppTransitionController.java` 行 **834-852**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowStateAnimator.java` 行 **611-680**。
 
 **先看什么（带着问题）**：
 1. `applyAnimations` 最终对每个 `WindowContainer` 调了什么？
@@ -121,7 +121,7 @@
 
 ## Stage 5：逐帧执行——SurfaceAnimationRunner 怎么把 leash 推到 SF
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\SurfaceAnimationRunner.java` 行 **147-230**、行 **265-290**、行 **331-360**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\SurfaceAnimationRunner.java` 行 **147-230**、行 **265-290**、行 **331-360**。
 
 **先看什么（带着问题）**：
 1. `startAnimation` 的四个参数分别是什么？动画作用在谁身上？

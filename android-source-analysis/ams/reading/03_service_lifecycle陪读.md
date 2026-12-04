@@ -3,7 +3,7 @@
 > **对应专题**：[`ams/03_service_lifecycle/Service生命周期管理.md`](../03_service_lifecycle/Service生命周期管理.md)（原理、对照表、Top10 面试题都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `startService`/`bindService`/`stopService` 的基本用法与 `onCreate`/`onStartCommand`/`onBind`/`onDestroy` 回调；了解 Binder 与 Handler。**不需要**预先掌握 `ActiveServices`。
 > **预计时长**：2.5-3.5 小时（Stage 1 约 30 分钟，Stage 2-4 各 45 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。所有行号均为真实 Grep/Read 核实；与专题正文个别行号相差 1-2 行时**以本文为准**（见卡点清单）。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。所有行号均为真实 Grep/Read 核实；与专题正文个别行号相差 1-2 行时**以本文为准**（见卡点清单）。
 
 **一句话坐标**：Service 业务已整体从 AMS 下沉到 `ActiveServices`（`mServices`）。读码时抓住两个模型：**双引用模型**（start 计数与 bind 连接数必须同时归零才销毁）与**三件套**（`ConnectionRecord`/`AppBindRecord`/`IntentBindRecord` 各管一个维度）。
 
@@ -12,9 +12,9 @@
 ## Stage 1：建图——AMS 只做转发，`ActiveServices` 做业务
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **1131**（`mServices` 字段）、**12741**（`mServices.startServiceLocked(...)`）、**12860**（`bindService`）、**12918**（`mServices.bindServiceLocked(...)`）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 **683**（`startServiceLocked` 重载）、**2755**（`bindServiceLocked`）；
-- `Z:\yb103\frameworks\base\core\java\android\app\ContextImpl.java` 行 **1862/1868/1889/1894**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **1131**（`mServices` 字段）、**12741**（`mServices.startServiceLocked(...)`）、**12860**（`bindService`）、**12918**（`mServices.bindServiceLocked(...)`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java` 行 **683**（`startServiceLocked` 重载）、**2755**（`bindServiceLocked`）；
+- `源码根目录\frameworks\base\core\java\android\app\ContextImpl.java` 行 **1862/1868/1889/1894**。
 
 **先看什么（带着问题）**：为什么在 AMS 里搜不到完整的 `startServiceLocked`？`startForegroundService` 与普通 `startService` 在入口处差在哪？
 
@@ -29,7 +29,7 @@
 
 ## Stage 2：实体与三件套——所有「该不该销毁、向谁回传 Binder」都挂在这里
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\` 目录下的
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\` 目录下的
 - `ServiceRecord.java` 行 **69**；
 - `ConnectionRecord.java` 行 **40**；
 - `AppBindRecord.java` 行 **27**；
@@ -51,7 +51,7 @@
 
 **打开**：
 - `ActiveServices.java` 行 **683**（入口）→ **855**（调 `startServiceInnerLocked`）→ **1161**（定义）→ **1179**（调 `bringUpServiceLocked`）→ **4153**（`bringUpServiceLocked`）→ **4233**（调 `realStartServiceLocked`）→ **4353**（`realStartServiceLocked`）→ **4394**（`scheduleCreateService`）、**4367**（`bumpServiceExecutingLocked("create")`）、**4417**（`scheduleServiceRestartLocked`）；
-- `Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 **1077**（`scheduleCreateService`）、**4513**（`handleCreateService`）、**4551**（`service.onCreate()`）、**4555**（`serviceDoneExecuting`）；**1110**（`scheduleServiceArgs`）、**4709**（`handleServiceArgs`）、**4721**（`onStartCommand`）、**4730**（回传 `serviceDoneExecuting`）。
+- `源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 **1077**（`scheduleCreateService`）、**4513**（`handleCreateService`）、**4551**（`service.onCreate()`）、**4555**（`serviceDoneExecuting`）；**1110**（`scheduleServiceArgs`）、**4709**（`handleServiceArgs`）、**4721**（`onStartCommand`）、**4730**（回传 `serviceDoneExecuting`）。
 
 **先看什么（带着问题）**：`bringUpServiceLocked` 的进程存在性分支在哪一段？为什么 `onCreate` 与 `onStartCommand` 是两次 Binder 往返而不是一次？
 
@@ -89,7 +89,7 @@
 
 **打开**：
 - `ActiveServices.java` 行 **209**（`SERVICE_TIMEOUT`）、**212**（`SERVICE_BACKGROUND_TIMEOUT`）、**3586**（`bumpServiceExecutingLocked` 定义）、**4949/5045**（`serviceDoneExecutingLocked`）、**4958-4976**（`START_*` 分支）、**5063**（`removeMessages`）、**269**（`mRestartingServices`）、**3690**（`scheduleServiceRestartLocked`）、**4064**（`unscheduleServiceRestartLocked`）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 **232**（`DEFAULT_SERVICE_START_FOREGROUND_TIMEOUT_MS`）、**669**（`mServiceStartForegroundTimeoutMs`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 **232**（`DEFAULT_SERVICE_START_FOREGROUND_TIMEOUT_MS`）、**669**（`mServiceStartForegroundTimeoutMs`）；
 - `AMS.java` 行 **1509**（`SERVICE_TIMEOUT_MSG = 12`）。
 
 **先看什么（带着问题）**：20s/200s 是怎么算出来的？前台服务转前台的超时真是 5 秒吗？`onStartCommand` 返回值如何变成「被杀重建策略」？
@@ -106,7 +106,7 @@
 
 ## Stage 6：停止与销毁——双引用归零才真正干掉服务
 
-**打开**：`ActiveServices.java` 行 **1220/1248**（`stopServiceLocked`）、**4590**（`bringDownServiceLocked`）、**4587**（调用点）；`Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 **4745**（`handleStopService`）。
+**打开**：`ActiveServices.java` 行 **1220/1248**（`stopServiceLocked`）、**4590**（`bringDownServiceLocked`）、**4587**（调用点）；`源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 **4745**（`handleStopService`）。
 
 **先看什么（带着问题）**：为什么「先 start 再 bind，只调 stopService」服务不会销毁？销毁前客户端会收到什么通知？
 

@@ -340,7 +340,7 @@ if (fixedPeriod > 0 && std::llabs(period - fixedPeriod) * 100 > fixedPeriod) {
 ### 6.1 编译
 
 ```bash
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh && lunch <产品>
 mmm frameworks/native/services/surfaceflinger -j$(nproc)
 ```

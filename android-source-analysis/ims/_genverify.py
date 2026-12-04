@@ -2,7 +2,7 @@
 import json
 from collections import defaultdict
 
-ROOT = "~/yb103"
+ROOT = "~/aosp"
 PATH = {
  "AMS.java": "frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java",
  "ActivityManagerService.java": "frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java",
@@ -89,6 +89,6 @@ for src in sorted(bysrc):
     nums = sorted(bysrc[src])
     sel = ";".join(f"{n}p" for n in nums)
     out.append(f'echo "###SRC: {src}  ({len(nums)} anchors)"')
-    out.append(f'ssh yb103 "nl -ba {ROOT}/{PATH[src]} | sed -n \'{sel}\'" 2>&1 | grep -v WARNING')
+    out.append(f'ssh aosp-host "nl -ba {ROOT}/{PATH[src]} | sed -n \'{sel}\'" 2>&1 | grep -v WARNING')
 open("_verify.sh","w",encoding="utf-8",newline="\n").write("\n".join(out))
 print("written _verify.sh, srcs:", len(bysrc))

@@ -3,7 +3,7 @@
 > **对应专题**：[`ams/04_broadcast/广播机制.md`](../04_broadcast/广播机制.md)（原理、Top10 面试题、模块关系图都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `sendBroadcast`/`registerReceiver` 的基本用法、动态与静态注册的区别；了解 Binder 与 Handler。**不需要**预先了解 `BroadcastDispatcher`。
 > **预计时长**：3-4 小时（Stage 1 约 30 分钟，Stage 2-5 各 40-50 分钟，Stage 6 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。所有行号均为真实 Grep/Read 核实；与专题正文个别行号相差 1-2 行时**以本文为准**（见卡点清单）。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。所有行号均为真实 Grep/Read 核实；与专题正文个别行号相差 1-2 行时**以本文为准**（见卡点清单）。
 
 **一句话坐标**：AMS 把广播拆成四层——`mReceiverResolver`（查找）+ `broadcastIntentLocked`（决策）+ `BroadcastQueue`（并行/串行执行）+ `BroadcastDispatcher`（延后与限流），跨进程投递统一走 `IApplicationThread` 单向 Binder。读码时始终盯住三条线：**两套接收者结构**、**队列选择**、**有序广播靠 `finishReceiver` 回调推进**。
 
@@ -11,7 +11,7 @@
 
 ## Stage 1：鸟瞰——先搞清「有几个池子、几条队列」
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **529-530**（超时常量）、**664-702**（队列字段与 `broadcastQueueForIntent`）、**1074/1080/1128**（三张表）、**2436-2462**（构造里的队列初始化）；再打开 `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\BroadcastQueue.java` 行 **104/139/203/241**（类声明、并行容器、超时消息、Dispatcher 实例）。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 **529-530**（超时常量）、**664-702**（队列字段与 `broadcastQueueForIntent`）、**1074/1080/1128**（三张表）、**2436-2462**（构造里的队列初始化）；再打开 `源码根目录\frameworks\base\services\core\java\com\android\server\am\BroadcastQueue.java` 行 **104/139/203/241**（类声明、并行容器、超时消息、Dispatcher 实例）。
 
 **先看什么（带着问题）**：动态接收者存在哪？静态接收者存在哪？四条队列分别叫什么、超时多少？`BroadcastQueue` 是抽象类还是有子类？
 
@@ -27,7 +27,7 @@
 
 ## Stage 2：注册链路——从 ContextImpl 到 AMS 的两张表
 
-**打开**：`Z:\yb103\frameworks\base\core\java\android\app\ContextImpl.java` 行 **1789-1827**（`registerReceiverInternal`）；`AMS.java` 行 **13318**（`registerReceiverWithFeature`）、**13481-13528**（`ReceiverList`/`BroadcastFilter` 登记）；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ReceiverList.java` 行 **36-45/67**（类声明与死亡回调）；`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\BroadcastFilter.java` 行 **26**（类声明）。
+**打开**：`源码根目录\frameworks\base\core\java\android\app\ContextImpl.java` 行 **1789-1827**（`registerReceiverInternal`）；`AMS.java` 行 **13318**（`registerReceiverWithFeature`）、**13481-13528**（`ReceiverList`/`BroadcastFilter` 登记）；`源码根目录\frameworks\base\services\core\java\com\android\server\am\ReceiverList.java` 行 **36-45/67**（类声明与死亡回调）；`源码根目录\frameworks\base\services\core\java\com\android\server\am\BroadcastFilter.java` 行 **26**（类声明）。
 
 **先看什么（带着问题）**：为什么 `registerReceiver` 能同步拿到一个 Intent 返回值？动态注册为什么随进程死亡自动消失？`ReceiverList` 为什么要重写 `equals`？
 
@@ -77,10 +77,10 @@
 ## Stage 5：回执、Dispatcher 与 ANR——广播的「推进器」在哪
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\app\ActivityThread.java` 行 **4319-4388**（`handleReceiver`）；
-- `Z:\yb103\frameworks\base\core\java\android\content\BroadcastReceiver.java` 行 **271-289**（`sendFinished`）、**391-393**（`goAsync`）；
+- `源码根目录\frameworks\base\core\java\android\app\ActivityThread.java` 行 **4319-4388**（`handleReceiver`）；
+- `源码根目录\frameworks\base\core\java\android\content\BroadcastReceiver.java` 行 **271-289**（`sendFinished`）、**391-393**（`goAsync`）；
 - `AMS.java` 行 **14786**（`finishReceiver`）；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\am\BroadcastDispatcher.java` 行 **48/172/233/235/237/243/506/814/1087**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\am\BroadcastDispatcher.java` 行 **48/172/233/235/237/243/506/814/1087**；
 - `BroadcastQueue.java` 行 **2078-2186**（`broadcastTimeoutLocked`）。
 
 **先看什么（带着问题）**：`goAsync` 能随便耗时吗？alarm 广播为什么比普通有序广播先发？广播 ANR 的三道放行门是什么？

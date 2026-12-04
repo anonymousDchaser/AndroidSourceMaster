@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/03_input_reader/InputReader与事件加工.md`](../03_input_reader/InputReader与事件加工.md)（设计动机、mapper 家族、面试答案在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`02_eventhub陪读.md`](02_eventhub陪读.md)，知道 `RawEvent` 的六个字段与 `FIRST_SYNTHETIC_EVENT` 阈值；知道 `InputMapper` 是「把原始码翻译成语义事件」的插件；了解 C++ 的 lambda 与 `std::vector`。
 > **预计时长**：2.5 小时（Stage 1-2 各 25 分钟，Stage 3-5 各 35 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。所有行号由 `ssh yb103 "grep -n / sed -n"` 实地核出；与专题不一致处已列入「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。所有行号由 `ssh aosp-host "grep -n / sed -n"` 实地核出；与专题不一致处已列入「卡点清单」。
 
 **一句话先记住**：reader 的活是「**分流 + 批处理 + 逐事件派给 mapper + 锁外 flush**」。它自己不解析按键码，也不做触摸算法——那些都在 `InputMapper` 里；它也不直接把事件交给 dispatcher，中间隔着 `UnwantedInteractionBlocker` 与 `InputClassifier`。
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 构造（`mGeneration=1`、首次拉配置） | `frameworks/native/services/inputflinger/reader/InputReader.cpp` | 43 / 52 / 57 |
 | `start()` / `stop()` | 同上 | 63 / 67-68 / 72 |
@@ -32,8 +32,8 @@
 ## Stage 1：构造与启动——`EventHub` 是注入的，listener 是 blocker
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **43-79**；
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReaderFactory.cpp` 行 **23-26**。
+- `源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **43-79**；
+- `源码根目录\frameworks\native\services\inputflinger\reader\InputReaderFactory.cpp` 行 **23-26**。
 
 **先看什么（带着问题）**：
 1. 构造的三个入参分别由谁提供？
@@ -57,7 +57,7 @@
 
 ## Stage 2：`loopOnce`——一轮心跳的五个动作
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **81-143**；`Z:\yb103\frameworks\native\services\inputflinger\reader\include\InputReader.h` 行 **170-175**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **81-143**；`源码根目录\frameworks\native\services\inputflinger\reader\include\InputReader.h` 行 **170-175**。
 
 **先看什么（带着问题）**：
 1. 为什么先持锁算 `timeoutMillis`，然后**放锁**去 `getEvents`？
@@ -81,7 +81,7 @@
 
 ## Stage 3：`processEventsLocked`——唯一的分岔口
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **145-181**；对照 `EventHub.h` 行 **229-240**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **145-181**；对照 `EventHub.h` 行 **229-240**。
 
 **先看什么（带着问题）**：
 1. 分流的唯一依据是什么？
@@ -106,8 +106,8 @@
 ## Stage 4：设备与 mapper——descriptor 复用 + 按 classes 装配
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **183-190**、**270-287**；
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\InputDevice.cpp` 行 **144-231**。
+- `源码根目录\frameworks\native\services\inputflinger\reader\InputReader.cpp` 行 **183-190**、**270-287**；
+- `源码根目录\frameworks\native\services\inputflinger\reader\InputDevice.cpp` 行 **144-231**。
 
 **先看什么（带着问题）**：
 1. `addDeviceLocked` 第一件事为什么是按 `eventHubId` 判重？
@@ -132,10 +132,10 @@
 ## Stage 5：逐事件派发 + 规范化 + 入队
 
 **打开**：
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\InputDevice.cpp` 行 **376-411**；
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\mapper\KeyboardInputMapper.cpp` 行 **271-282**、**338-358**；
-- `Z:\yb103\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **985-1010**；
-- `Z:\yb103\frameworks\native\services\inputflinger\InputListener.cpp` 行 **345-353**、**380-386**。
+- `源码根目录\frameworks\native\services\inputflinger\reader\InputDevice.cpp` 行 **376-411**；
+- `源码根目录\frameworks\native\services\inputflinger\reader\mapper\KeyboardInputMapper.cpp` 行 **271-282**、**338-358**；
+- `源码根目录\frameworks\native\services\inputflinger\reader\EventHub.cpp` 行 **985-1010**；
+- `源码根目录\frameworks\native\services\inputflinger\InputListener.cpp` 行 **345-353**、**380-386**。
 
 **先看什么（带着问题）**：
 1. `InputDevice::process` 为什么逐事件遍历，而不是让每个 mapper 批量处理全部事件？

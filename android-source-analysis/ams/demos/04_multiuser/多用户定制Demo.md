@@ -1,7 +1,7 @@
 # AMS Demo 04：多用户定制（深度版，完整可照抄）
 
 > 对应专题：`ams/13` 案例 4 ｜ 机制基础：`ams/09`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/am/UserController.java`、`UserState.java`、`ActivityManagerService.java`、`ProcessList.java`、`services/core/java/com/android/server/wm/RootWindowContainer.java`、`Task.java`、`core/java/android/os/UserManager.java`、`services/core/java/com/android/server/pm/UserManagerService.java`
 > 一句话摘要：多用户不是“多套桌面”，而是**一套按 uid 隔离的进程/数据命名空间，加一个全局唯一的用户状态机，加每个用户各自的任务栈恢复点**；切换慢，慢在状态机推进、FBE 解锁与任务栈恢复，不在切换动画。
 
@@ -336,7 +336,7 @@ sequenceDiagram
 
 ### 2.10 版本纠正：A13 没有 ActivityStack
 
-在本基线执行 `find ~/yb103/frameworks/base/services -name 'ActivityStack.java'` **无结果**。Android 13 已完成 Stack 到 Task 的重构：
+在本基线执行 `find ~/aosp/frameworks/base/services -name 'ActivityStack.java'` **无结果**。Android 13 已完成 Stack 到 Task 的重构：
 
 - `ActivityStack` 不存在，由 `Task`、`TaskFragment`、`TaskDisplayArea` 承担。
 - 用户与任务栈的对应关系不再写在 `ActivityStack.mUserId`，而在 `Task.mUserId`（`Task.java` 行 436）与 `RootWindowContainer.mUserRootTaskInFront`（行 1885）。
@@ -644,10 +644,10 @@ stateDiagram-v2
 
 ```bash
 source build/envsetup.sh
-lunch yb103-userdebug
+lunch aosp-userdebug
 m services -j16
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb reboot
 adb shell getprop ro.fw.mu.headless_system_user
 ```

@@ -371,7 +371,7 @@ AOSP 假设「插上的屏就应该能用」，拦截是产品策略而非通用
 ### 6.1 编译
 
 ```bash
-cd /path/to/yb103
+cd /path/to/aosp
 source build/envsetup.sh && lunch <产品>
 mmm frameworks/native/services/surfaceflinger -j$(nproc)
 ```

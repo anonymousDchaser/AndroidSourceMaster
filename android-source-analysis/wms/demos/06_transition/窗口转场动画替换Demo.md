@@ -1,8 +1,8 @@
 # WMS Demo 06：窗口转场动画替换（深度版，完整可照抄）
 
 > 对应专题：`wms/06` ｜ 动画与渲染基础：`wms/08`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK + CVIAUTO 车机定制分支；行号均来自本基线真实 grep/sed）
-> 核心文件：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AppTransition.java`、`AppTransitionController.java`、`SurfaceAnimationRunner.java`、`TransitionController.java`、`Transition.java`、`RemoteAnimationController.java`、`Z:\yb103\frameworks\base\libs\WindowManager\Shell\src\com\android\wm\shell\transition\Transitions.java`、`DefaultTransitionHandler.java`、`Z:\yb103\frameworks\base\core\java\android\view\RemoteAnimationAdapter.java`、`Z:\yb103\frameworks\base\core\java\android\window\TransitionInfo.java`
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
+> 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\AppTransition.java`、`AppTransitionController.java`、`SurfaceAnimationRunner.java`、`TransitionController.java`、`Transition.java`、`RemoteAnimationController.java`、`源码根目录\frameworks\base\libs\WindowManager\Shell\src\com\android\wm\shell\transition\Transitions.java`、`DefaultTransitionHandler.java`、`源码根目录\frameworks\base\core\java\android\view\RemoteAnimationAdapter.java`、`源码根目录\frameworks\base\core\java\android\window\TransitionInfo.java`
 > 一句话摘要：**本基线 Shell Transitions 代码齐全但默认关闭**（`persist.wm.debug.shell_transit` 默认 false），运行期走旧的 `AppTransition` 链路；因此「车机改纯淡入」的最小改动是拦 `AppTransition.loadAnimation`，而 Shell 版方案要等开关打开后才有意义——两套管线必须分别讲，不能混着改。
 
 ---
@@ -84,7 +84,7 @@ graph TD
 | 运行期是否启用 | `TransitionController.java` 行 184-186 `return mTransitionPlayer != null` | 只有注册了 player 才算启用 |
 | 旧管线是否创建 | `DisplayContent.java` 行 1058、1061 无条件 `new AppTransition` 与 `new AppTransitionController` | 默认走旧管线 |
 
-**结论：本基线（Android 13 / TP1A，MTK + CVIAUTO）默认运行旧 `AppTransition`；Shell Transitions 只是「代码在、开关关」。** 因此本篇的落地补丁以旧链路为主，Shell 补丁作为开关打开后的配套，二者用同一份属性，避免切换基线时再改一轮。
+**结论：本基线（Android 13 / TP1A，MTK + 厂商）默认运行旧 `AppTransition`；Shell Transitions 只是「代码在、开关关」。** 因此本篇的落地补丁以旧链路为主，Shell 补丁作为开关打开后的配套，二者用同一份属性，避免切换基线时再改一轮。
 
 补充：`TransitionController.createTransition` 在行 133-135 有 `if (mTransitionPlayer == null) throw new IllegalStateException("Shell Transitions not enabled")`，说明「没注册 player 就绝不可能走 Shell」，这也解释了为什么只改 Shell 代码在本基线看不到任何效果。
 
@@ -592,12 +592,12 @@ Shell 下的 `TransitionPolicy` 需要跨模块可见：把类放到 `frameworks
 | `vendor/<vendor>/overlay/.../anim/*.xml` | 新增 | 快速验证 |
 
 ```bash
-cd /z/yb103
-source build/envsetup.sh && lunch yb103-userdebug
+cd /path/to/aosp
+source build/envsetup.sh && lunch aosp-userdebug
 m services -j16
 
 adb root && adb remount
-adb push out/target/product/yb103/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp/system/framework/services.jar /system/framework/
 adb shell rm -rf /system/framework/oat/arm64/services.*
 adb shell rm -rf /system/framework/arm64/services.art
 adb reboot

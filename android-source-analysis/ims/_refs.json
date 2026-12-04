@@ -2624,8 +2624,8 @@
 "src": "IInputConstants.aidl",
 "num": 20,
 "before": "frameworks\\native\\libs\\input\\android\\os\\",
-"after": "-26 + `Z:\\yb103\\frameworks\\native\\services\\inputflinger\\disp",
-"full": "`Z:\\yb103\\frameworks\\native\\libs\\input\\android\\os\\IInputConstants.aidl` 行 20-26 + `Z:\\yb103\\frameworks\\native\\services\\inputflinger\\dispatcher\\InputDispatcher.cpp` 行 84-101"
+"after": "-26 + `源码根目录\\frameworks\\native\\services\\inputflinger\\disp",
+"full": "`源码根目录\\frameworks\\native\\libs\\input\\android\\os\\IInputConstants.aidl` 行 20-26 + `源码根目录\\frameworks\\native\\services\\inputflinger\\dispatcher\\InputDispatcher.cpp` 行 84-101"
 },
 {
 "md": "08_input_anr/输入ANR与超时机制.md",
@@ -2634,7 +2634,7 @@
 "num": 84,
 "before": "native\\services\\inputflinger\\dispatcher\\",
 "after": "-101",
-"full": "`Z:\\yb103\\frameworks\\native\\libs\\input\\android\\os\\IInputConstants.aidl` 行 20-26 + `Z:\\yb103\\frameworks\\native\\services\\inputflinger\\dispatcher\\InputDispatcher.cpp` 行 84-101"
+"full": "`源码根目录\\frameworks\\native\\libs\\input\\android\\os\\IInputConstants.aidl` 行 20-26 + `源码根目录\\frameworks\\native\\services\\inputflinger\\dispatcher\\InputDispatcher.cpp` 行 84-101"
 },
 {
 "md": "08_input_anr/输入ANR与超时机制.md",
@@ -4128,7 +4128,7 @@
 "num": 63,
 "before": "rks\\native\\services\\inputflinger\\reader\\",
 "after": "-70、循环行 81-143）",
-"full": "> - `Z:\\yb103\\frameworks\\native\\services\\inputflinger\\reader\\InputReader.cpp`（线程行 63-70、循环行 81-143）"
+"full": "> - `源码根目录\\frameworks\\native\\services\\inputflinger\\reader\\InputReader.cpp`（线程行 63-70、循环行 81-143）"
 },
 {
 "md": "13_customization/InputManagerService深度定制实战.md",
@@ -4137,7 +4137,7 @@
 "num": 612,
 "before": "native\\services\\inputflinger\\dispatcher\\",
 "after": "-619、PerfBoost 行 572-584 与 1060-1075、ANR 行 5849-5894）",
-"full": "> - `Z:\\yb103\\frameworks\\native\\services\\inputflinger\\dispatcher\\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 1060-1075、ANR 行 5849-5894）"
+"full": "> - `源码根目录\\frameworks\\native\\services\\inputflinger\\dispatcher\\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 1060-1075、ANR 行 5849-5894）"
 },
 {
 "md": "13_customization/InputManagerService深度定制实战.md",
@@ -4443,7 +4443,7 @@
 "num": 26,
 "before": "ED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS`（`",
 "after": "），值为 5000，并非名为 `INPUT_DISPATCHING_TIMEOUT_MILLIS` 的常量。",
-"full": "> 说明：表中相对路径均相对 `Z:\\yb103\\`；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS`（`IInputConstants.aidl` 行 26），值为 5000，并非名为 `INPUT_DISPATCHING_TIMEOUT_MILLIS` 的常量。"
+"full": "> 说明：表中相对路径均相对 AOSP 源码根目录；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS`（`IInputConstants.aidl` 行 26），值为 5000，并非名为 `INPUT_DISPATCHING_TIMEOUT_MILLIS` 的常量。"
 },
 {
 "md": "13_customization/InputManagerService深度定制实战.md",

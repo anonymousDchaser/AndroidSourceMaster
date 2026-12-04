@@ -3,15 +3,15 @@
 > **对应专题**：[`ams/09_multiuser/多用户管理.md`](../09_multiuser/多用户管理.md)（原理、Top10 面试题、模块关系看专题；本文只负责「读码路线 + 提问脚本」）
 > **前置知识**：知道 `uid` 是 Linux 的用户标识；知道 `FLAG_RECEIVER_REGISTERED_ONLY` 只发给动态注册接收者；知道 Handler 异步消息会把一个流程拆成多段。
 > **预计时长**：约 120–150 分钟（5 个 Stage；Stage 2、Stage 3 是全链路，建议连续读完再自测）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；下列行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先背 uid 分段与六态 → 读 `startUser` 注释拿到广播地图 → 跟启动/解锁链路 → 拆切换屏障 → 看停止、headless 与 AMS 初始化。
 
 ---
 
 ## Stage 1：地基——uid 分段与六态状态机
 
-- **打开 1**：`Z:\yb103\frameworks\base\core\java\android\os\UserHandle.java` 行 46、51、59、105、282、370-372、396
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserState.java` 行 39-49、56-57、95-99
+- **打开 1**：`源码根目录\frameworks\base\core\java\android\os\UserHandle.java` 行 46、51、59、105、282、370-372、396
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\UserState.java` 行 39-49、56-57、95-99
 
 **先看什么（带着问题）**：
 1. 同一个 app 在 user 0 和 user 10 下 uid 为什么不同？换算公式是什么？
@@ -33,7 +33,7 @@
 
 ## Stage 2：启动地图——先读方法注释，再读主干
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 1414-1445（**方法注释**）、行 1446-1453（入口）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 1414-1445（**方法注释**）、行 1446-1453（入口）
 - **打开 2**：同文件行 1467-1472、1631-1699（`startUserInternal` 主干）
 
 **先看什么（带着问题）**：
@@ -57,7 +57,7 @@
 
 ## Stage 3：Direct Boot 分界线——解锁三连
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 552-620（`finishUserBoot`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 552-620（`finishUserBoot`）
 - **打开 2**：同文件行 641-688（`finishUserUnlocking`）、行 694-770（`finishUserUnlocked`）、行 773-863（`finishUserUnlockedCompleted`）
 
 **先看什么（带着问题）**：
@@ -82,7 +82,7 @@
 
 ## Stage 4：切换——观察者屏障与会话有效性
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 1808-1855（`switchUser`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 1808-1855（`switchUser`）
 - **打开 2**：同文件行 149、155、1951-2016（`dispatchUserSwitch`）、行 2019-2023、2027-2044、2079-2088、2090-2144
 
 **先看什么（带着问题）**：
@@ -105,9 +105,9 @@
 
 ## Stage 5：停止、headless 与 AMS 初始化
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 926（`stopUsersLU`）、行 1035-1069、行 1125-1169、行 2171（`handleIncomingUser`）、行 2341-2359（`sendBootCompleted`）、行 2361-2364（`onSystemReady`）
-- **打开 2**：`Z:\yb103\frameworks\base\core\java\android\os\UserManager.java` 行 2029-2037
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8203-8209、8247
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\UserController.java` 行 926（`stopUsersLU`）、行 1035-1069、行 1125-1169、行 2171（`handleIncomingUser`）、行 2341-2359（`sendBootCompleted`）、行 2361-2364（`onSystemReady`）
+- **打开 2**：`源码根目录\frameworks\base\core\java\android\os\UserManager.java` 行 2029-2037
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerService.java` 行 8203-8209、8247
 
 **先看什么（带着问题）**：
 1. 停止用户是先杀进程还是先广播？中间留了什么窗口？

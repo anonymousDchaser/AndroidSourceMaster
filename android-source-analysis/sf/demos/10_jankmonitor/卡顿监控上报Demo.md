@@ -2,7 +2,7 @@
 
 > 对应：`sf/07` 案例 10「厂商级卡顿监控上报（FrameTimeline 扩展）」
 > 落地方式：SF 侧 display 帧聚合（C++ 补丁）+ 系统服务解析上报（Java）+ statsd 拉取
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 平台分支）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 平台分支）
 > 一句话：卡顿监控不是"自己写个 Choreographer 打点"，而是**复用 SF 已有的 FrameTimeline 判定结果**——App 段、SF 段、HWC 段的时间戳和 jank 归因，SF 已经算好了，你要做的是"取出来、算指标、送上去"。
 
 ---

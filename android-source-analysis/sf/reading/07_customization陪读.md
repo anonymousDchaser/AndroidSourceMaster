@@ -3,7 +3,7 @@
 > 对应专题：[SurfaceFlinger 深度定制实战](../07_customization/SurfaceFlinger深度定制实战.md)
 > 前置知识：已读完 `01`–`06`（尤其 01 的数据/控制两条链路、03 的 VSync、05 的合成协商、06 的分段）；能看懂 C++/Java 方法签名；不需要真的改过厂商源码。
 > 预计时长：80–100 分钟（5 个 Stage + 对照 2 个 demo + 一轮验证命令）。
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A；含 MTK 厂商宏，定制时务必先确认宏是否被打开）。
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A；含 MTK 厂商宏，定制时务必先确认宏是否被打开）。
 > 陪读定位：这是「读码路线 + 提问脚本」，不是把专题的 10 个案例缩写成清单。路线固定为：**先读官方实现 → 再读定制 hook → 再对照 demo 代码 → 再验证命令**。
 
 ---
@@ -25,9 +25,9 @@
 ## Stage 1：先读官方实现——把五条主链走一遍
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
-  - `Z:\yb103\frameworks\native\libs\gui\BufferQueueCore.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\MessageQueue.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\native\libs\gui\BufferQueueCore.cpp`
 - **行号区间**：`MessageQueue.cpp` 行 39–65；`SurfaceFlinger.cpp` 行 2343、2630–2670、2727、2248、3492、1421/1448/1563；`BufferQueueCore.cpp` 行 120
 - **先看什么（带着问题）**：
   1. 一帧的官方主链是什么？哪一步是「什么都没变就不画」的早退？
@@ -44,8 +44,8 @@
 ## Stage 2：定制 hook（图层面）——官方对象怎么被「加层 / 改属性」
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\base\core\java\android\view\SurfaceControl.java`
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java`
+  - `源码根目录\frameworks\base\core\java\android\view\SurfaceControl.java`
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java`
 - **行号区间**：`SurfaceControl.java` 行 105、129、1192、1461、2793、3068、3244、1337、3391；`WindowState.java` 行 832–833、5828
 - **先看什么（带着问题）**：
   1. Java 侧创建图层的最小骨架是哪几行？native 方法从哪里开始？
@@ -62,9 +62,9 @@
 ## Stage 3：定制 hook（合成 / VSync / 显示面）——改策略与改注册点
 
 - **打开哪个文件**：
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
-  - `Z:\yb103\frameworks\native\services\surfaceflinger\Scheduler\FrameRateOverrideMappings.cpp`
-  - `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicy.java`
+  - `源码根目录\frameworks\native\services\surfaceflinger\SurfaceFlinger.cpp`
+  - `源码根目录\frameworks\native\services\surfaceflinger\Scheduler\FrameRateOverrideMappings.cpp`
+  - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicy.java`
 - **行号区间**：`SurfaceFlinger.cpp` 行 2630/2688、2248/4114、4058–4064、3492、1421/1448/1563；`FrameRateOverrideMappings.cpp` 行 22/54/86/110/124/134；`DisplayAreaPolicy.java` 行 49/95/97/117/166–186
 - **先看什么（带着问题）**：
   1. 「强制某合成方式」在官方代码里有没有现成开关？它适合做产品定制吗？
@@ -140,7 +140,7 @@ adb shell setprop persist.sys.demo.watermark false
 - 能用自己的话讲出定制主链：**需求归类到五面 → 读官方实现锚点 → 找 hook（SurfaceControl / Transaction / composite / setVsyncEnabled / DisplayAreaPolicy）→ 对照 demo 的 API 与开关 → 用 dumpsys 验证**。
 - 能在源码里指出关键 hook：加层（`SurfaceControl.java:1192/2793/3068`）、置顶（`WindowState.java:5828`）、跳过合成（入口 `SurfaceFlinger.cpp:2630`）、VSync 开关（行 2248）、帧率覆盖（`FrameRateOverrideMappings.cpp:134`）、多屏注册（行 3492）、归属扩展点（`DisplayAreaPolicy.java:166-186`）。
 - 能回答全部 5 个 Stage 自测问题，并说明「为什么定制必须带属性开关」。
-- 能独立核实一个 demo：把 demo 用到的每个 API 在 `Z:\yb103\` 里 Grep 到声明，并说出它对应的官方实现行号。
+- 能独立核实一个 demo：把 demo 用到的每个 API 在 `源码根目录` 里 Grep 到声明，并说出它对应的官方实现行号。
 
 ---
 

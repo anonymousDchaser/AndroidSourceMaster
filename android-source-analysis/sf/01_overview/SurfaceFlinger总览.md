@@ -1,6 +1,6 @@
 # SurfaceFlinger 总览与设计理念（功能 01）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`SurfaceFlinger.h`、`Scheduler/EventThread.cpp`、`DisplayHardware/HWComposer.cpp`、`FrameTimeline/FrameTimeline.cpp`
 > 行号均来自真实 Grep/Read；未核实细节以方法名级描述并标注边界。
 >
@@ -361,7 +361,7 @@ adb shell dumpsys gfxinfo <包名>
 adb logcat -s SurfaceFlinger
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **HWC2（2.1-2.4）与 AIDL 双轨**：本基线 `hardware/interfaces/graphics/composer/` 同时含 2.1-2.4 HIDL 与 aidl 目录，厂商驱动可能走任一轨——排查 HWC 问题时先确认设备用哪套。
 - **`BufferStateLayer` 取代部分 `BufferQueueLayer`**：新版本把「缓冲状态图层」从队列中抽离（`BufferStateLayer.cpp` 已核实存在），图层属性更新与缓冲消费解耦，是现代 SF 的重要演进。

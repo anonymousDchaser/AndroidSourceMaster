@@ -1,7 +1,7 @@
 # Demo 10：车载输入安全（深度版，完整可照抄）
 
 > 对应专题：`ims/05_focus_target`、`ims/09_injection_keymap` ｜ 相关：`ims/demos/04_focus_policy`、`ims/demos/09_hotplug`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**车载输入安全要回答四个问题：谁能注入、什么状态允许什么输入、输入落到哪块屏、出了事怎么审计。** AOSP 只解决了第一个（`INJECT_EVENTS` 是 `signature`），AAOS 的 `CarUxRestrictions` 解决的是「App 能不能显示」而不是「触摸能不能进分发」，所以行车禁触摸必须自己在 InputDispatcher 补位。本 Demo 给出「权限 + 状态 + 目标 + 审计」四层框架，并明确本基线确实包含并打包了 CarService。
 
 ---
@@ -619,11 +619,11 @@ public final class CarDrivingStateReporter {
 | `CarDrivingStateReporter.java` | 系统 App apk | `platform_apis: true`，依赖 `android.car` |
 
 ```bash
-cd /z/yb103 && source build/envsetup.sh && lunch full_auto2715m3_64_bsp-userdebug
+cd /path/to/aosp && source build/envsetup.sh && lunch full_aosp_64_bsp-userdebug
 m libinputdispatcher services -j32 && mmma packages/apps/CarImsDemo
 adb root && adb remount
-adb push out/target/product/auto2715m3_64_bsp/system/lib64/libinputdispatcher.so /system/lib64/
-adb push out/target/product/auto2715m3_64_bsp/system/framework/services.jar /system/framework/
+adb push out/target/product/aosp_64_bsp/system/lib64/libinputdispatcher.so /system/lib64/
+adb push out/target/product/aosp_64_bsp/system/framework/services.jar /system/framework/
 adb shell rm -rf /system/framework/oat/arm64/services.*
 adb shell stop && adb shell start
 ```

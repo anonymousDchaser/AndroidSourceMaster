@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/07_app_receive/应用侧事件接收与分发.md`](../07_app_receive/应用侧事件接收与分发.md)（原理、面试答案、模块关系在专题；本文只给读码路线与自测问题）
 > **前置知识**：读过 [`06_input_channel陪读.md`](06_input_channel陪读.md)，知道 App 手里是 client 端 fd；知道 `InputConsumer::consume` 能把 socket 字节变成 `InputEvent*`；知道 `Looper` / `MessageQueue` 的基本关系。不要求先懂 `InputStage` 责任链。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 35 分钟，Stage 5 约 35 分钟，Stage 6 约 40 分钟）。
-> **源码基线**：`Z:\yb103\`。全部行号由 `ssh yb103 "grep -n / sed -n"` 实测；专题开篇纠正的「9217 是判断、9218 才是调用」在本基线成立。
+> **源码基线**：`源码根目录`。全部行号由 `ssh aosp-host "grep -n / sed -n"` 实测；专题开篇纠正的「9217 是判断、9218 才是调用」在本基线成立。
 
 **一句话先记住**：**JNI 在 App 主线程 Looper 上把事件读出来，回调到 Java 后只做一件事——按「到达顺序」入队；真正的分发由 `doProcessInputEvents` 逐条走 `InputStage` 责任链，最后交给 `DecorView` → View 树；处理完必须 `finishInputEvent` 回执，否则下一条进不来。**
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 创建 receiver（绑定主线程） | `frameworks/base/core/java/android/view/ViewRootImpl.java` | 1365 / 1370-1371 |
 | `WindowInputEventReceiver` 类 | 同上 | 9234 / 9240 |
@@ -32,7 +32,7 @@
 
 ## Stage 1：先定线程——receiver 建在哪，回调就在哪
 
-**打开**：`Z:\yb103\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **1360-1376**、**9234-9240**；`Z:\yb103\frameworks\base\core\java\android\view\InputEventReceiver.java` 行 **51-80**。
+**打开**：`源码根目录\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **1360-1376**、**9234-9240**；`源码根目录\frameworks\base\core\java\android\view\InputEventReceiver.java` 行 **51-80**。
 
 **先看什么（带着问题）**：
 1. `WindowInputEventReceiver` 在哪个方法里创建？传入的 `Looper` 是谁？
@@ -58,7 +58,7 @@
 
 ## Stage 2：JNI 怎么把字节读成事件——`consumeEvents`
 
-**打开**：`Z:\yb103\frameworks\base\core\jni\android_view_InputEventReceiver.cpp` 行 **302-357**、**440-458**。
+**打开**：`源码根目录\frameworks\base\core\jni\android_view_InputEventReceiver.cpp` 行 **302-357**、**440-458**。
 
 **先看什么（带着问题）**：
 1. `consumeEvents` 的循环靠什么退出？哪些 status 算「正常」？
@@ -111,7 +111,7 @@
 
 ## Stage 4：入队与排空——为什么不能按时间戳排序
 
-**打开**：`Z:\yb103\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **8979-9015**、**9038-9051**、**9054-9090**、**9115-9136**；队列字段行 **656-657**。
+**打开**：`源码根目录\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **8979-9015**、**9038-9051**、**9054-9090**、**9115-9136**；队列字段行 **656-657**。
 
 **先看什么（带着问题）**：
 1. `enqueueInputEvent` 用什么数据结构？头尾指针在哪？
@@ -137,7 +137,7 @@
 
 ## Stage 5：从责任链到 View 树——`InputStage` 与 `DecorView`
 
-**打开**：`ViewRootImpl.java` 行 **9054-9090**、**9095-9140**；`Z:\yb103\frameworks\base\core\java\com\android\internal\policy\DecorView.java` 行 **376-380**、**400-406**、**455-463**、**499-504**。
+**打开**：`ViewRootImpl.java` 行 **9054-9090**、**9095-9140**；`源码根目录\frameworks\base\core\java\com\android\internal\policy\DecorView.java` 行 **376-380**、**400-406**、**455-463**、**499-504**。
 
 **先看什么（带着问题）**：
 1. `InputStage` 是链表还是数组？谁负责 `forward`？

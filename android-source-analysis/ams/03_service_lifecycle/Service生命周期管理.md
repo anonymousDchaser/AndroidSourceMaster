@@ -1,6 +1,6 @@
 # Service 生命周期管理（AMS / ActiveServices 源码精读）
 
-> 源码基线：本机 `Z:\yb103\`（AOSP mainline，含 OEM 扩展但核心为 AOSP）
+> 源码基线：本机 `源码根目录`（AOSP mainline，含 OEM 扩展但核心为 AOSP）
 > 阅读定位：`frameworks/base/services/core/java/com/android/server/am/ActiveServices.java`
 > 配套文档：`02_activity_lifecycle/Activity生命周期管理.md`（Activity 栈已移交 ATMS）
 
@@ -487,7 +487,7 @@ adb shell am start-foreground-service -n 包名/.服务名
 adb logcat -s ActivityManager | grep -iE "Service|ANR in"
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **服务逻辑从 AMS 下沉到 ActiveServices**：旧版 `AMS.startServiceLocked` 在本版本是 `ActiveServices.startServiceLocked`（`ActiveServices.java:683`），AMS 只剩转发壳（`ActivityManagerService.java:12729`）。
 - **前台服务超时从旧版 5s 变为 30s**：且支持配置（`mServiceStartForegroundTimeoutMs`）。

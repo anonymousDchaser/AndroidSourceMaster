@@ -1,7 +1,7 @@
 # ComposerHAL 与 AIDL HIDL（功能 02）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `sed` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\ComposerHal.h`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `sed` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\ComposerHal.h`。
 > 核心文件：`DisplayHardware/ComposerHal.h`、`ComposerHal.cpp`、`AidlComposerHal.h`、`AidlComposerHal.cpp`、`HidlComposerHal.h`、`HidlComposerHal.cpp`、`HWC2.h`、`HWC2.cpp`；接口定义 `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/IComposerClient.aidl` 与 `DisplayCommand.aidl`。
 > 一句话摘要：`Hwc2::Composer` 是纯虚 HAL 接口，本基线由 `Composer::create` 用 `AServiceManager_isDeclared` 在 AIDL composer3 与 HIDL 2.1-2.4 之间二选一；两轨都把「每帧属性设置」批量攒进命令缓冲，在 validate 与 present 时一次刷出，只是 HIDL 用二进制 FMQ、AIDL 用强类型 DisplayCommand 列表。
 
@@ -584,7 +584,7 @@ adb shell dumpsys SurfaceFlinger --timestats
 
 对应源码：`AidlComposerHal.cpp:232`、`HidlComposerHal.cpp:194`、`AidlComposerHal.cpp:774`、`HidlComposerHal.cpp:890`。
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **`ComposerHal.cpp` 极简化**：整个工厂只有 36 行，双轨判定收敛到 `isDeclared` 一处；老资料里的 `loadHwcModule` 与 `hw_get_module` 式加载在本基线 SF 侧不存在。
 - **AIDL 命令改为强类型**：`DisplayCommand.aidl:26` 的 parcelable 取代 HIDL 的 `IComposerClient::Command` 二进制流（`IComposerClient.hal:62`），回包是 `CommandResultPayload` union。

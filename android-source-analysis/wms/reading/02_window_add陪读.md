@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/02_window_add/窗口添加与跨进程会话.md`](../02_window_add/窗口添加与跨进程会话.md)（链路原理、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：写过 `WindowManager.LayoutParams`；知道 `IWindowSession` 是 AIDL 接口、`Session` 是它的服务端实现；理解 Binder 的 `out` 参数是「客户端预分配、服务端填充、回程拷贝」；知道 `ViewRootImpl` 是 View 树与 WMS 的桥。
 > **预计时长**：3 小时（Stage 1 约 30 分钟，Stage 2-4 各 40 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`。所有行号均由作者在本基线用 `grep -n` / `sed -n` 核实；与专题正文不一致处以本文为准（差异见卡点清单）。
+> **源码基线**：`源码根目录`。所有行号均由作者在本基线用 `grep -n` / `sed -n` 核实；与专题正文不一致处以本文为准（差异见卡点清单）。
 
 **关键行号速查表**：
 
@@ -25,9 +25,9 @@
 ## Stage 1：先认清两个进程——App 侧只做三件事
 
 **打开**：
-- `Z:\yb103\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **1123-1145**、**1226-1256**；
-- `Z:\yb103\frameworks\base\core\java\android\view\WindowManagerGlobal.java` 行 **118-122**、**177-198**；
-- `Z:\yb103\frameworks\base\core\java\android\view\IWindowSession.aidl` 行 **42-61**。
+- `源码根目录\frameworks\base\core\java\android\view\ViewRootImpl.java` 行 **1123-1145**、**1226-1256**；
+- `源码根目录\frameworks\base\core\java\android\view\WindowManagerGlobal.java` 行 **118-122**、**177-198**；
+- `源码根目录\frameworks\base\core\java\android\view\IWindowSession.aidl` 行 **42-61**。
 
 **先看什么（带着问题）**：
 1. `setView` 为什么有两个签名？三参版本把 userId 补成了什么？
@@ -51,7 +51,7 @@
 
 ## Stage 2：`Session`——身份与权限的「快照」
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **93-101**、**130-141**、**199-226**、**707-736**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **93-101**、**130-141**、**199-226**、**707-736**。
 
 **先看什么（带着问题）**：
 1. `Session` 的类注释说它是「每进程一个」，代码里靠什么保证？
@@ -75,7 +75,7 @@
 
 ## Stage 3：`addWindow` 的入口关——锁外权限、锁内四组校验
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1480-1540**、**1570-1626**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1480-1540**、**1570-1626**。
 
 **先看什么（带着问题）**：
 1. 行 1488 的 `checkAddPermission` 在 `synchronized` 之前还是之后？为什么？
@@ -102,8 +102,8 @@
 ## Stage 4：落地三件事——建 `WindowState`、开通道、挂树
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1680-1720**、**1826-1846**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **2869-2885**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1680-1720**、**1826-1846**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **2869-2885**。
 
 **先看什么（带着问题）**：
 1. `WindowState` 构造参数里哪几个决定了它的归属与权限？
@@ -129,9 +129,9 @@
 ## Stage 5：会话记账与 Z 序入口——`attach` 之后发生了什么
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **707-736**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowToken.java` 行 **284-306**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **1297-1311**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\Session.java` 行 **707-736**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowToken.java` 行 **284-306**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowState.java` 行 **1297-1311**。
 
 **先看什么（带着问题）**：
 1. `WindowState.attach()` 主体只有一行，为什么还要单独存在？

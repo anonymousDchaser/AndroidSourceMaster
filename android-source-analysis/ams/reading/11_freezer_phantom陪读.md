@@ -3,14 +3,14 @@
 > **对应专题**：[`ams/11_freezer_phantom/进程冻结压缩与PhantomProcess.md`](../11_freezer_phantom/进程冻结压缩与PhantomProcess.md)（原理、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：知道 `oom_adj` 越大越容易被杀、`CACHED_APP_MIN_ADJ` 是 cached 起点；知道 Binder 同步事务会阻塞调用方；知道 cgroup 可以枚举进程。
 > **预计时长**：约 120–150 分钟（5 个 Stage；Stage 4 是面试核心，建议逐行跟一遍）。
-> **源码基线**：`Z:\yb103\`（Git Bash 前缀 `/z/yb103/`）；下列行号均在该基线亲自 Grep/Read 核实。
+> **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先分清压缩/冻结/幽灵进程三件事 → 看 adj 触发点 → 走压缩降级 → 走冻结与 Binder 冲突 → 扫 cgroup 看幽灵进程。
 
 ---
 
 ## Stage 1：地基——动作常量、默认值与冲突位
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 99-108、114-117、134、172-176
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 99-108、114-117、134、172-176
 - **打开 2**：同文件行 681、768、815-827、1000-1003
 
 **先看什么（带着问题）**：
@@ -34,8 +34,8 @@
 
 ## Stage 2：触发点——谁让冻结/压缩动起来
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 2594、2604、2608、2735、3096-3120
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 1226-1244
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java` 行 2594、2604、2608、2735、3096-3120
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 1226-1244
 
 **先看什么（带着问题）**：
 1. `onOomAdjustChanged` 定义在哪个文件？OomAdjuster 怎么调用它？
@@ -57,8 +57,8 @@
 
 ## Stage 3：压缩路径——从 Java 到 `/proc/pid/reclaim`
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 516、549、574、614、1249-1281、1296、1546、1587-1588
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\jni\com_android_server_am_CachedAppOptimizer.cpp` 行 262-263、346、410-412、470
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 516、549、574、614、1249-1281、1296、1546、1587-1588
+- **打开 2**：`源码根目录\frameworks\base\services\core\jni\com_android_server_am_CachedAppOptimizer.cpp` 行 262-263、346、410-412、470
 
 **先看什么（带着问题）**：
 1. `compactAppSome` / `compactAppFull` 最终把什么动作交给 native？
@@ -80,9 +80,9 @@
 
 ## Stage 4：冻结与解冻——Binder 冲突是核心
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 1045-1060（`freezeAppAsyncLSP`）、行 1614（FreezeHandler 类）、行 1649-1754（`freezeProcess`）
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\CachedAppOptimizer.java` 行 1045-1060（`freezeAppAsyncLSP`）、行 1614（FreezeHandler 类）、行 1649-1754（`freezeProcess`）
 - **打开 2**：同文件行 1063-1111（`unfreezeAppInternalLSP`）、行 1162（`unfreezeProcess`）
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\jni\com_android_server_am_CachedAppOptimizer.cpp` 行 475、486、508-512
+- **打开 3**：`源码根目录\frameworks\base\services\core\jni\com_android_server_am_CachedAppOptimizer.cpp` 行 475、486、508-512
 
 **先看什么（带着问题）**：
 1. 异步冻结如何去抖、如何避免重复消息？
@@ -105,9 +105,9 @@
 
 ## Stage 5：PhantomProcess——扫描 cgroup 与超限裁剪
 
-- **打开 1**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\PhantomProcessList.java` 行 57、115-125、136-170、220、277、423-461、472、496、539-561
-- **打开 2**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\PhantomProcessRecord.java` 行 47、81、90、109、124-135、151、159
-- **打开 3**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 184、247、791、1648-1651
+- **打开 1**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\PhantomProcessList.java` 行 57、115-125、136-170、220、277、423-461、472、496、539-561
+- **打开 2**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\PhantomProcessRecord.java` 行 47、81、90、109、124-135、151、159
+- **打开 3**：`源码根目录\frameworks\base\services\core\java\com\android\server\am\ActivityManagerConstants.java` 行 184、247、791、1648-1651
 
 **先看什么（带着问题）**：
 1. 幽灵进程和普通 `ProcessRecord` 的本质区别是什么？
@@ -136,7 +136,7 @@
 3. **冻结看 curAdj、解冻看 setAdj**：OomAdjuster 行 3114 vs 行 3117。
 4. **杀进程方法是 `app.killLocked`**（行 1090 等），不是 `app.kill`。
 5. **常量位置**：`MAX_PHANTOM_PROCESSES` 在 `ActivityManagerConstants`（行 791/184），`PhantomProcessList` 行 431 只是使用点；`CGROUP_V1/V2` 是 int 不是字符串。
-6. **本基线有厂商冻结白名单**：`OomAdjuster.java` 行 1498-1504 有 `//Tony ... cviauto vendor freeze whitelist`，通过 `mCVIAUTOVendorConfig.isFreezeWhitelisted(app.processName)`（行 1501）把指定包设为 `shouldNotFreeze`，即使退到 cached 也不冻；对应 config 类在 AMS 行 427 导入。对比 AOSP 时这块是差异点。
+6. **本基线有厂商冻结白名单**：`OomAdjuster.java` 行 1498-1504 有 `//Tony ... vendor freeze whitelist`，通过 `mVendorConfig.isFreezeWhitelisted(app.processName)`（行 1501）把指定包设为 `shouldNotFreeze`，即使退到 cached 也不冻；对应 config 类在 AMS 行 427 导入。对比 AOSP 时这块是差异点。
 7. **Native 边界**：`/proc/pid/reclaim`、`IPCThreadState::freeze`、`getProcessFreezeInfo`、内核 freezer cgroup 只讲调用点与语义，不猜实现。
 8. **两条独立路径**：压缩/冻结针对 AMS 已知的 `ProcessRecord`；幽灵进程靠 cgroup 扫描补账，别把它们当成同一套状态机。
 

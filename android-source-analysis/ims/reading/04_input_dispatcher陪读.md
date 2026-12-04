@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/04_input_dispatcher/InputDispatcher分发机制.md`](../04_input_dispatcher/InputDispatcher分发机制.md)（队列模型、ANR 算法、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`03_input_reader陪读.md`](03_input_reader陪读.md)，知道事件从 reader 的 `flush()` 出来；知道 `Connection` 是「一个窗口/监视器一条 InputChannel」的 native 代表；了解 `Looper::pollOnce` 的基本用法。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 35 分钟，Stage 5 约 40 分钟，Stage 6 约 40 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。行号全部由 `ssh yb103 "grep -n / sed -n"` 实地核出；与专题不一致处见「卡点清单」。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。行号全部由 `ssh aosp-host "grep -n / sed -n"` 实地核出；与专题不一致处见「卡点清单」。
 
 **一句话先记住**：dispatcher 是「**三级队列 + 一次 poll**」：`mInboundQueue`（全局待处理）→ 每个 `Connection::outboundQueue`（待发布）→ `Connection::waitQueue`（已发布待 ACK）。ANR 只扫最后一层，超时时间由 `deliveryTime + timeout` 决定，而 `timeout` 默认是 **5000ms × `ro.hw_timeout_multiplier`**。
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 默认分发超时 | `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` | 86-88 |
 | `APP_SWITCH_TIMEOUT` / `STALE_EVENT_TIMEOUT` | 同上 | 93 / 95 |
@@ -34,13 +34,13 @@
 | 队列字段 | `.../dispatcher/Connection.h` | 60 / 64 |
 | 全局队列与 tracker | `.../dispatcher/InputDispatcher.h` | 178 / 179 / 528 |
 | 5000ms 常量 | `frameworks/native/libs/input/android/os/IInputConstants.aidl` | 26 |
-| 倍率函数 | `Z:\yb103\system\libbase\include\android-base\properties.h` | 100-102 |
+| 倍率函数 | `源码根目录\system\libbase\include\android-base\properties.h` | 100-102 |
 
 ---
 
 ## Stage 1：构造——Looper、窗口信息源、厂商定制块
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **86-98**、**545-600**；`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcherFactory.cpp` 行 **20-25**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **86-98**、**545-600**；`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcherFactory.cpp` 行 **20-25**。
 
 **先看什么（带着问题）**：
 1. `DEFAULT_INPUT_DISPATCHING_TIMEOUT` 由哪两个因子相乘？5000 这个字面量在哪个文件？
@@ -64,7 +64,7 @@
 
 ## Stage 2：`dispatchOnce`——命令优先，ANR 并入，最后才 poll
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **630-665**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **630-665**。
 
 **先看什么（带着问题）**：
 1. 一轮里的执行顺序是什么？为什么「有命令就不派发」？
@@ -88,7 +88,7 @@
 
 ## Stage 3：取事件与丢弃——`mPendingEvent` 不是队列
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **746-940**、**941-944**、**1006-1035**；`InputDispatcher.h` 行 **176-180**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **746-940**、**941-944**、**1006-1035**；`InputDispatcher.h` 行 **176-180**。
 
 **先看什么（带着问题）**：
 1. `mPendingEvent` 和 `mInboundQueue` 是什么关系？
@@ -112,7 +112,7 @@
 
 ## Stage 4：找目标——触摸走命中测试，按键走焦点窗口
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1680-1745**、**1915-1975**、**2036-2210**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1680-1745**、**1915-1975**、**2036-2210**。
 
 **先看什么（带着问题）**：
 1. `dispatchMotionLocked` 用什么条件二选一？
@@ -136,7 +136,7 @@
 
 ## Stage 5：dispatch cycle——outbound → 发布 → waitQueue + ANR 登记
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1799-1826**、**2933-3026**、**3260-3290**、**3424-3442**、**3483-3501**、**3570-3590**、**5790-5812**；`Connection.h` 行 **44-70**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **1799-1826**、**2933-3026**、**3260-3290**、**3424-3442**、**3483-3501**、**3570-3590**、**5790-5812**；`Connection.h` 行 **44-70**。
 
 **先看什么（带着问题）**：
 1. 一个事件可能对应几个 `Connection`？循环在哪？
@@ -160,9 +160,9 @@
 
 ## Stage 6：ANR 判定——native 三段 + Java 侧多出的 AnrController
 
-**打开（native）**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **698-731**、**5849-5896**、**5973-5991**。
+**打开（native）**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **698-731**、**5849-5896**、**5973-5991**。
 
-**打开（JNI→Java）**：`Z:\yb103\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **831-848**；`Z:\yb103\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **2923-2933**；`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java` 行 **96-111**；`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\AnrController.java` 行 **63 / 88 / 106**。
+**打开（JNI→Java）**：`源码根目录\frameworks\base\services\core\jni\com_android_server_input_InputManagerService.cpp` 行 **831-848**；`源码根目录\frameworks\base\services\core\java\com\android\server\input\InputManagerService.java` 行 **2923-2933**；`源码根目录\frameworks\base\services\core\java\com\android\server\wm\InputManagerCallback.java` 行 **96-111**；`源码根目录\frameworks\base\services\core\java\com\android\server\wm\AnrController.java` 行 **63 / 88 / 106**。
 
 **先看什么（带着问题）**：
 1. `processAnrsLocked` 一轮检查几类 ANR？返回值的含义是什么？

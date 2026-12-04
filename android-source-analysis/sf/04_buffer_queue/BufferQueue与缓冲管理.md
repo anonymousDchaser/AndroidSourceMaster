@@ -1,6 +1,6 @@
 # BufferQueue 与缓冲管理（功能 04）
 
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A）
+> 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/libs/gui/BufferQueueProducer.cpp`、`BufferQueueConsumer.cpp`、`BufferQueueCore.cpp`、`Surface.cpp`、`Gralloc1/Allocator`（`hardware/interfaces/graphics/allocator/`）
 > 行号来自真实 Grep/Read；未核实的以方法名级描述并标注边界。
 >
@@ -360,7 +360,7 @@ adb shell dumpsys SurfaceFlinger --list
 adb shell dumpsys gfxinfo <包名>
 ```
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **BufferQueue 从跨进程 Binder 演进**：早期 BufferQueue 是独立 Binder 服务，现在已并入 `Surface`/`Layer` 内联实现（`frameworks/native/libs/gui/`），减少了 Binder 开销。
 - **Gralloc 从 gralloc1 演进到 allocator HAL**：`hardware/interfaces/graphics/allocator/` 是新接口，`usage` 位语义更明确。

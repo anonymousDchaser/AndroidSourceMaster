@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/01_launch/WMS启动流程与体系结构.md`](../01_launch/WMS启动流程与体系结构.md)（原理、面试答案、模块关系在专题里；本文只回答「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `SystemServer` 是 `system_server` 进程的引导器；了解 `ServiceManager.addService` 与 `LocalServices` 的区别；知道 `Handler.runWithScissors` 是「投递到目标线程并同步等待」；不需要预先读过 WMS 其它专题。
 > **预计时长**：2.5-3 小时（Stage 1 约 25 分钟，Stage 2-4 各 35 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
-> **源码基线**：`Z:\yb103\`（Git Bash 下 `/z/yb103/`）。本文所有行号均由作者在本基线用 `grep -n` / `sed -n` 亲自核实，方法与专题正文有 1 行左右差异时以本文为准。
+> **源码基线**：`源码根目录`（Git Bash 下 `/path/to/aosp`）。本文所有行号均由作者在本基线用 `grep -n` / `sed -n` 亲自核实，方法与专题正文有 1 行左右差异时以本文为准。
 
 **关键行号速查表**（读码时贴在旁边）：
 
@@ -25,7 +25,7 @@
 ## Stage 1：先定位——WMS 只是 `startOtherServices` 里的一段
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **664-1005**（只跳读 `main` 664、`run` 777、`Looper.loop` 1004）；
+- `源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **664-1005**（只跳读 `main` 664、`run` 777、`Looper.loop` 1004）；
 - 同文件 行 **1092、1387、1455**（三个 `startXxxServices` 方法声明）；
 - 同文件 行 **1639-1681**（WMS 启动整段）。
 
@@ -50,7 +50,7 @@
 
 ## Stage 2：两个 `main`——WMS 不是 `new` 出来的，是被「同步投递」造出来的
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1169-1194**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1169-1194**。
 
 **先看什么（带着问题）**：
 1. 六参 `main`（行 1169）为什么只做转发？它补了哪四个默认实现？
@@ -73,7 +73,7 @@
 
 ## Stage 3：构造函数——一份「依赖装配清单」
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java`
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java`
 - 行 **1212-1224**（构造开头：锁与模式）；
 - 行 **1246-1262**（IMS/DMS/事务/策略/动画器/树根）；
 - 行 **1310-1326**（AMS 与 PMS 内部接口）；
@@ -103,7 +103,7 @@
 ## Stage 4：`onInitReady`——为什么构造完还不算「可用」
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1429-1446**（`onInitReady`）；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1429-1446**（`onInitReady`）；
 - 同文件 行 **1196-1204**（`initPolicy`）。
 
 **先看什么（带着问题）**：
@@ -128,10 +128,10 @@
 ## Stage 5：全局锁的三个引用——本版本最容易答错的一题
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **374**、行 **960-966**；
-- `Z:\yb103\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **463**、行 **1168**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **597**、行 **1219**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerGlobalLock.java` 全文（1-9 行）。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\ActivityTaskManagerService.java` 行 **374**、行 **960-966**；
+- `源码根目录\frameworks\base\services\java\com\android\server\SystemServer.java` 行 **463**、行 **1168**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **597**、行 **1219**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerGlobalLock.java` 全文（1-9 行）。
 
 **先看什么（带着问题）**：
 1. 锁对象是谁 `new` 的？谁只是「借用」？

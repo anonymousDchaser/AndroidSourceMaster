@@ -1,7 +1,7 @@
 # Layer 与 Display 生命周期（功能 03）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `sed` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWC2.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `sed` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWC2.cpp`。
 > 核心文件：`DisplayHardware/ComposerHal.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`HWC2.h`、`HWC2.cpp`、`HWComposer.cpp`、`HWComposer.h`、`SurfaceFlinger.cpp`、`DisplayDevice.h`、`Layer.h`。
 > 一句话摘要：HWC 侧的 Display 与 Layer 是两串整数 handle，创建与销毁由 `Hwc2::Composer` 的生命周期方法直接同步调用；SF 侧用 `HWC2::Display`、`mDisplayData`、`DisplayDevice` 三层对象把 handle 与 layerStack 关联起来，热插拔只改连接态、真正的清理由 `disconnectDisplay` 在回调后完成。
 
@@ -584,7 +584,7 @@ adb shell dumpsys SurfaceFlinger --list
 
 对应源码：`SurfaceFlinger.cpp:2205`、`:3334`、`:3362`、`AidlComposerHal.cpp:354`、`:326`、`HWC2.cpp:712`。
 
-### 8.3 版本差异（本基线 Z:\yb103\ 现状）
+### 8.3 版本差异（本基线现状）
 
 - **AIDL 出参结构化**：`VirtualDisplay`（`AidlComposerHal.cpp:318`）一次带回 display 与 format，HIDL 仍用回调写回 `tmpDisplay`/`tmpFormat`（`HidlComposerHal.cpp:296-305`）。
 - **HIDL 保留 2.2 分支**：`createVirtualDisplay_2_2`（`HidlComposerHal.cpp:293`）与 `createVirtualDisplay`（`:308`）并存，AIDL 无版本分支。

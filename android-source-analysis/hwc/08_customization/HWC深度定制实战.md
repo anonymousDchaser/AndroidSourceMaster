@@ -1,7 +1,7 @@
 # HWC 深度定制实战（功能 08）
 
-> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由 `ssh yb103` 实测 `grep -n` 与带行号 `nl -ba` 加 `sed` 取得。
-> 远端实测根目录 `/home/ssd4/laizhenxin/yb103/`，等价本地基线 `Z:\yb103\`。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`Z:\yb103\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
+> 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `nl -ba` 加 `sed` 取得。
+> 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`DisplayHardware/HWComposer.cpp`、`HWC2.cpp`、`AidlComposerHal.cpp`、`PowerAdvisor.cpp`；SF 侧 `SurfaceFlinger.cpp`；合成侧 `CompositionEngine/src/Output.cpp`、`OutputLayer.cpp`、`Display.cpp`。
 > 一句话摘要：HWC 定制 = 在「合成决策、VSync 与电源、帧率与能力、热插拔、虚拟屏、secure、观测」七个职责面上找到最小 hook 点，注入产品策略，用属性开关保证可回退；机制基础见本系列 01-07 专题，**配套 Demo 已在 [`hwc/demos/`](../demos/README.md) 全部落地**（10 篇，每篇含可照抄补丁与验证命令）。
 

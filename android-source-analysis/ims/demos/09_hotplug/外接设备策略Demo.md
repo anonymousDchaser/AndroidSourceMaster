@@ -1,7 +1,7 @@
 # Demo 09：外接设备策略（深度版，完整可照抄）
 
 > 对应专题：`ims/02_eventhub`、`ims/03_input_reader` ｜ 相关：`ims/demos/02_key_remap`、`ims/demos/10_security`
-> 源码基线：`Z:\yb103\`（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
+> 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**外接设备策略不是「拦不拦」，而是「在哪一层拦、拦完还剩什么」。** 官方有两条现成通道：`excluded-input-devices.xml` 按名字在 `openDeviceLocked` 静默丢弃，`InputManager.disableInputDevice` 按 deviceId 把设备从 epoll 摘掉。前者设备根本不出现，后者设备出现但不产事件。VID/PID 白名单、强制语言布局、外接触摸降权，必须分别落在 EventHub、KeyMap/IDC、Mapper 三层。
 
 ---
@@ -616,11 +616,11 @@ public final class HotplugPolicyMonitor implements InputManager.InputDeviceListe
 | `.idc/.kl/.kcm` | 无需编译 | `PRODUCT_COPY_FILES` 到 `/vendor/usr/...` |
 
 ```bash
-cd /z/yb103 && source build/envsetup.sh && lunch full_auto2715m3_64_bsp-userdebug
+cd /path/to/aosp && source build/envsetup.sh && lunch full_aosp_64_bsp-userdebug
 m libinputreader -j32 && mmma packages/apps/CarImsDemo
 adb root && adb remount
-adb push out/target/product/auto2715m3_64_bsp/system/lib64/libinputreader.so /system/lib64/
-adb install -r out/target/product/auto2715m3_64_bsp/system/app/CarImsDemo/CarImsDemo.apk
+adb push out/target/product/aosp_64_bsp/system/lib64/libinputreader.so /system/lib64/
+adb install -r out/target/product/aosp_64_bsp/system/app/CarImsDemo/CarImsDemo.apk
 adb shell stop && adb shell start
 ```
 

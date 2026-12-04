@@ -3,13 +3,13 @@
 > **对应专题**：[`ims/06_input_channel/InputChannel跨进程通道.md`](../06_input_channel/InputChannel跨进程通道.md)（socketpair 原理、面试答案、模块关系在专题；本文只给读码路线与自测问题）
 > **前置知识**：读过 [`05_focus_target陪读.md`](05_focus_target陪读.md)，知道 `InputDispatcher` 选完目标后拿到的是 `InputTarget`；知道 `Parcel` 能传 Binder 与文件描述符；知道 `Looper::addFd` 的基本用法。不需要先懂 `InputTransport` 的消息结构。
 > **预计时长**：2.5 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 30 分钟，Stage 5 约 25 分钟，Stage 6 约 35 分钟）。
-> **源码基线**：`Z:\yb103\`。全部行号由 `ssh yb103 "grep -n / sed -n"` 实测；本基线 JNI 文件确认为 `android_view_InputChannel.cpp`，头文件在 `frameworks/native/include/input/InputTransport.h`。
+> **源码基线**：`源码根目录`。全部行号由 `ssh aosp-host "grep -n / sed -n"` 实测；本基线 JNI 文件确认为 `android_view_InputChannel.cpp`，头文件在 `frameworks/native/include/input/InputTransport.h`。
 
 **一句话先记住**：**一条通道 = 一对 `socketpair` 端点 + 一个共享 `BBinder` token。server 端留在 system_server 的 dispatcher，client 端经 Binder Parcel（`writeUniqueFileDescriptor`）装进 App；事件 server→client，FINISHED 反向。**
 
 **关键行号速查表**：
 
-| 落点 | 文件（相对 `Z:\yb103\`） | 核实行号 |
+| 落点 | 文件（相对 AOSP 源码根目录） | 核实行号 |
 |---|---|---|
 | 建 socketpair | `frameworks/native/libs/input/InputTransport.cpp` | 357 / 361 / 376 / 380 / 384 |
 | 写/读 socket | 同上 | 388-405（send 在 394） |
@@ -34,7 +34,7 @@
 
 ## Stage 1：先建一对端点——`openInputChannelPair`
 
-**打开**：`Z:\yb103\frameworks\native\libs\input\InputTransport.cpp` 行 **357-386**；`Z:\yb103\frameworks\native\include\input\InputTransport.h` 行 **237-260**。
+**打开**：`源码根目录\frameworks\native\libs\input\InputTransport.cpp` 行 **357-386**；`源码根目录\frameworks\native\include\input\InputTransport.h` 行 **237-260**。
 
 **先看什么（带着问题）**：
 1. 用的是哪种 socket 类型？为什么不是 `SOCK_STREAM`？
@@ -60,8 +60,8 @@
 
 ## Stage 2：Java 只是壳——三层包装与 JNI
 
-**打开（Java）**：`Z:\yb103\frameworks\base\core\java\android\view\InputChannel.java` 行 **35-66**、**109-124**、**180-200**。
-**打开（JNI）**：`Z:\yb103\frameworks\base\core\jni\android_view_InputChannel.cpp` 行 **143-177**、**283-292**。
+**打开（Java）**：`源码根目录\frameworks\base\core\java\android\view\InputChannel.java` 行 **35-66**、**109-124**、**180-200**。
+**打开（JNI）**：`源码根目录\frameworks\base\core\jni\android_view_InputChannel.cpp` 行 **143-177**、**283-292**。
 
 **先看什么（带着问题）**：
 1. Java 的 `InputChannel` 持有什么？真正的 fd 在哪？
@@ -87,7 +87,7 @@
 
 ## Stage 3：native 两处创建点——窗口通道 vs 监视器通道
 
-**打开**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **5501-5535**、**366-374**、**5537-5570**。
+**打开**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **5501-5535**、**366-374**、**5537-5570**。
 
 **先看什么（带着问题）**：
 1. `createInputChannel`（5501）拿到一对端点后，自己留哪一端、返回哪一端？
@@ -113,7 +113,7 @@
 
 ## Stage 4：client 端怎么回到 App——`WMS.addWindow` 的回传
 
-**打开（Java）**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1710-1718**；`...\wm\WindowState.java` 行 **2869-2885**；`...\input\InputManagerService.java` 行 **784-785**。
+**打开（Java）**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java` 行 **1710-1718**；`...\wm\WindowState.java` 行 **2869-2885**；`...\input\InputManagerService.java` 行 **784-785**。
 
 **先看什么（带着问题）**：
 1. 什么条件下才创建输入通道？两个条件分别是什么？
@@ -139,7 +139,7 @@
 
 ## Stage 5：fd 怎么跨进程——Parcel 里的 `writeUniqueFileDescriptor`
 
-**打开**：`Z:\yb103\frameworks\native\libs\input\InputTransport.cpp` 行 **477-493**；`Z:\yb103\frameworks\base\core\jni\android_view_InputChannel.cpp` 行 **200-232**。
+**打开**：`源码根目录\frameworks\native\libs\input\InputTransport.cpp` 行 **477-493**；`源码根目录\frameworks\base\core\jni\android_view_InputChannel.cpp` 行 **200-232**。
 
 **先看什么（带着问题）**：
 1. `writeToParcel` 依次写了哪三样东西？
@@ -165,7 +165,7 @@
 
 ## Stage 6：事件怎么走完一个来回——publish / consume / FINISHED
 
-**打开（发布）**：`Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **3260-3295**；`InputTransport.cpp` 行 **388-405**、**523-530**、**566-575**。
+**打开（发布）**：`源码根目录\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp` 行 **3260-3295**；`InputTransport.cpp` 行 **388-405**、**523-530**、**566-575**。
 **打开（消费与回执）**：`InputTransport.cpp` 行 **770-820**、**716-731**、**1268-1290**；`InputTransport.h` 行 **456-501**。
 
 **先看什么（带着问题）**：

@@ -1,7 +1,7 @@
 # IMS Demo 库总入口（可照抄落地）
 
 > 本目录是 `ims/13_customization/InputManagerService深度定制实战.md` Top10 案例的可执行配套。
-> 规范依据：`android-source-analysis/_SPEC.md` 一.6。源码基线：`Z:\yb103\`（含 MTK 厂商定制，落地前请重新核对行号）。
+> 规范依据：`android-source-analysis/_SPEC.md` 一.6。源码基线：AOSP 源码根目录（含 MTK 厂商定制，落地前请重新核对行号）。
 
 ## 一、Demo 清单
 
@@ -21,7 +21,7 @@
 ## 二、通用环境准备
 
 ```bash
-cd /z/yb103
+cd /path/to/aosp
 source build/envsetup.sh
 lunch <你的产品名>-userdebug
 m -j$(nproc)                  # 或 mma frameworks/base/services frameworks/native/services/inputflinger

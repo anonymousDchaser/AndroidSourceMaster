@@ -3,7 +3,7 @@
 > **对应专题**：[`wms/04_display_content/DisplayContent与多屏管理.md`](../04_display_content/DisplayContent与多屏管理.md)（多屏设计、策略算法、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过专题 03 的层级树（知道 `RootWindowContainer` → `DisplayContent` → `DisplayArea` 的父子关系）；知道 DMS（`DisplayManagerService`）负责显示设备发现；了解 `SurfaceControl.Transaction` 是批量提交图层属性的句柄。
 > **预计时长**：3 小时（Stage 1 约 25 分钟，Stage 2-3 各 35 分钟，Stage 4 约 45 分钟，Stage 5 约 35 分钟，Stage 6 约 30 分钟）。
-> **源码基线**：`Z:\yb103\`。所有行号均由作者在本基线用 `grep -n` / `sed -n` 核实；与专题正文差 1 行处已在卡点清单说明。
+> **源码基线**：`源码根目录`。所有行号均由作者在本基线用 `grep -n` / `sed -n` 核实；与专题正文差 1 行处已在卡点清单说明。
 
 **关键行号速查表**：
 
@@ -25,8 +25,8 @@
 ## Stage 1：先建立坐标系——一个 WMS、多棵并列的树
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **169-170**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **263-294**、**302-340**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **169-170**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **263-294**、**302-340**。
 
 **先看什么（带着问题）**：
 1. `RootWindowContainer` 的子节点类型是什么？这决定了「多屏」在数据结构上是什么样。
@@ -50,7 +50,7 @@
 
 ## Stage 2：跟一遍构造——新屏到来时到底建了哪些零件
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **1030-1112**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **1030-1112**。
 
 **先看什么（带着问题）**：
 1. 构造第一步为什么先查重？重复 ID 会怎样？
@@ -74,7 +74,7 @@
 
 ## Stage 3：`configureSurfaces`——根图层是容器，不是画布
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **1142-1172**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **1142-1172**。
 
 **先看什么（带着问题）**：
 1. 根 `SurfaceControl` 为什么用 `setContainerLayer()`？它承载像素吗？
@@ -98,7 +98,7 @@
 ## Stage 4：建树算法——Feature × layer 的双循环
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicyBuilder.java` 行 **329-346**、**486-492**、**518-521**、**541-545**、**588-593**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayAreaPolicyBuilder.java` 行 **329-346**、**486-492**、**518-521**、**541-545**、**588-593**；
 - 同文件 行 **145**（类声明）、**209**（`validate`）。
 
 **先看什么（带着问题）**：
@@ -124,8 +124,8 @@
 ## Stage 5：DMS → WMS 的事件链路——谁触发建树
 
 **打开**：
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java` 行 **1601-1635**、**2402-2406**；
-- `Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **169-170**、**1309-1313**、**2481-2500**、**2506-2521**、**2523-2530**。
+- `源码根目录\frameworks\base\services\core\java\com\android\server\display\DisplayManagerService.java` 行 **1601-1635**、**2402-2406**；
+- `源码根目录\frameworks\base\services\core\java\com\android\server\wm\RootWindowContainer.java` 行 **169-170**、**1309-1313**、**2481-2500**、**2506-2521**、**2523-2530**。
 
 **先看什么（带着问题）**：
 1. DMS 在新屏加入时先做什么、最后做什么？为什么事件要异步投递？
@@ -150,7 +150,7 @@
 
 ## Stage 6：旋转与尺寸变更——树不重建，只重排
 
-**打开**：`Z:\yb103\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **2571-2590**、**2776-2816**。
+**打开**：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java` 行 **2571-2590**、**2776-2816**。
 
 **先看什么（带着问题）**：
 1. `onConfigurationChanged` 第一行为什么要记录 `lastOrientation`？
