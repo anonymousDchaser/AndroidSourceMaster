@@ -1,0 +1,501 @@
+================================================================================
+SRC: AMS.java
+  [08_input_anr] L655 -> 18023 | 6. **看 MTK 定制**：`AMS.java` 行 18023-18024 的 `isAnrDeferrable()` 可提前返回，AOSP 原版无。
+================================================================================
+SRC: ActivityManagerService.java
+  [08_input_anr] L700 -> 18003 | - **读什么**：`InputManagerService.java` 2923-2939；`InputManagerCallback.java` 97-111；`AnrController.java` 43-78、106-144；`Ac
+  [13_customization] L42 -> 18003 | 5. **为什么 ANR 判定不在 AMS**：`InputDispatcher` 同时掌握 `waitQueue`、`deliveryTime` 与焦点状态；`onAnrLocked`（行 5849-5882）先复查 `waitQueue
+  [13_customization] L98 -> 18023 | | 12 | 输入 ANR | `InputDispatcher.cpp` 行 5849-5894；`AnrController.java` 行 63-78；`ActivityManagerService.java` 行 18023-180
+================================================================================
+SRC: ActivityRecord.java
+  [08_input_anr] L700 -> 6727 | - **读什么**：`InputManagerService.java` 2923-2939；`InputManagerCallback.java` 97-111；`AnrController.java` 43-78、106-144；`Ac
+================================================================================
+SRC: ActivityTaskManagerService.java
+  [08_input_anr] L57 -> 312 | | `INSTRUMENTATION_KEY_DISPATCHING_TIMEOUT_MILLIS` | `60s` | `ActivityTaskManagerService.java` 行 312 | instrumentation 覆
+================================================================================
+SRC: AnrController.java
+  [08_input_anr] L700 -> 43 | - **读什么**：`InputManagerService.java` 2923-2939；`InputManagerCallback.java` 97-111；`AnrController.java` 43-78、106-144；`Ac
+  [13_customization] L42 -> 43 | 5. **为什么 ANR 判定不在 AMS**：`InputDispatcher` 同时掌握 `waitQueue`、`deliveryTime` 与焦点状态；`onAnrLocked`（行 5849-5882）先复查 `waitQueue
+  [08_input_anr] L828 -> 48 | - 本基线使用 `AnrController`（`.../wm/AnrController.java` 行 48），参数已是 `OptionalInt pid`（行 88）；旧版本直接由 IMS 调 AMS。
+  [08_input_anr] L706 -> 49 | - **读什么**：`AnrController.java` 49-52、152-188、214-278。
+  [13_customization] L98 -> 63 | | 12 | 输入 ANR | `InputDispatcher.cpp` 行 5849-5894；`AnrController.java` 行 63-78；`ActivityManagerService.java` 行 18023-180
+  [08_input_anr] L582 -> 68 | 5. Java 侧 `forTokenLocked` 找不到 `ActivityRecord` 也丢弃（`AnrController.java` 行 68-72）。
+  [08_input_anr] L607 -> 137 | - **加分项**：归属不明时按 pid 上报并强制 `aboveSystem=true`（`AnrController.java` 行 137-144），是保守策略。
+  [08_input_anr] L631 -> 179 | - **加分项**：`notifyWindowResponsive` → `inputDispatchingResumed(pid)`（`AnrController.java` 行 179、187），`onFocusChanged`（行 1
+  [08_input_anr] L656 -> 276 | - **加分项**：对比 `*_pre` traces（`AnrController.java` 行 276）与正式 traces，可判断现场是否在 dump 前已恢复。
+================================================================================
+SRC: AnrTracker.cpp
+  [08_input_anr] L680 -> 21 | - **读什么**：`AnrTracker.h` 行 26-56；`AnrTracker.cpp` 行 21-73。
+  [08_input_anr] L35 -> 34 | 2. **必须允许重复键**：`AnrTracker.h` 行 52-54 指出同连接、同时间戳但不同序列号是可能的，所以不能用 `map`，`erase()` 也只删一个匹配项（`AnrTracker.cpp` 行 34-40）。
+  [08_input_anr] L34 -> 58 | 1. **用 `multiset` 换掉 O(n) 扫描**：`AnrTracker.h` 行 46-55 说明有序集合让 `firstTimeout()` 直接取 `begin()->first`（`AnrTracker.cpp` 行 5
+================================================================================
+SRC: AnrTracker.h
+  [08_input_anr] L680 -> 26 | - **读什么**：`AnrTracker.h` 行 26-56；`AnrTracker.cpp` 行 21-73。
+  [08_input_anr] L34 -> 46 | 1. **用 `multiset` 换掉 O(n) 扫描**：`AnrTracker.h` 行 46-55 说明有序集合让 `firstTimeout()` 直接取 `begin()->first`（`AnrTracker.cpp` 行 5
+  [08_input_anr] L35 -> 52 | 2. **必须允许重复键**：`AnrTracker.h` 行 52-54 指出同连接、同时间戳但不同序列号是可能的，所以不能用 `map`，`erase()` 也只删一个匹配项（`AnrTracker.cpp` 行 34-40）。
+================================================================================
+SRC: DecorView.java
+  [07_app_receive] L598 -> 376 | - **读什么**：`DecorView.java` 行 376/402-403/457/460/501-502；`InputEventReceiver.java` 行 201-219。
+================================================================================
+SRC: DisplayManagerService.java
+  [01_launch] L29 -> 2800 | 5. **viewport 单独同步**：触摸坐标换算依赖显示器尺寸/旋转，由 `DisplayManagerService.java` 行 2800 经 `InputManagerInternal` 推送，再经 JNI 落到 native
+================================================================================
+SRC: EventHub.cpp
+  [02_eventhub] L660 -> 687 | | inotify / epoll | 设备节点监听与统一等待 | Linux 内核接口（EventHub.cpp 行 687/690/714） | 热插拔通知、阻塞等待 |
+  [02_eventhub] L21 -> 714 | 1. **为什么用 epoll 而不是逐设备轮询**：一个 epoll fd 同时监听所有输入设备 fd、inotify fd 与唤醒管道（EventHub.cpp 行 714、733、1855），单线程即可高效等待任意设备就绪，避免 N 
+  [03_input_reader] L242 -> 764 | **逐段讲解**：`addDeviceLocked` 先按 `eventHubId` 去重（行 184-188），再从 EventHub 取设备标识（行 189）——`getDeviceIdentifier` 在 EventHub.cpp 
+  [03_input_reader] L337 -> 985 | **逐段讲解**：这是「扫描码 → Android keyCode + policyFlags」的规范化核心。`mapKey` 是 `InputDeviceContext` 的内联函数（InputDevice.h 行 277-281），内部
+  [03_input_reader] L26 -> 1003 | 5. **为什么 policyFlags 来自键盘布局文件**：`EventHub::mapKey` 的 `*outFlags`（EventHub.cpp 行 1003）来自 `.kl` 文件的 `keyLayoutMap->mapKey`
+  [02_eventhub] L571 -> 1533 | - **读什么**：`EventHub.cpp` 行 1533-1543（签名与循环入口）。
+  [13_customization] L89 -> 1533 | | 3 | 原始事件读取 | `frameworks/native/services/inputflinger/reader/EventHub.cpp` 行 1533-1580、1760 | 设备事件批量读取、epoll 超时策略 |
+  [02_eventhub] L441 -> 1697 | 1. EventHub 是 Android 输入系统唯一原始事件源，把 `/dev/input/event*` 的 `struct input_event` 转成 `RawEvent`（EventHub.cpp 行 1697-1707）。
+  [02_eventhub] L458 -> 1754 | **加分项 / 面试官追问**：追问「timeoutMillis 怎么来的？」→ `InputReader::loopOnce` 根据 `mConfigurationChangesToRefresh` 与 `mNextTimeout` 算出
+  [02_eventhub] L25 -> 1805 | 5. **为什么用唤醒管道**：`InputReader::start()` 的唤醒函数就是 `mEventHub->wake()`（InputReader.cpp 行 68）；`wake()` 往管道写 1 字节（EventHub.cpp
+  [13_customization] L90 -> 1932 | | 4 | 设备接入与移除 | `EventHub.cpp` 行 1932、2400；`InputReader.cpp` 行 183-192、227 | 热插拔白名单、外接设备策略 |
+  [03_input_reader] L462 -> 2010 | **加分项 / 面试官追问**：追问「descriptor 从哪来？」→ `EventHub::assignDescriptorLocked`（EventHub.cpp 行 2010），基于总线/厂商/产品/版本/唯一 ID 生成。
+  [13_customization] L169 -> 2400 | | `closeDeviceLocked` | `EventHub.cpp` 行 2400 | 拔除时延、残留事件处理 |
+================================================================================
+SRC: EventHub.h
+  [02_eventhub] L565 -> 54 | - **读什么**：`EventHub.h` 行 54-64（`RawEvent`）、行 229-240（合成常量）、行 435（`class EventHub`）、行 719（`EPOLL_MAX_EVENTS`）。
+  [02_eventhub] L494 -> 57 | **加分项 / 面试官追问**：追问「`readTime` 对合成事件有效吗？」→ 无效，EventHub.h 行 57-58 注释明确说明合成事件的 `readTime` 未定义。
+  [02_eventhub] L691 -> 59 | - `getEvents` 返回 `size_t`（行 1533），且新增 `readTime` 字段（EventHub.h 行 59）——老版本 `RawEvent` 无此字段。
+  [03_input_reader] L683 -> 59 | - `RawEvent` 有 `readTime` 字段（EventHub.h 行 59），老博客里常见六字段版本需更新。
+  [02_eventhub] L465 -> 232 | 1. 合成事件常量：`DEVICE_ADDED = 0x10000000`、`DEVICE_REMOVED = 0x20000000`、`FINISHED_DEVICE_SCAN = 0x30000000`（EventHub.h 行 232
+  [03_input_reader] L198 -> 232 | **逐段讲解**：`FIRST_SYNTHETIC_EVENT = DEVICE_ADDED = 0x10000000`（EventHub.h 行 232/239）是唯一分流依据。真实事件必须同 `deviceId` 才能 batch（行 
+  [02_eventhub] L24 -> 239 | 4. **为什么合成事件（DEVICE_ADDED 等）混进 RawEvent 流**：让 `InputReader` 用**同一条循环**处理「设备变化」和「数据事件」，无需单独的回调通道。`FIRST_SYNTHETIC_EVENT =
+  [03_input_reader] L24 -> 239 | 3. **为什么合成事件与真实事件分流**：`rawEvent->type < EventHubInterface::FIRST_SYNTHETIC_EVENT`（行 149）走 mapper；否则走设备增删（行 163-176）。阈值常量
+  [02_eventhub] L360 -> 719 | **逐段讲解**：`getEvents` 在没有任何事件时进入 `epoll_wait`（行 1760），**调用前先释放 `mLock`（行 1758）、返回后重取（行 1762）**——这样 `requestReopenDevices(
+================================================================================
+SRC: FocusResolver.cpp
+  [05_focus_target] L16 -> 41 | 2. **两条选目标的路**：按键走「焦点窗口」——`FocusResolver` 维护 per-display 焦点 token（`FocusResolver.cpp` 行 41）；触摸走「命中测试」——按 Z 序从前往后找第一个 `to
+  [05_focus_target] L572 -> 92 | - **读什么**：`FocusResolver.cpp` 行 92-173、175-189；`InputDispatcher.cpp` 行 1915-1999。
+  [13_customization] L296 -> 92 | **描述**：`updateInputWindowsLw`（行 324-329）只是调度器，真正的请求在 `requestFocus`（行 457-464）通过 `mInputTransaction.setFocusedWindow`（`S
+================================================================================
+SRC: FocusResolver.h
+  [05_focus_target] L503 -> 42 | **答案**：① 普通请求写入 `mFocusRequestByDisplay` **持久化**（行 123-127），暂不可聚焦时移除当前焦点让事件进 pending（行 134-138），变可聚焦时由 `setInputWindows`
+  [05_focus_target] L496 -> 75 | **答案**：`isTokenFocusable`（行 141）遍历同 token handle，要求：① 至少一个（行 150/162）；② **全部**不带 `NOT_FOCUSABLE`（行 155-159/165）；③ 至少一个不带
+  [05_focus_target] L497 -> 88 | **加分项 / 追问**：为什么「全部」？`FocusResolver.h` 行 88-91：镜像窗口共享 token，一个能收焦点一个不能难以解释，故要求一致。
+  [05_focus_target] L22 -> 101 | 2. **按键按 token 而非坐标**：按键没有坐标，`FocusResolver` 用 `sp<IBinder>` token 标识焦点（`FocusResolver.h` 行 101-102），一个 token 可对应多个镜像窗口 
+  [05_focus_target] L17 -> 102 | 3. **两套状态**：按键焦点在 `FocusResolver::mFocusedWindowTokenByDisplay`（`FocusResolver.h` 行 102），触摸焦点在 `InputDispatcher::mTouchS
+================================================================================
+SRC: FrameTimeline.cpp
+  [10_latency_perf] L457 -> 19 | | systrace / Perfetto | `InputDispatcher.cpp` 行 1682、3265；`FrameTimeline.cpp` 行 19、665 | 时间轴与帧时间线 |
+  [10_latency_perf] L707 -> 665 | - **Perfetto FrameTimeline**：`FrameTimeline.cpp` 行 665 的 `FrameTimelineDataSource::Trace` 把帧时间线写入 Perfetto；`ATRACE_TAG_G
+================================================================================
+SRC: IInputConstants.aidl
+  [08_input_anr] L90 -> 20 | `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `Z:\yb103\frameworks\native\services\i
+  [08_input_anr] L39 -> 23 | 6. **超时乘倍率**：`IInputConstants.aidl` 行 23-26 要求乘 `ro.hw_timeout_multiplier`；Native 用 `HwTimeoutMultiplier()`（行 87-88），Jav
+  [04_input_dispatcher] L364 -> 26 | | `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS` | 5000 | `IInputConstants.aidl` 行 26 |
+  [08_input_anr] L50 -> 26 | | `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS` | `5000` | `IInputConstants.aidl` 行 26 | 未乘倍率基准 |
+  [10_latency_perf] L532 -> 26 | - `ANR_TIMEOUT = 5000 × HwTimeoutMultiplier()`（行 39-41），直接复用 `IInputConstants.aidl` 行 26 的常量；注释行 33-38 说明事件到这个年龄时应用多半已 A
+  [13_customization] L103 -> 26 | > 说明：表中相对路径均相对 `Z:\yb103\`；首次出现的完整绝对路径见文首核心文件清单。行号随厂商分支漂移时按方法名检索对齐。本基线 `InputConstants` 常量的准确名称是 `UNMULTIPLIED_DEFAULT_D
+  [10_latency_perf] L546 -> 35 | - **加分项**：`INVALID_INPUT_EVENT_ID = 0` 定义在 `IInputConstants.aidl` 行 35。
+  [09_injection_keymap] L292 -> 41 | **逐段讲解**：入口先算 `endTime = now + timeout`（行 4226）——这是后面同步等待的统一 deadline；再打 `POLICY_FLAG_INJECTED | POLICY_FLAG_TRUSTED`（行 
+================================================================================
+SRC: IMS.java
+  [01_launch] L549 -> 153 | 1. IMS `implements Watchdog.Monitor`（IMS.java 行 153）。
+  [01_launch] L599 -> 154 | # 看 IMS 启动日志（TAG = InputManager，IMS.java 行154）
+  [01_launch] L499 -> 415 | 1. 公开构造（IMS.java 行 415-417）传入 `DisplayThread.get().getLooper()`。
+  [01_launch] L436 -> 420 | 2. Java 构造（IMS.java 行 420-440）先加载静态端口关联（行 423），建 `InputManagerHandler`（行 426），`injector.getNativeService(this)`（行 427）。
+  [01_launch] L615 -> 442 | - **Java 策略回调**：WMS 经 `WindowManagerCallbacks`（IMS.java 行 442-448）提供拦截决策；JNI 在 cpp 行 1233-1235 调回 Java。WMS 内部如何判定 Home 键
+  [01_launch] L186 -> 475 | // IMS.java 行 475-480：Java 侧 start
+  [01_launch] L440 -> 508 | 6. systemReady 回调里行 3075 `systemRunning()`（IMS.java 行 508）收尾。
+  [01_launch] L29 -> 582 | 5. **viewport 单独同步**：触摸坐标换算依赖显示器尺寸/旋转，由 `DisplayManagerService.java` 行 2800 经 `InputManagerInternal` 推送，再经 JNI 落到 native
+================================================================================
+SRC: InjectionState.cpp
+  [09_injection_keymap] L348 -> 23 | **逐段讲解**：`InjectionState` 初始 `injectionResult = PENDING`、`pendingForegroundDispatches = 0`、`refCount = 1`（`InjectionStat
+  [09_injection_keymap] L348 -> 32 | **逐段讲解**：`InjectionState` 初始 `injectionResult = PENDING`、`pendingForegroundDispatches = 0`、`refCount = 1`（`InjectionStat
+================================================================================
+SRC: Input.h
+  [10_latency_perf] L522 -> 303 | - **加分项**：`GraphicsTimeline` 只有两项（`Input.h` 行 303-311），GPU 完成与 present。
+================================================================================
+SRC: InputChannel.java
+  [06_input_channel] L570 -> 35 | - **读什么**：`InputTransport.h` 行 237-260、`InputChannel.java` 行 35-61、`android_view_InputChannel.cpp` 行 143-177。
+  [06_input_channel] L616 -> 39 | - **NativeAllocationRegistry**：`InputChannel.java` 行 39-42 与 JNI finalizer（行 187-189）属 ART/native 桥边界。
+  [06_input_channel] L526 -> 59 | **加分项 / 追问**：`mPtr` 是什么？`InputChannel.java` 行 59 的 native 指针，`setNativeInputChannel`（行 87-99）用 `NativeAllocationRegistry
+  [13_customization] L372 -> 109 | **描述**：Java `InputChannel.openInputChannelPair`（`core/java/android/view/InputChannel.java` 行 109）最终落到这个 JNI；真正跨进程读写是 `In
+  [06_input_channel] L549 -> 140 | **答案**：① 建立：addWindow → `openInputChannel`（WMS 行 1716）→ native `createInputChannel`（行 5501）；② Java `dispose()`（`InputCha
+  [06_input_channel] L300 -> 191 | **讲解**：① `writeUniqueFileDescriptor`（行 483）不是传整数 fd，而是让 Binder 驱动在接收进程安装指向同一 socket 端点的新 fd——这是 client 端能在 App 进程收发事件的根本
+================================================================================
+SRC: InputConstants.java
+  [08_input_anr] L666 -> 20 | - **读什么**：`IInputConstants.aidl` 行 20-26；`InputDispatcher.cpp` 行 84-106；`InputConstants.java` 行 20-24。
+  [08_input_anr] L39 -> 21 | 6. **超时乘倍率**：`IInputConstants.aidl` 行 23-26 要求乘 `ro.hw_timeout_multiplier`；Native 用 `HwTimeoutMultiplier()`（行 87-88），Jav
+================================================================================
+SRC: InputDevice.cpp
+  [02_eventhub] L552 -> 92 | 2. 它列出每个 `Device` 的 id、name、classes、descriptor 等（见 `InputDevice::dump`，InputDevice.cpp 行 92 起）。
+  [03_input_reader] L22 -> 144 | 1. **为什么需要 mapper 家族**：不同设备（键盘/鼠标/单点触摸/多点触摸/手柄/开关/旋钮/传感器）上报的原始码截然不同，但上层只认 `KeyEvent`/`MotionEvent`。`InputDevice::addEven
+  [03_input_reader] L574 -> 160 | - **答案要点**：descriptor 复用（行 272-279）；`addEventHubDevice`（行 285）；按 classes 挂 mapper（InputDevice.cpp 行 160-224）；`bumpGenera
+  [03_input_reader] L684 -> 165 | - mapper 家族新增 `RotaryEncoderInputMapper`、`ExternalStylusInputMapper`（InputDevice.cpp 行 165/224）。
+  [03_input_reader] L526 -> 230 | 2. 设备添加/移除时 `bumpGenerationLocked()`（行 282）或 `InputDevice::bumpGeneration()`（InputDevice.cpp 行 230）。
+  [03_input_reader] L487 -> 376 | 1. `InputDevice::process`（InputDevice.cpp 行 376-411）遇到 `EV_SYN/SYN_DROPPED`（行 400）说明内核事件缓冲溢出。
+  [03_input_reader] L670 -> 390 | 4. **`SYN_DROPPED` 不是错误事件，而是恢复信号**：丢到下一个 `SYN_REPORT`（InputDevice.cpp 行 390-403）。
+================================================================================
+SRC: InputDevice.h
+  [03_input_reader] L337 -> 277 | **逐段讲解**：这是「扫描码 → Android keyCode + policyFlags」的规范化核心。`mapKey` 是 `InputDeviceContext` 的内联函数（InputDevice.h 行 277-281），内部
+================================================================================
+SRC: InputDispatcher.cpp
+  [08_input_anr] L90 -> 84 | `Z:\yb103\frameworks\native\libs\input\android\os\IInputConstants.aidl` 行 20-26 + `Z:\yb103\frameworks\native\services\i
+  [04_input_dispatcher] L352 -> 86 | = 5000 ms（默认）                                    // InputDispatcher.cpp 行 86-88
+  [08_input_anr] L51 -> 86 | | `DEFAULT_INPUT_DISPATCHING_TIMEOUT` | `5000 × HwTimeoutMultiplier()` | `InputDispatcher.cpp` 行 86-88 | **输入 ANR 超时** |
+  [13_customization] L339 -> 86 | **描述**：超时基准是 `DEFAULT_INPUT_DISPATCHING_TIMEOUT = 5000 × HwTimeoutMultiplier()`（`InputDispatcher.cpp` 行 86-88），常量定义在 `II
+  [04_input_dispatcher] L366 -> 93 | | `APP_SWITCH_TIMEOUT` | 500 ms | InputDispatcher.cpp 行 93 |
+  [04_input_dispatcher] L367 -> 95 | | `STALE_EVENT_TIMEOUT` | 10 s × multiplier | InputDispatcher.cpp 行 95 |
+  [04_input_dispatcher] L368 -> 98 | | `SLOW_EVENT_PROCESSING_WARNING_TIMEOUT` | 2 s | InputDispatcher.cpp 行 98 |
+  [10_latency_perf] L715 -> 98 | - `SLOW_EVENT_PROCESSING_WARNING_TIMEOUT = 2s`（`InputDispatcher.cpp` 行 98）只打日志（`finishDispatchCycleLocked` 行 5770-5774），
+  [13_customization] L570 -> 101 | - **JNI 回调开销**：`interceptKeyBeforeQueueing`（JNI cpp 行 1216-1246）每次按键都跨 Java / Native 边界；`SLOW_INTERCEPTION_THRESHOLD`（`I
+  [06_input_channel] L662 -> 366 | | InputDispatcher | 创建连接与发布 | `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` | 行 366/5501/5537
+  [10_latency_perf] L33 -> 394 | 3. **为什么要过滤事件**：`InputDispatcher.cpp` 行 394-405、407-441 排除手势 monitor（会收到所有事件、严重扭曲统计）、不响应连接、被 transmuted 的事件、无有效 id 的事件、s
+  [09_injection_keymap] L688 -> 407 | - 注入事件的 ANR 与延迟统计：`shouldReportFinishedEvent`（`InputDispatcher.cpp` 行 407-441）会过滤 synthesized 事件，因此注入事件通常**不进入** `Latenc
+  [10_latency_perf] L799 -> 407 | - 统计口径随版本演进：`shouldReportFinishedEvent`（`InputDispatcher.cpp` 行 407-441）的过滤条件在较新版本中加入了 transmuted 与 HOVER_EXIT 判断，跨版本对比时
+  [05_focus_target] L560 -> 475 | - **读什么**：`InputDispatcher.cpp` 行 475-490、1107-1134。
+  [05_focus_target] L600 -> 486 | - **WindowInfoHandle / WindowInfo**：定义在 `frameworks/native/libs/gui/WindowInfo.h`，本文只核实其在 `InputDispatcher.cpp` 行 486/11
+  [05_focus_target] L531 -> 503 | **答案**：行 2123-2128：`findTouchedWindowAtLocked` 返回 null 时取 `tempTouchState.getFirstForegroundWindowHandle()`（`TouchState.
+  [04_input_dispatcher] L693 -> 572 | - 厂商定制：`InputDispatcher.cpp` 行 572-584 的 `/// M:PerfBoost init` 用 `dlopen` 加载 `PowerHal_TouchBoost`。
+  [13_customization] L101 -> 572 | | 15 | 时延与丢弃 | `InputDispatcher.cpp` 行 572-584、1060-1075、941-949；`LatencyTracker.cpp` 行 68-85 | PerfBoost、陈旧事件裁剪、时延统计 |
+  [13_customization] L7 -> 612 | > - `Z:\yb103\frameworks\native\services\inputflinger\dispatcher\InputDispatcher.cpp`（线程行 612-619、PerfBoost 行 572-584 与 
+  [01_launch] L305 -> 616 | // InputDispatcher.cpp 行 616-617
+  [04_input_dispatcher] L18 -> 616 | 它位于 `android::inputdispatcher` 命名空间（InputDispatcherFactory.cpp 行 24），由 `InputManager` 构造（InputManager.cpp 行 63）并启动独立线程（I
+  [13_customization] L40 -> 616 | 3. **为什么旧线程类已不存在**：`InputReaderThread` / `InputDispatcherThread` 在本基线已无实现，只在 `InputManager.h` 行 42 留下一个前向声明；实际是通用 `Input
+  [04_input_dispatcher] L573 -> 630 | - **读什么**：`InputDispatcher.cpp` 行 630-664。
+  [01_launch] L552 -> 634 | 4. native 侧另有存活检测：`InputReader.cpp` 行 107 `mReaderIsAliveCondition.notify_all()`、`InputDispatcher.cpp` 行 634 `mDispatche
+  [08_input_anr] L686 -> 640 | - **读什么**：`InputDispatcher.cpp` 行 640-664、666-731。
+  [08_input_anr] L557 -> 715 | - **加分项**：空集合 `firstTimeout()` 返回 `LONG_LONG_MAX`（行 60），主循环 `std::min`（`InputDispatcher.cpp` 行 715）自然忽略它。
+  [04_input_dispatcher] L581 -> 774 | - **读什么**：`InputDispatcher.cpp` 行 774-938、941-943。
+  [01_launch] L479 -> 1006 | **加分项 / 面试官追问**：追问「inbound 队列在哪端？」→ dispatcher 端（InputDispatcher.cpp 行 1006-1008 `enqueueInboundEventLocked`）；reader 通过 
+  [04_input_dispatcher] L567 -> 1006 | - **读什么**：本文 1.4 结构图；`InputDispatcher.cpp` 行 1006-1008（inbound 入队）、3170（outbound 入队）、3434（waitQueue 入队）。
+  [13_customization] L377 -> 1060 | // frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp 行 1060-1075
+  [05_focus_target] L16 -> 1115 | 2. **两条选目标的路**：按键走「焦点窗口」——`FocusResolver` 维护 per-display 焦点 token（`FocusResolver.cpp` 行 41）；触摸走「命中测试」——按 Z 序从前往后找第一个 `to
+  [05_focus_target] L24 -> 1117 | 4. **从前往后命中**：`getWindowHandlesLocked` 返回按 Z 序排列的列表（`InputDispatcher.h` 行 362/369），前端遍历（`InputDispatcher.cpp` 行 1117）让上层
+  [10_latency_perf] L457 -> 1682 | | systrace / Perfetto | `InputDispatcher.cpp` 行 1682、3265；`FrameTimeline.cpp` 行 19、665 | 时间轴与帧时间线 |
+  [05_focus_target] L572 -> 1915 | - **读什么**：`FocusResolver.cpp` 行 92-173、175-189；`InputDispatcher.cpp` 行 1915-1999。
+  [05_focus_target] L565 -> 2036 | - **读什么**：`InputDispatcher.cpp` 行 2036-2128、`TouchState.h` 行 31-58、`TouchedWindow.h` 行 28-33。
+  [13_customization] L450 -> 2036 | - **定制思路**：「策略面 + 分发面」——用 `InputManagerService.filterInputEvent`（行 2986-2999）做 Java 侧旁路审计，配合 `NativeInputManager::interc
+  [06_input_channel] L589 -> 3260 | - **读什么**：`InputDispatcher.cpp` 行 3260-3295、3333；`InputTransport.cpp` 行 388-405、566-609。
+  [08_input_anr] L672 -> 3260 | - **读什么**：`InputDispatcher.cpp` 行 3260-3276、733-744、3429-3439。
+  [08_input_anr] L30 -> 3273 | 三个独有特征：① 计时起点是「事件投递时刻」（`InputDispatcher.cpp` 行 3273），而非消息入队时刻；② 超时值可逐窗口覆盖（行 741）；③ 有两条独立触发路径——连接无响应（行 698-731）与无焦点窗口（行 6
+  [06_input_channel] L17 -> 3287 | 3. **发布与消费**：dispatcher 侧 `InputPublisher::publishKeyEvent/publishMotionEvent`（`InputDispatcher.cpp` 行 3287/3333）写 socke
+  [10_latency_perf] L200 -> 3589 | | `trackGraphicsLatency` | `InputDispatcher.cpp` 行 3589-3592 | `graphicsTimeline` 数组 |
+  [10_latency_perf] L198 -> 4112 | | `trackListener` | `InputDispatcher.cpp` 行 4112 | `eventTime` / `readTime` / `isDown` |
+  [09_injection_keymap] L645 -> 4215 | - **读什么**：`InputDispatcher.cpp` 行 4215-4275、4289-4314、4369-4445。
+  [13_customization] L96 -> 4215 | | 10 | 事件注入 | `InputManagerService.java` 行 869-895；`InputDispatcher.cpp` 行 4215-4239 | 自动化注入通道、权限与同步模式 |
+  [09_injection_keymap] L544 -> 4226 | - Native 侧 `endTime = now() + timeout`（`InputDispatcher.cpp` 行 4226）；每次循环用 `remainingTimeout = endTime - now()`（行 4402），
+  [09_injection_keymap] L35 -> 4228 | 4. **注入事件要标记为可信**：`InputDispatcher.cpp` 行 4228 `policyFlags |= POLICY_FLAG_INJECTED | POLICY_FLAG_TRUSTED`——否则会被系统当成不可信触
+  [13_customization] L492 -> 4228 | - **风险与注意**：注入事件被标记为 `POLICY_FLAG_TRUSTED`（`InputDispatcher.cpp` 行 4228），一旦权限放开就是全局伪造入口；30 秒注入超时不要随意延长；注入 deviceId 默认是虚拟
+  [09_injection_keymap] L681 -> 4270 | - **`interceptKeyBeforeQueueing` 策略实现**：`mPolicy` 的具体实现（PhoneWindowManager 等）会修改 `policyFlags` 并可能吞掉事件；**本文只确认调用点与 50ms 
+  [09_injection_keymap] L687 -> 4374 | - `InjectionState` 的引用计数还用于派发过程持有状态（`InputDispatcher.cpp` 行 4374），细节见 `InjectionState.cpp` 行 23-39。
+  [09_injection_keymap] L569 -> 4375 | - 它挂在**最后一个** injectedEntry 上（`InputDispatcher.cpp` 行 4375）；多个 entry 来自一个 MotionEvent 的历史样本（行 4339-4360），共享同一状态。
+  [09_injection_keymap] L497 -> 4393 | - NONE 异步立即返回（`InputDispatcher.cpp` 行 4393-4394）；WAIT_FOR_RESULT 等 `injectionResult != PENDING`（行 4396-4413）；WAIT_FOR_FI
+  [09_injection_keymap] L753 -> 4396 | 2. **「WAIT_FOR_RESULT 就是等应用处理完」——错**：它只等派发决策（`InputDispatcher.cpp` 行 4396-4413），要等 finish 必须用 WAIT_FOR_FINISHED。
+  [09_injection_keymap] L605 -> 4417 | 2. 需要断言「应用已处理」时用 `INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH`（行 244-245），因为它会等 `pendingForegroundDispatches` 归零（`InputDispa
+  [05_focus_target] L15 -> 4694 | 1. **消费入口**：WMS 把 `InputWindowInfo` 写到 Surface 随事务提交（`InputMonitor.java` 行 650），IMS 转成 `WindowInfoHandle` 列表交给 `InputDis
+  [05_focus_target] L401 -> 4783 | **讲解**：① 注释行 29-30 点明 `InputState` 唯一目的是「事件被丢弃时合成 CANCEL」；② `trackKey`/`trackMotion`（行 45/95）在 publish 时记录快照，返回 true 才投递
+  [13_customization] L99 -> 4949 | | 13 | 分发模式开关 | `InputDispatcher.cpp` 行 4949-4965；`InputManagerService.java` 行 1759-1760 | 全局冻结 / 禁用分发 |
+  [13_customization] L100 -> 5059 | | 14 | 触摸安全 | `InputDispatcher.cpp` 行 5059-5071、2821-2825 | 不可信触摸拦截、遮挡透明度阈值 |
+  [10_latency_perf] L450 -> 5478 | **逐段讲解**：`shouldReportFinishedEvent` 是统计口径的核心闸门：被 transmuted、id 无效、synthesized（即 `09_injection_keymap` 的注入事件）、CANCEL / H
+  [06_input_channel] L22 -> 5524 | 2. **两端共享 token**：`sp<IBinder> token = new BBinder()`（行 376），作为 `mConnectionsByToken` 的键（`InputDispatcher.cpp` 行 5524）。
+  [10_latency_perf] L199 -> 5776 | | `trackFinishedEvent` | `InputDispatcher.cpp` 行 5776 | `deliveryTime` / `consumeTime` / `finishTime` |
+  [08_input_anr] L692 -> 5849 | - **读什么**：`InputDispatcher.cpp` 行 5849-5894、5908-5921、1939-1965。
+  [13_customization] L98 -> 5849 | | 12 | 输入 ANR | `InputDispatcher.cpp` 行 5849-5894；`AnrController.java` 行 63-78；`ActivityManagerService.java` 行 18023-180
+  [08_input_anr] L734 -> 5889 | - **Native → policy → Java 跨进程回调**：`InputDispatcher.cpp` 行 5889-5893、5952-5956 通过 `postCommandLocked` 在解锁后调用 `mPolicy`；`
+  [13_customization] L245 -> 5924 | **描述**：入队前拦截是全局按键策略的第一道门。`policyFlags |= POLICY_FLAG_TRUSTED` 才回调 Java（`InputManagerService.java` 行 3003-3004 → `mWindow
+  [05_focus_target] L504 -> 6263 | **加分项 / 追问**：`request.timestamp` 作用？`InputDispatcher.cpp` 行 6263-6265 注释：还有其他焦点来源（pointer down），时间戳决定优先级。
+  [05_focus_target] L577 -> 6280 | - **读什么**：`InputDispatcher.cpp` 行 6280-6292、`InputState.cpp` 行 31-55/272。
+  [05_focus_target] L401 -> 6284 | **讲解**：① 注释行 29-30 点明 `InputState` 唯一目的是「事件被丢弃时合成 CANCEL」；② `trackKey`/`trackMotion`（行 45/95）在 publish 时记录快照，返回 true 才投递
+================================================================================
+SRC: InputDispatcher.h
+  [05_focus_target] L24 -> 362 | 4. **从前往后命中**：`getWindowHandlesLocked` 返回按 Z 序排列的列表（`InputDispatcher.h` 行 362/369），前端遍历（`InputDispatcher.cpp` 行 1117）让上层
+  [05_focus_target] L489 -> 369 | **答案**：① `getWindowHandlesLocked`（`InputDispatcher.h` 行 369）返回按 Z 序排列的列表，写入自 `updateWindowHandlesForDisplayLocked`（行 476
+  [05_focus_target] L351 -> 382 | **讲解**：① 行 1921 的目标来自 `getFocusedWindowHandleLocked`（`InputDispatcher.h` 行 382），内部用 token 反查，**完全没有坐标**；② 行 1927-1932 无焦
+  [05_focus_target] L17 -> 400 | 3. **两套状态**：按键焦点在 `FocusResolver::mFocusedWindowTokenByDisplay`（`FocusResolver.h` 行 102），触摸焦点在 `InputDispatcher::mTouchS
+================================================================================
+SRC: InputDispatcherFactory.cpp
+  [04_input_dispatcher] L18 -> 24 | 它位于 `android::inputdispatcher` 命名空间（InputDispatcherFactory.cpp 行 24），由 `InputManager` 构造（InputManager.cpp 行 63）并启动独立线程（I
+================================================================================
+SRC: InputEventInjectionResult.aidl
+  [09_injection_keymap] L619 -> 27 | - **读什么**：`InputManager.java` 行 220-245；`InputEventInjectionSync.aidl` 行 27-35；`InputEventInjectionResult.aidl` 行 27-39。
+  [09_injection_keymap] L592 -> 33 | - 枚举值 1（`InputEventInjectionResult.aidl` 行 33）：注入的事件没打到目标 uid 拥有的窗口。
+================================================================================
+SRC: InputEventInjectionSync.aidl
+  [09_injection_keymap] L496 -> 27 | - 常量在 `InputManager.java` 行 225（ASYNC=NONE）、235-236（WAIT_FOR_RESULT）、244-245（WAIT_FOR_FINISH），对应 AIDL 值 0/1/2（`InputEven
+================================================================================
+SRC: InputEventReceiver.java
+  [07_app_receive] L569 -> 53 | - **读什么**：`ViewRootImpl.java` 行 1365-1371、9234-9240；`InputEventReceiver.java` 行 53-59/77-80。
+  [07_app_receive] L511 -> 79 | **答案**：① `setView` 中 `inputChannel != null` 时创建（行 1365/1370-1371），绑定 `Looper.myLooper()`；② 类定义在行 9234；③ `nativeInit` 传 `
+  [07_app_receive] L18 -> 201 | 4. **结果回执**：View 树返回 handled → `finishInputEvent`（`InputEventReceiver.java` 行 201）→ JNI `nativeFinishInputEvent`（行 533）→
+  [07_app_receive] L17 -> 265 | 3. **入队与分发**：`dispatchInputEvent`（`InputEventReceiver.java` 行 265）→ `onInputEvent`（`ViewRootImpl.java` 行 9240）→ `enqueue
+================================================================================
+SRC: InputEventTimeline.cpp
+  [10_latency_perf] L642 -> 21 | - **读什么**：`InputEventTimeline.h` 行 28-91；`InputEventTimeline.cpp` 行 21-54。
+  [10_latency_perf] L594 -> 31 | - **加分项**：`isComplete()`（`InputEventTimeline.cpp` 行 31-33）要求 dispatch 与 graphics 两条时间线都到齐，否则不进统计（`LatencyAggregator.cpp`
+================================================================================
+SRC: InputEventTimeline.h
+  [10_latency_perf] L642 -> 28 | - **读什么**：`InputEventTimeline.h` 行 28-91；`InputEventTimeline.cpp` 行 21-54。
+  [10_latency_perf] L78 -> 31 | **知识点评述**：2.1-2.6 沿「数据结构 → 采集 → 成熟裁剪 → 分段计算 → 统计与上报 → 可观测性」展开。核心是理解**两条时间线要凑齐才 `isComplete()`**（`InputEventTimeline.h` 行
+  [10_latency_perf] L766 -> 88 | **LatencyTracker + InputEventTimeline（收集层）**：按 inputEventId 建事件时间线，按 connectionToken 建连接时间线（`InputEventTimeline.h` 行 88）
+================================================================================
+SRC: InputListener.cpp
+  [03_input_reader] L25 -> 345 | 4. **为什么要 `QueuedInputListener`**：mapper 产出事件时不能立刻回调 dispatcher——reader 持着 `mLock`，而 dispatcher 可能反过来调 reader 的 `getScan
+  [03_input_reader] L656 -> 347 | **3. QueuedInputListener —— 死锁隔离层。** 入队在 mapper 调用点（InputListener.cpp 行 347），推送在 reader 锁外（InputReader.cpp 行 142）。**业务边界
+  [01_launch] L479 -> 380 | **加分项 / 面试官追问**：追问「inbound 队列在哪端？」→ dispatcher 端（InputDispatcher.cpp 行 1006-1008 `enqueueInboundEventLocked`）；reader 通过 
+  [03_input_reader] L515 -> 380 | 4. `flush()`（InputListener.cpp 行 380-385）逐个 `args->notify(mInnerListener)`（行 382）。
+  [03_input_reader] L582 -> 382 | - **答案要点**：mapKey 出参 policyFlags（行 277）；`.kl` 文件来源（EventHub.cpp 行 1003）；WAKE 追加（行 346）；notifyKey 入队（行 357）；flush 锁外推送（In
+================================================================================
+SRC: InputManager.cpp
+  [13_customization] L108 -> 56 | // frameworks/native/services/inputflinger/InputManager.cpp 行 56-67
+  [13_customization] L39 -> 58 | 2. **为什么管线里多了两个阶段**：本基线 `InputManager.cpp` 行 58 明确写出 `InputReader -> UnwantedInteractionBlocker -> InputClassifier -> In
+  [01_launch] L585 -> 60 | - **读什么**：cpp 行 406-427、1498-1519；`InputManager.cpp` 行 60-107；`InputThread.cpp` 行 42-46。
+  [01_launch] L536 -> 63 | 1. `InputManager.cpp` 行 63-66 装配：dispatcher → classifier → blocker → reader。
+  [04_input_dispatcher] L18 -> 63 | 它位于 `android::inputdispatcher` 命名空间（InputDispatcherFactory.cpp 行 24），由 `InputManager` 构造（InputManager.cpp 行 63）并启动独立线程（I
+  [01_launch] L680 -> 64 | 3. **「reader 直连 dispatcher」——本基线不成立。** 中间还有 blocker/classifier（InputManager.cpp 行 64-65）。
+  [03_input_reader] L422 -> 64 | 3. 下游是 `UnwantedInteractionBlocker` → `InputClassifier` → `InputDispatcher`（InputManager.cpp 行 64-66），不是直接到 dispatcher。
+  [13_customization] L681 -> 64 | - 被问「reader 和 dispatcher 之间有什么」→ 答 `UnwantedInteractionBlocker` 与 `InputClassifier`（`InputManager.cpp` 行 64-65），防误触要改 bl
+  [03_input_reader] L18 -> 65 | 它由 `createInputReader`（InputReaderFactory.cpp 行 23-26）创建，构造时同时拿到 `EventHub`、`InputReaderPolicyInterface` 和 `InputListene
+  [01_launch] L28 -> 73 | 4. **两条线程**：`InputManager::start()`（InputManager.cpp 行 73）先启 dispatcher 再启 reader，失败时回滚（行 84）。reader 只产出规范化事件，dispatcher
+  [01_launch] L474 -> 74 | 1. `InputManager.cpp` 行 74 `mDispatcher->start()`，行 80 `mReader->start()`。
+  [01_launch] L552 -> 125 | 4. native 侧另有存活检测：`InputReader.cpp` 行 107 `mReaderIsAliveCondition.notify_all()`、`InputDispatcher.cpp` 行 634 `mDispatche
+================================================================================
+SRC: InputManager.h
+  [01_launch] L310 -> 42 | **逐段讲解**：两条线程都用 `InputThread`（内部 `InputThreadImpl : public Thread`，行 24-38），差异只在线程名、循环体与唤醒函数；都以 `ANDROID_PRIORITY_URGENT
+  [13_customization] L40 -> 42 | 3. **为什么旧线程类已不存在**：`InputReaderThread` / `InputDispatcherThread` 在本基线已无实现，只在 `InputManager.h` 行 42 留下一个前向声明；实际是通用 `Input
+================================================================================
+SRC: InputManager.java
+  [09_injection_keymap] L33 -> 220 | 2. **三种同步模式是必须的**：`InputManager.java` 行 220-245 定义了 NONE / WAIT_FOR_RESULT / WAIT_FOR_FINISHED。自动化测试需要「等到应用处理完」才能断言结果，而输
+  [09_injection_keymap] L496 -> 225 | - 常量在 `InputManager.java` 行 225（ASYNC=NONE）、235-236（WAIT_FOR_RESULT）、244-245（WAIT_FOR_FINISH），对应 AIDL 值 0/1/2（`InputEven
+  [09_injection_keymap] L499 -> 228 | - **面试官追问**：「WAIT_FOR_RESULT 会等应用处理完吗？」→ 不会，注释（`InputManager.java` 行 228-232）明确说只等到能判断注入是否被允许，不等应用处理完。
+  [09_injection_keymap] L507 -> 1139 | - 权限是 `android.Manifest.permission.INJECT_EVENTS`：`InputManager.java` 行 1139 的 `@RequiresPermission`、`InputManagerServic
+  [09_injection_keymap] L604 -> 1140 | 1. 用 `InputManager.injectInputEvent(event, mode, targetUid)`（`InputManager.java` 行 1140）；uid 传 `Process.INVALID_UID` 表示所
+  [09_injection_keymap] L680 -> 1151 | - **Binder 与 JNI 边界**：`InputManager.java` 行 1151 经 `IInputManager` AIDL 到 `InputManagerService.java` 行 869，再经 JNI（cpp 行 
+  [09_injection_keymap] L606 -> 1164 | 3. 构造 KeyEvent 时设置正确的 `eventTime` / `downTime` 和 `source`（`InputManager.java` 行 1164-1165 注释强调）。
+================================================================================
+SRC: InputManagerCallback.java
+  [08_input_anr] L700 -> 97 | - **读什么**：`InputManagerService.java` 2923-2939；`InputManagerCallback.java` 97-111；`AnrController.java` 43-78、106-144；`Ac
+  [13_customization] L339 -> 97 | **描述**：超时基准是 `DEFAULT_INPUT_DISPATCHING_TIMEOUT = 5000 × HwTimeoutMultiplier()`（`InputDispatcher.cpp` 行 86-88），常量定义在 `II
+================================================================================
+SRC: InputManagerService.java
+  [01_launch] L16 -> 152 | IMS 本体（`InputManagerService.java` 行 152）只是 `IInputManager.Stub` 的子类，**自己不读设备、也不派发事件**。真正的读取与分发在 native 的 `inputflinger` 
+  [08_input_anr] L58 -> 322 | | `INJECTION_TIMEOUT_MILLIS` | `30s` | `InputManagerService.java` 行 322 | 事件注入（见 `09_`） |
+  [09_injection_keymap] L34 -> 322 | 3. **注入超时固定 30 秒**：`INJECTION_TIMEOUT_MILLIS = 30 * 1000`（`InputManagerService.java` 行 322），避免同步注入把调用方永久挂住。
+  [01_launch] L577 -> 389 | - **读什么**：`InputManagerService.java` 行 389-440 + `NativeInputManagerService.java` 行 194-210。
+  [01_launch] L26 -> 420 | 2. **Injector 间接构造**：`InputManagerService.java` 行 420 的测试构造通过 `Injector.getNativeService`（行 406-408）拿到 `NativeImpl`，单测可替
+  [13_customization] L123 -> 475 | **描述**：构造顺序决定了事件流方向——reader 产出后先经过 blocker 做非预期交互过滤（手掌、手写笔优先），再经 classifier 做手势分类，最后到 dispatcher。启动顺序相反：`InputManager::s
+  [13_customization] L460 -> 568 | - **风险与注意**：重映射 HOME / BACK 会影响系统导航；`interceptKeyBeforeQueueing` 回调超过 50ms 会触发 `SLOW_INTERCEPTION_THRESHOLD` 告警；改 `.kl` 
+  [13_customization] L573 -> 582 | - **触摸坐标换算**：依赖 `DisplayViewport` 同步（`InputManagerService.java` 行 582-587），多屏定制时先确认 viewport 是否正确。
+  [06_input_channel] L577 -> 784 | - **读什么**：`WindowManagerService.java` 行 1713-1717、`WindowState.java` 行 2869-2886、`InputManagerService.java` 行 784-785。
+  [09_injection_keymap] L680 -> 869 | - **Binder 与 JNI 边界**：`InputManager.java` 行 1151 经 `IInputManager` AIDL 到 `InputManagerService.java` 行 869，再经 JNI（cpp 行 
+  [13_customization] L96 -> 869 | | 10 | 事件注入 | `InputManagerService.java` 行 869-895；`InputDispatcher.cpp` 行 4215-4239 | 自动化注入通道、权限与同步模式 |
+  [09_injection_keymap] L32 -> 870 | 1. **注入必须鉴权**：`InputManagerService.java` 行 870-875 检查 `android.Manifest.permission.INJECT_EVENTS`，否则抛 `SecurityException
+  [09_injection_keymap] L534 -> 892 | - **加分项**：`FLAG_DISABLE_KEY_REPEAT`（`InputManagerService.java` 行 892）禁止注入按键触发系统按键重复，避免测试时重复事件污染断言。
+  [09_injection_keymap] L772 -> 899 | - `TARGET_MISMATCH` 回退逻辑（`InputManagerService.java` 行 899-913）带 TODO（行 904），未来版本可能移除——跨版本讨论需注明。
+  [09_injection_keymap] L545 -> 919 | - **演算**：`now=1000ms` → `endTime=31000ms`；若 `t=31000ms` 仍 `PENDING`，`remaining=0` → `TIMED_OUT`（AIDL 值 3，行 39）；服务端 `TIME
+  [13_customization] L171 -> 1036 | | `deliverInputDevicesChanged` | `InputManagerService.java` 行 1036-1077 | Java 层设备变化通知与键盘布局检查 |
+  [13_customization] L99 -> 1759 | | 13 | 分发模式开关 | `InputDispatcher.cpp` 行 4949-4965；`InputManagerService.java` 行 1759-1760 | 全局冻结 / 禁用分发 |
+  [13_customization] L372 -> 1939 | **描述**：Java `InputChannel.openInputChannelPair`（`core/java/android/view/InputChannel.java` 行 109）最终落到这个 JNI；真正跨进程读写是 `In
+  [08_input_anr] L700 -> 2923 | - **读什么**：`InputManagerService.java` 2923-2939；`InputManagerCallback.java` 97-111；`AnrController.java` 43-78、106-144；`Ac
+  [13_customization] L95 -> 2986 | | 9 | Java 策略回调 | `InputManagerService.java` 行 2986-3018；`PhoneWindowManager.java` 行 2734、3659 | 按键重映射、自定义按键、事件审计 |
+  [13_customization] L41 -> 3003 | 4. **为什么策略要分两层**：高频判定放 Native（`NativeInputManager::interceptKeyBeforeQueueing`，`com_android_server_input_InputManagerSer
+  [08_input_anr] L734 -> 3310 | - **Native → policy → Java 跨进程回调**：`InputDispatcher.cpp` 行 5889-5893、5952-5956 通过 `postCommandLocked` 在解锁后调用 `mPolicy`；`
+================================================================================
+SRC: InputMonitor.java
+  [13_customization] L296 -> 315 | **描述**：`updateInputWindowsLw`（行 324-329）只是调度器，真正的请求在 `requestFocus`（行 457-464）通过 `mInputTransaction.setFocusedWindow`（`S
+  [05_focus_target] L548 -> 319 | - **读什么**：本文 1.4 图 + `InputMonitor.java` 行 319/324/650 + `InputDispatcher.cpp` 行 4694/4714。
+  [13_customization] L97 -> 324 | | 11 | 焦点策略 | `frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java` 行 324-329、358-379；`WindowMana
+  [05_focus_target] L671 -> 358 | 1. **「WMS 决定焦点窗口」——不准确。** WMS 只声明候选（`InputMonitor.java` 行 358）；native `FocusResolver` 用 `isTokenFocusable`（行 141）真正裁决，且窗
+  [13_customization] L278 -> 358 | // frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java 行 358-379
+  [05_focus_target] L15 -> 650 | 1. **消费入口**：WMS 把 `InputWindowInfo` 写到 Surface 随事务提交（`InputMonitor.java` 行 650），IMS 转成 `WindowInfoHandle` 列表交给 `InputDis
+================================================================================
+SRC: InputReader.cpp
+  [03_input_reader] L525 -> 52 | 1. 构造时初始化为 1（InputReader.cpp 行 52）。
+  [13_customization] L6 -> 63 | > - `Z:\yb103\frameworks\native\services\inputflinger\reader\InputReader.cpp`（线程行 63-70、循环行 81-143）
+  [01_launch] L302 -> 67 | // InputReader.cpp 行 67-68
+  [03_input_reader] L423 -> 67 | 4. reader 自己不起独立循环以外的线程，靠 `InputThread` 调 `loopOnce()`（InputReader.cpp 行 67-68）。
+  [13_customization] L40 -> 67 | 3. **为什么旧线程类已不存在**：`InputReaderThread` / `InputDispatcherThread` 在本基线已无实现，只在 `InputManager.h` 行 42 留下一个前向声明；实际是通用 `Input
+  [02_eventhub] L25 -> 68 | 5. **为什么用唤醒管道**：`InputReader::start()` 的唤醒函数就是 `mEventHub->wake()`（InputReader.cpp 行 68）；`wake()` 往管道写 1 字节（EventHub.cpp
+  [03_input_reader] L558 -> 81 | - **读什么**：`InputReader.cpp` 行 81-143。
+  [13_customization] L123 -> 81 | **描述**：构造顺序决定了事件流方向——reader 产出后先经过 blocker 做非预期交互过滤（手掌、手写笔优先），再经 classifier 做手势分类，最后到 dispatcher。启动顺序相反：`InputManager::s
+  [02_eventhub] L458 -> 92 | **加分项 / 面试官追问**：追问「timeoutMillis 怎么来的？」→ `InputReader::loopOnce` 根据 `mConfigurationChangesToRefresh` 与 `mNextTimeout` 算出
+  [02_eventhub] L443 -> 103 | 3. 它自己不起线程，只在 `InputReader::loopOnce` 调 `getEvents` 时工作（InputReader.cpp 行 103）。
+  [01_launch] L552 -> 107 | 4. native 侧另有存活检测：`InputReader.cpp` 行 107 `mReaderIsAliveCondition.notify_all()`、`InputDispatcher.cpp` 行 634 `mDispatche
+  [03_input_reader] L516 -> 135 | 5. 注释 InputReader.cpp 行 135-141：listener 实际是 dispatcher，它可能回调 reader 的 `getScanCodeState`，持锁会死锁。
+  [03_input_reader] L25 -> 136 | 4. **为什么要 `QueuedInputListener`**：mapper 产出事件时不能立刻回调 dispatcher——reader 持着 `mLock`，而 dispatcher 可能反过来调 reader 的 `getScan
+  [03_input_reader] L656 -> 142 | **3. QueuedInputListener —— 死锁隔离层。** 入队在 mapper 调用点（InputListener.cpp 行 347），推送在 reader 锁外（InputReader.cpp 行 142）。**业务边界
+  [04_input_dispatcher] L665 -> 142 | **1. InputReader 与过滤链 —— 上游生产者。** reader 的 `flush()`（InputReader.cpp 行 142）经 blocker/classifier 调 `notifyKey`/`notifyMot
+  [02_eventhub] L467 -> 145 | 3. `InputReader::processEventsLocked`（InputReader.cpp 行 145-181）据此把真实事件批给 mapper、把合成事件转成设备增删。
+  [03_input_reader] L23 -> 145 | 2. **为什么要批处理（batch）**：`processEventsLocked`（InputReader.cpp 行 145-181）把**同一设备、同为非合成事件**的连续若干 `RawEvent` 合成一个 batch（行 151
+  [13_customization] L91 -> 145 | | 5 | reader 事件分流 | `InputReader.cpp` 行 145-181 | 合成事件与设备事件的分类处理 |
+  [13_customization] L90 -> 183 | | 4 | 设备接入与移除 | `EventHub.cpp` 行 1932、2400；`InputReader.cpp` 行 183-192、227 | 热插拔白名单、外接设备策略 |
+  [03_input_reader] L572 -> 270 | - **读什么**：`InputReader.cpp` 行 270-287；`InputDevice.cpp` 行 144-231。
+================================================================================
+SRC: InputReader.h
+  [03_input_reader] L143 -> 173 | **逐段讲解**：`loopOnce` 是每次线程循环的一轮。开头持锁（行 87）算出 timeout：有配置变更则为 0（行 95，让 EventHub 立即返回处理变更），否则按 `mNextTimeout` 算（行 99）。`EVEN
+================================================================================
+SRC: InputReaderFactory.cpp
+  [02_eventhub] L17 -> 23 | `EventHub` 由 `createInputReader`（InputReaderFactory.cpp 行 23-26）在 `make_unique<InputReader>` 的同一表达式里创建（行 25），由 `InputRea
+  [03_input_reader] L18 -> 23 | 它由 `createInputReader`（InputReaderFactory.cpp 行 23-26）创建，构造时同时拿到 `EventHub`、`InputReaderPolicyInterface` 和 `InputListene
+  [02_eventhub] L442 -> 25 | 2. 它由 `createInputReader`（InputReaderFactory.cpp 行 25）创建，由 `InputReader` 独占，构造发生在 native IMS 初始化阶段。
+  [03_input_reader] L97 -> 25 | **逐段讲解**：构造的三个入参分别来自 `createInputReader`（InputReaderFactory.cpp 行 25）：`new EventHub()`、`InputManager` 传下来的 reader policy
+================================================================================
+SRC: InputState.cpp
+  [05_focus_target] L577 -> 31 | - **读什么**：`InputDispatcher.cpp` 行 6280-6292、`InputState.cpp` 行 31-55/272。
+  [05_focus_target] L661 -> 45 | **5. InputState —— 事件账本。** 记录已 publish 事件（`InputState.cpp` 行 45/95），焦点变化或窗口移除时合成 CANCEL（行 272）。**边界**：不决定目标，只做目标失效后的善后。
+  [05_focus_target] L25 -> 272 | 5. **InputState 做账本**：焦点切换时已发出但未消费的 DOWN 必须补 CANCEL，否则 App 卡在按下态（`InputState.cpp` 行 272）。
+================================================================================
+SRC: InputState.h
+  [05_focus_target] L517 -> 29 | **答案**：① `InputState`（`InputState.h` 行 29-31）记录已 publish 的 key/motion（`trackKey` 行 45、`trackMotion` 行 95）；② 焦点变化时 `onFoc
+  [05_focus_target] L401 -> 118 | **讲解**：① 注释行 29-30 点明 `InputState` 唯一目的是「事件被丢弃时合成 CANCEL」；② `trackKey`/`trackMotion`（行 45/95）在 publish 时记录快照，返回 true 才投递
+================================================================================
+SRC: InputThread.cpp
+  [01_launch] L616 -> 24 | - **Native 线程**：`InputThread` 基于 `libutils::Thread`（InputThread.cpp 行 24-38），循环体分别在 03/04 篇展开。
+  [01_launch] L462 -> 42 | 2. 实际用通用 `InputThread`（`InputThread.cpp` 行 42-46），内部 `InputThreadImpl : public Thread`（行 24-38）以 `std::function<void()>`
+  [01_launch] L465 -> 45 | 5. 两者都以 `ANDROID_PRIORITY_URGENT_DISPLAY` 运行（InputThread.cpp 行 45）。
+================================================================================
+SRC: InputTransport.cpp
+  [06_input_channel] L15 -> 357 | 1. **一对 socket**：`InputChannel::openInputChannelPair`（`InputTransport.cpp` 行 357）用 `socketpair(AF_UNIX, SOCK_SEQPACKET, 
+  [06_input_channel] L501 -> 361 | **答案**：① 底层 `socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets)`（`InputTransport.cpp` 行 361），保留消息边界；② Binder 用于 WMS→IMS 控制面
+  [06_input_channel] L589 -> 388 | - **读什么**：`InputDispatcher.cpp` 行 3260-3295、3333；`InputTransport.cpp` 行 388-405、566-609。
+  [13_customization] L572 -> 388 | - **跨进程通道**：`InputChannel` 的 JNI 在 `android_view_InputChannel.cpp`（行 143-170），消息收发在 `InputTransport.cpp`（行 388 / 427）；so
+  [06_input_channel] L444 -> 427 | **讲解**：① 行 789 调 `receiveMessage`（`InputTransport.cpp` 行 427）读 socket；② `mMsgDeferred`（行 783-786）缓存消息配合 batch；③ 行 811-81
+  [06_input_channel] L582 -> 477 | - **读什么**：`InputTransport.cpp` 行 477-493、JNI 行 200-232。
+  [06_input_channel] L358 -> 563 | **讲解**：① 行 3271-3275 从 `outboundQueue` 取队首，设 `deliveryTime` 与 `timeoutTime`（ANR 起点）；② 行 3283 计算 `hmac` 供 App 校验；③ 行 3287
+  [07_app_receive] L609 -> 716 | - **FINISHED 回执**：行 222 `sendFinishedSignal` → dispatcher `receiveConsumerResponse`（`InputTransport.cpp` 行 716），跨进程见 06 
+  [06_input_channel] L17 -> 726 | 3. **发布与消费**：dispatcher 侧 `InputPublisher::publishKeyEvent/publishMotionEvent`（`InputDispatcher.cpp` 行 3287/3333）写 socke
+  [06_input_channel] L446 -> 748 | > **本基线厂商定制**：`InputConsumer` 构造（`InputTransport.cpp` 行 748-754）含 `/// M: MTK_ARC @{` 标记，创建 `MTKArcDispatcher`（行 751），析构
+  [06_input_channel] L17 -> 770 | 3. **发布与消费**：dispatcher 侧 `InputPublisher::publishKeyEvent/publishMotionEvent`（`InputDispatcher.cpp` 行 3287/3333）写 socke
+  [07_app_receive] L156 -> 770 | **讲解**：① 行 322 调 `InputConsumer::consume`（`InputTransport.cpp` 行 770）——06 专题接缝，把 socket 字节转换成 `InputEvent*`；② `seq` 是 di
+  [13_customization] L578 -> 770 | - **应用侧 ViewRootImpl**：事件到达 App 后的分发见 `ims/07`；本专题止于 `InputConsumer::consume`（`InputTransport.cpp` 行 770）。
+  [06_input_channel] L543 -> 795 | **答案**：① `consume(factory, consumeBatches, frameTime, ...)`（头文件行 490）注释：false 时延后消费 pending batch，true 时 channel 耗尽即消费（`
+  [10_latency_perf] L591 -> 1318 | - 应用通过 `InputPublisher` 回传 `Timeline` 消息（`InputTransport.cpp` 行 1318-1331 写入，行 1546-1548 读取）。
+================================================================================
+SRC: InputTransport.h
+  [06_input_channel] L622 -> 100 | - **InputMessage 结构**：定义于 `InputTransport.h` 行 100-227，本文只引用 `seq`/`FINISHED` 等字段。
+  [06_input_channel] L570 -> 237 | - **读什么**：`InputTransport.h` 行 237-260、`InputChannel.java` 行 35-61、`android_view_InputChannel.cpp` 行 143-177。
+  [06_input_channel] L94 -> 239 | **讲解**：① `AF_UNIX` + `SOCK_SEQPACKET`（行 361）保留消息边界；② 两端设置 `SO_SNDBUF`/`SO_RCVBUF`（行 370-374）；③ 行 376 的 `BBinder` 是 05 专题
+  [06_input_channel] L594 -> 456 | - **读什么**：`InputTransport.cpp` 行 770-820、716-744；`InputTransport.h` 行 456-501。
+  [07_app_receive] L452 -> 479 | **讲解**：① 行 9191 把 runnable post 到 `Choreographer.CALLBACK_INPUT`——输入与绘制同帧节拍的接入点；② JNI `WOULD_BLOCK` 且 pending batch 时回调 
+  [07_app_receive] L542 -> 490 | **加分项 / 追问**：`frameTimeNanos` 传给谁？native `InputConsumer::consume`（`InputTransport.h` 行 490）。
+  [06_input_channel] L24 -> 501 | 4. **FINISHED 回执**：`sendFinishedSignal`（`InputTransport.h` 行 501）让 dispatcher 判 ANR（dispatcher 侧 `receiveConsumerRespons
+  [07_app_receive] L401 -> 501 | **讲解**：① 注释行 125-127「不 finish 就没新事件」是 App 主线程卡顿时触摸无响应的本质；② 默认 `onInputEvent` 回执 false（行 133），子类必须 override；③ 行 209-215 从
+================================================================================
+SRC: KeyCharacterMap.cpp
+  [09_injection_keymap] L653 -> 273 | - **读什么**：`KeyLayoutMap.cpp` 行 160-180；`KeyCharacterMap.cpp` 行 273-305；`KeyCharacterMap.java` 行 351-362、494-496；`KeyEven
+  [09_injection_keymap] L557 -> 281 | 3. `.kcm`（KeyCharacterMap）：`getDisplayLabel`（`KeyCharacterMap.cpp` 行 281-291）取键帽标签，`getCharacter(keyCode, metaState)`（行 
+  [09_injection_keymap] L38 -> 305 | 7. **映射分两张表**：`.kl` 负责 scanCode → keyCode（`KeyLayoutMap.cpp` 行 160-180），`.kcm` 负责 keyCode + metaState → 字符（`KeyCharacter
+================================================================================
+SRC: KeyCharacterMap.java
+  [09_injection_keymap] L558 -> 351 | 4. Java API：`KeyCharacterMap.load(deviceId)`（`KeyCharacterMap.java` 行 351-362）在设备不存在时回退到 `VIRTUAL_KEYBOARD`（行 355），`getD
+  [09_injection_keymap] L535 -> 355 | - **面试官追问**：「虚拟键盘 ID 有什么副作用？」→ 应用看到的是虚拟键盘，查 `KeyCharacterMap` 时会走 `VIRTUAL_KEYBOARD` 回退（`KeyCharacterMap.java` 行 355）。
+  [13_customization] L245 -> 385 | **描述**：入队前拦截是全局按键策略的第一道门。`policyFlags |= POLICY_FLAG_TRUSTED` 才回调 Java（`InputManagerService.java` 行 3003-3004 → `mWindow
+================================================================================
+SRC: KeyEvent.java
+  [09_injection_keymap] L424 -> 92 | > **演算**：枚举 keys：`KEYCODE_UNKNOWN=0`、`KEYCODE_HOME=3`、`KEYCODE_BACK=4`、`KEYCODE_A=29`（`KeyEvent.java` 行 92、105、107、165）。
+  [09_injection_keymap] L416 -> 105 | **逐段讲解**：映射分两级：`.kl` 的 `mapKey` 把硬件扫描码（或 usageCode）翻成 `AKEYCODE_*`，失败时返回 `AKEYCODE_UNKNOWN`（行 167）；`.kcm` 的 `getDisplayL
+================================================================================
+SRC: KeyLayoutMap.cpp
+  [09_injection_keymap] L38 -> 160 | 7. **映射分两张表**：`.kl` 负责 scanCode → keyCode（`KeyLayoutMap.cpp` 行 160-180），`.kcm` 负责 keyCode + metaState → 字符（`KeyCharacter
+  [09_injection_keymap] L666 -> 164 | # 查看按键映射相关日志（DEBUG_MAPPING 打开时，KeyLayoutMap.cpp 行164）
+  [09_injection_keymap] L683 -> 368 | - **Native 按键映射**：`KeyLayoutMap` / `KeyCharacterMap` 的文件解析（`.kl` / `.kcm` 语法）在 `frameworks/native/libs/input/KeyLayoutMa
+================================================================================
+SRC: KeyboardInputMapper.cpp
+  [03_input_reader] L580 -> 271 | - **读什么**：`KeyboardInputMapper.cpp` 行 271-282、344-357；`EventHub.cpp` 行 985-1014；`InputListener.cpp` 行 345-353、380-385。
+  [03_input_reader] L26 -> 344 | 5. **为什么 policyFlags 来自键盘布局文件**：`EventHub::mapKey` 的 `*outFlags`（EventHub.cpp 行 1003）来自 `.kl` 文件的 `keyLayoutMap->mapKey`
+  [03_input_reader] L421 -> 353 | 2. InputReader 把 `RawEvent` 按设备类型交给 mapper，产出 `NotifyKeyArgs`/`NotifyMotionArgs`（KeyboardInputMapper.cpp 行 353-357）。
+  [03_input_reader] L512 -> 357 | 1. `loopOnce` 在持有 `mLock` 时调 `processEventsLocked`（行 106-110），mapper 产出事件调 `getListener().notifyKey`（KeyboardInputMapper
+================================================================================
+SRC: LatencyAggregator.cpp
+  [10_latency_perf] L670 -> 31 | - **读什么**：`LatencyAggregator.cpp` 行 31-35、43、128-167；`LatencyAggregator.h` 行 28-37；`Input.h` 行 303-311。
+  [08_input_anr] L743 -> 33 | - `LatencyAggregator.cpp` 行 33-46 明确 ANR 后事件视为 mature 并停止等待，延迟统计见 `10_latency_perf`。
+  [10_latency_perf] L714 -> 33 | - ANR 与延迟统计是两套独立指标：`LatencyAggregator.cpp` 行 33-38 注释明确 ANR 后停止等待。
+  [10_latency_perf] L676 -> 46 | - **读什么**：`LatencyAggregator.cpp` 行 46-75、98-126、169-257。
+  [10_latency_perf] L555 -> 57 | - 默认阈值 200ms（`DEFAULT_SLOW_EVENT_MIN_REPORTING_LATENCY = 200ms`，`LatencyAggregator.cpp` 行 57），默认间隔 60000ms（行 59）；可被 `inp
+  [10_latency_perf] L34 -> 98 | 4. **为什么用 KLL 草图**：`LatencyAggregator.cpp` 行 98-107 用 `KllQuantile`，`set_inv_eps(100)` 求 1% 精度（注释行 102）；草图能在有限内存里给出分位数，且
+  [10_latency_perf] L455 -> 99 | | statsd pull | `LatencyAggregator.cpp` 行 99-100、169-206 | `INPUT_EVENT_LATENCY_SKETCH`（14 个草图） |
+  [10_latency_perf] L523 -> 102 | - **面试官追问**：「统计的分位数怎么存？」→ KLL 草图，`set_inv_eps(100)` 求 1% 精度（`LatencyAggregator.cpp` 行 102）。
+  [10_latency_perf] L47 -> 139 | | `eventToRead` | `readTime - eventTime` | `LatencyAggregator.cpp` 行 139 |
+  [10_latency_perf] L545 -> 144 | - `LatencyAggregator.cpp` 行 144-146：`isComplete()` 为 false 的连接（缺 dispatch 或 graphics 时间线）跳过。
+  [10_latency_perf] L456 -> 243 | | statsd 推送 | `LatencyAggregator.cpp` 行 243-252 | `SLOW_INPUT_EVENT_REPORTED`（>200ms） |
+================================================================================
+SRC: LatencyAggregator.h
+  [10_latency_perf] L670 -> 28 | - **读什么**：`LatencyAggregator.cpp` 行 31-35、43、128-167；`LatencyAggregator.h` 行 28-37；`Input.h` 行 303-311。
+================================================================================
+SRC: LatencyTracker.cpp
+  [10_latency_perf] L31 -> 33 | 1. **为什么要等「成熟」再统计**：`LatencyTracker.cpp` 行 33-41 注释说明，事件超过 ANR 超时后应用还没回执就「基本上要 ANR 了」，而 ANR 有独立指标；此时再等下去没有意义，所以停止收集并上报已有
+  [10_latency_perf] L781 -> 39 | 2. **「成熟阈值是 5 秒固定」——不完整**：`5000 × HwTimeoutMultiplier()`（`LatencyTracker.cpp` 行 39-41），与输入 ANR 共用倍率。
+  [10_latency_perf] L531 -> 43 | - `isMatureEvent`（`LatencyTracker.cpp` 行 43-46）：`age = now - eventTime > ANR_TIMEOUT`。
+  [10_latency_perf] L656 -> 68 | - **读什么**：`LatencyTracker.cpp` 行 68-141；`InputDispatcher.cpp` 行 4112、3585-3593、5776。
+  [13_customization] L101 -> 68 | | 15 | 时延与丢弃 | `InputDispatcher.cpp` 行 572-584、1060-1075、941-949；`LatencyTracker.cpp` 行 68-85 | PerfBoost、陈旧事件裁剪、时延统计 |
+  [10_latency_perf] L592 -> 116 | - `InputDispatcher` 收到 `InputPublisher::Timeline` 后调 `trackGraphicsLatency`（行 3585-3593），用 `inputEventId + connectionTok
+  [10_latency_perf] L662 -> 143 | - **读什么**：`LatencyTracker.cpp` 行 143-166。
+  [10_latency_perf] L766 -> 158 | **LatencyTracker + InputEventTimeline（收集层）**：按 inputEventId 建事件时间线，按 connectionToken 建连接时间线（`InputEventTimeline.h` 行 88）
+================================================================================
+SRC: LatencyTracker.h
+  [10_latency_perf] L648 -> 62 | - **读什么**：`LatencyTracker.cpp` 行 33-46；`LatencyTracker.h` 行 62-80。
+  [10_latency_perf] L32 -> 69 | 2. **为什么用 multimap 而不只按 id 找**：`LatencyTracker.h` 行 69-77 说明 `mEventTimes` 按 eventTime 排序，用来快速找最老事件做裁剪；同时间可能有多个事件，所以用 `m
+================================================================================
+SRC: NativeInputManagerService.java
+  [01_launch] L577 -> 194 | - **读什么**：`InputManagerService.java` 行 389-440 + `NativeInputManagerService.java` 行 194-210。
+  [01_launch] L57 -> 197 | **知识点评述**：最容易犯的错是把 `InputManagerService`（Java Binder 服务）与 `InputManager`（native 对象）当成同一个东西。它们靠 `mPtr`（`NativeInputManage
+  [01_launch] L437 -> 199 | 3. `NativeImpl` 构造（`NativeInputManagerService.java` 行 199-201）调 native `init`；JNI `nativeInit`（cpp 行 1498-1510）new `Nati
+  [01_launch] L195 -> 207 | **逐段讲解**：`mNative.start()`（行 477）经 `NativeImpl.start()`（native 声明在 `NativeInputManagerService.java` 行 207）进入 JNI。JNI 方法表
+  [01_launch] L365 -> 210 | **逐段讲解**：行 587 经 `NativeImpl.setDisplayViewports`（声明在 `NativeInputManagerService.java` 行 210）进入 JNI `nativeSetDisplayVie
+================================================================================
+SRC: PhoneWindowManager.java
+  [13_customization] L95 -> 2734 | | 9 | Java 策略回调 | `InputManagerService.java` 行 2986-3018；`PhoneWindowManager.java` 行 2734、3659 | 按键重映射、自定义按键、事件审计 |
+  [13_customization] L41 -> 3659 | 4. **为什么策略要分两层**：高频判定放 Native（`NativeInputManager::interceptKeyBeforeQueueing`，`com_android_server_input_InputManagerSer
+================================================================================
+SRC: SurfaceControl.java
+  [13_customization] L296 -> 3675 | **描述**：`updateInputWindowsLw`（行 324-329）只是调度器，真正的请求在 `requestFocus`（行 457-464）通过 `mInputTransaction.setFocusedWindow`（`S
+================================================================================
+SRC: SystemServer.java
+  [01_launch] L435 -> 1455 | 1. `startOtherServices`（`SystemServer.java` 行 1455）行 1626 `new InputManagerService(context)`，直接 new。
+  [01_launch] L563 -> 1625 | - **读什么**：`SystemServer.java` 行 1625-1627、1642-1647、1674-1677、3071-3080，只看这四段。
+  [01_launch] L27 -> 1642 | 3. **start 要等 WMS**：`SystemServer.java` 行 1642 先用 IMS 构造 WMS，行 1675 回填 `wm.getInputManagerCallback()`，行 1676 才 `start()`
+  [01_launch] L524 -> 1646 | 1. **Java**：`SystemServer.java` 行 1646-1647 `addService(Context.INPUT_SERVICE, inputManager, ...)`，即 `"input"`；App 侧 `In
+================================================================================
+SRC: TouchInputMapper.cpp
+  [13_customization] L92 -> 418 | | 6 | 触摸参数校准 | `frameworks/native/services/inputflinger/reader/mapper/TouchInputMapper.cpp` 行 418-470、737-747 | 手套模式、压力阈
+  [13_customization] L467 -> 457 | - **修改内容**：① 在 `notifyMotionLocked` 增加基于坐标边缘与接触面积的过滤分支；② 用 `property_get_bool` 读取 `persist.sys.demo.touch_filter.enable`
+  [13_customization] L498 -> 1236 | - **定制思路**：「加工面」——本基线**没有** `glove` 现成开关（已全目录 Grep 确认），必须自建：用 `.idc` 的 `touch.pressure.scale`（`TouchInputMapper.cpp` 行 1
+================================================================================
+SRC: TouchState.h
+  [05_focus_target] L23 -> 31 | 3. **触摸焦点独立**：触摸是手势，`TouchState` 记录 `down/split/deviceId/displayId` 与一组 `TouchedWindow`（`TouchState.h` 行 31-43），保证 MOVE/
+  [05_focus_target] L532 -> 43 | **加分项 / 追问**：会不会发给不该收的窗口？不会——只从**当前 touch state 已有**的窗口里取（`TouchState.h` 行 43），不是全局任意窗口。
+  [05_focus_target] L289 -> 55 | **讲解**：① 行 2041-2042 注释表明安全考量——注入校验前只在副本上推演；② `maskedAction`（行 2045）去掉 pointer index 位；③ `newGesture`（行 2070-2071）为 DOWN
+================================================================================
+SRC: TouchedWindow.h
+  [05_focus_target] L269 -> 28 | `frameworks/native/services/inputflinger/dispatcher/TouchedWindow.h` 行 28-33 / `TouchState.h` 行 31-43：
+  [05_focus_target] L510 -> 30 | **答案**：① 按键焦点 `FocusResolver::mFocusedWindowTokenByDisplay`（`FocusResolver.h` 行 102）；② 触摸焦点 `InputDispatcher::mTouchStat
+================================================================================
+SRC: UnwantedInteractionBlocker.cpp
+  [13_customization] L93 -> 328 | | 7 | 非预期交互拦截 | `frameworks/native/services/inputflinger/UnwantedInteractionBlocker.cpp` 行 328-354、600 | 防误触、手掌抑制、手写笔优先 
+================================================================================
+SRC: ViewRootImpl.java
+  [07_app_receive] L569 -> 1365 | - **读什么**：`ViewRootImpl.java` 行 1365-1371、9234-9240；`InputEventReceiver.java` 行 53-59/77-80。
+  [07_app_receive] L657 -> 1370 | | ViewRootImpl | 队列与分发中枢 | `frameworks/base/core/java/android/view/ViewRootImpl.java` | 行 1370/8979/9054/9095/9215/9502 
+  [07_app_receive] L593 -> 9054 | - **读什么**：`ViewRootImpl.java` 行 9054-9084、9095-9140、9142-9155。
+  [07_app_receive] L5 -> 9217 | > 行号来自真实 Grep/Read。**锚点纠正**：题述 `ViewRootImpl.java` 行 9217 实际是 `if (mInputEventReceiver != null)` 判断，真正的 `consumeBatchedI
+  [07_app_receive] L17 -> 9240 | 3. **入队与分发**：`dispatchInputEvent`（`InputEventReceiver.java` 行 265）→ `onInputEvent`（`ViewRootImpl.java` 行 9240）→ `enqueue
+  [07_app_receive] L574 -> 9496 | - **读什么**：`InputEventReceiver.java` 行 265-268；`ViewRootImpl.java` 行 9496-9509。
+================================================================================
+SRC: WindowManagerService.java
+  [06_input_channel] L577 -> 1713 | - **读什么**：`WindowManagerService.java` 行 1713-1717、`WindowState.java` 行 2869-2886、`InputManagerService.java` 行 784-785。
+  [13_customization] L97 -> 6144 | | 11 | 焦点策略 | `frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java` 行 324-329、358-379；`WindowMana
+================================================================================
+SRC: WindowProcessController.java
+  [08_input_anr] L654 -> 1111 | 5. **看 instrumentation**：`WindowProcessController.java` 行 1111-1116 把超时放宽到 60 秒。
+================================================================================
+SRC: WindowState.java
+  [06_input_channel] L577 -> 2869 | - **读什么**：`WindowManagerService.java` 行 1713-1717、`WindowState.java` 行 2869-2886、`InputManagerService.java` 行 784-785。
+  [06_input_channel] L623 -> 2884 | - **DeadWindowEventReceiver**：`WindowState.java` 行 2884，属窗口生命周期专题。
+================================================================================
+SRC: android_view_InputChannel.cpp
+  [06_input_channel] L570 -> 143 | - **读什么**：`InputTransport.h` 行 237-260、`InputChannel.java` 行 35-61、`android_view_InputChannel.cpp` 行 143-177。
+  [13_customization] L358 -> 143 | // frameworks/base/core/jni/android_view_InputChannel.cpp 行 143-170
+================================================================================
+SRC: android_view_InputEventReceiver.cpp
+  [07_app_receive] L16 -> 302 | 2. **JNI 消费**：`NativeInputEventReceiver::consumeEvents`（`android_view_InputEventReceiver.cpp` 行 302）调 `InputConsumer::co
+================================================================================
+SRC: com_android_server_input_InputManagerService.cpp
+  [13_customization] L41 -> 1216 | 4. **为什么策略要分两层**：高频判定放 Native（`NativeInputManager::interceptKeyBeforeQueueing`，`com_android_server_input_InputManagerSer
+  [09_injection_keymap] L518 -> 1696 | - 入口 `nativeInjectInputEvent` 在 `com_android_server_input_InputManagerService.cpp` 行 1696-1698；`injectIntoUid` 转 `option
+================================================================================
+SRC: properties.h
+  [04_input_dispatcher] L365 -> 100 | | `HwTimeoutMultiplier()` | `GetIntProperty("ro.hw_timeout_multiplier", 1)` | `system/libbase/include/android-base/prope

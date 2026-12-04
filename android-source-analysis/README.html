@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Android 系统源码深度分析（Android 13 / TP1A · MTK 定制分支） — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="content"></div>
+<div class="footer">源码基线 Z:\yb103\ · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Android \u7cfb\u7edf\u6e90\u7801\u6df1\u5ea6\u5206\u6790\uff08Android 13 / TP1A \u00b7 MTK \u5b9a\u5236\u5206\u652f\uff09\n\n> \u4e00\u5957\u9762\u5411**\u53ef\u843d\u5730**\u7684 Framework \u6e90\u7801\u5206\u6790\u5e93\uff1a\u6bcf\u4e2a\u4e13\u9898\u90fd\u7ed9\u771f\u5b9e\u884c\u53f7\u3001\u53ef\u7167\u6284\u4ee3\u7801\u3001\u9a8c\u8bc1\u547d\u4ee4\u4e0e\u6392\u9519\u8868\uff0c\u800c\u4e0d\u662f\u6982\u5ff5\u590d\u8ff0\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1a\u8fdc\u7aef `/home/ssd4/laizhenxin/yb103/`\uff0c\u7b49\u4ef7\u672c\u5730 `Z://yb103//`\u3002\u6240\u6709\u884c\u53f7\u7531 `ssh yb103` \u5b9e\u6d4b `grep -n` / `sed -n` \u53d6\u5f97\uff0c\u6807\u6ce8\u4e3a\u300c\u76f8\u5bf9 AOSP \u6839\u8def\u5f84 + \u884c\u53f7\u533a\u95f4\u300d\u3002\n\n## \u4e00\u3001\u8fd9\u4e2a\u5e93\u89e3\u51b3\u4ec0\u4e48\u95ee\u9898\n\n\u7f51\u4e0a\u7684 Framework \u6587\u7ae0\u6709\u4e24\u4e2a\u901a\u75c5\uff1a**\u884c\u53f7\u5bf9\u4e0d\u4e0a\u672c\u57fa\u7ebf**\u3001**\u8bb2\u5b8c\u539f\u7406\u4e0d\u544a\u8bc9\u4f60\u4ee3\u7801\u5f80\u54ea\u52a0**\u3002\u672c\u5e93\u9488\u5bf9\u8fd9\u4e24\u70b9\uff1a\n\n1. **\u884c\u53f7\u53ef\u6838**\uff1a\u6bcf\u4e2a\u4ee3\u7801\u7247\u6bb5\u9996\u884c\u6807\u6ce8\u6587\u4ef6\u8def\u5f84\u4e0e\u884c\u53f7\u533a\u95f4\uff0c\u53ef\u76f4\u63a5 `sed -n` \u590d\u6838\u3002\n2. **\u6539\u52a8\u53ef\u843d\u5730**\uff1a\u5b9a\u5236\u7c7b\u5185\u5bb9\u7ed9\u51fa\u8865\u4e01\u5f62\u6001\u3001\u5c5e\u6027\u5f00\u5173\uff08\u4fdd\u8bc1\u53ef\u56de\u9000\uff09\u3001\u7f16\u8bd1\u547d\u4ee4\u3001\u9a8c\u8bc1\u547d\u4ee4\u3001\u6392\u9519\u8868\u3002\n3. **\u5dee\u5f02\u53ef\u8fa8**\uff1a\u6bcf\u7bc7\u90fd\u6709\u300c\u672c\u57fa\u7ebf\u5dee\u5f02\u300d\u5c0f\u8282\uff0c\u660e\u786e\u5199\u51fa\u4e0e\u793e\u533a AOSP \u4e0d\u4e00\u81f4\u7684\u5730\u65b9\uff08MTK \u5206\u652f\u6539\u52a8\u3001\u63a5\u53e3\u8fc1\u79fb\u3001\u5df2\u5e9f\u5f03 API\uff09\u3002\n\n## \u4e8c\u3001\u77e5\u8bc6\u4f53\u7cfb\u5730\u56fe\n\n```mermaid\ngraph LR\n    APP[\"\u5e94\u7528\u8fdb\u7a0b Activity\"] --> AMS[\"AMS \u8fdb\u7a0b\u4e0e\u751f\u547d\u5468\u671f\"]\n    APP --> WMS[\"WMS \u7a97\u53e3\u7ba1\u7406\"]\n    WMS --> IMS[\"IMS \u8f93\u5165\u5206\u53d1\"]\n    IMS --> APP\n    WMS --> SF[\"SurfaceFlinger \u5408\u6210\"]\n    SF --> HWC[\"HWC \u786c\u4ef6\u5408\u6210\"]\n    HWC --> PANEL[\"\u663e\u793a\u9762\u677f\"]\n    AMS --> CROSS[\"\u8de8\u6a21\u5757\u7aef\u5230\u7aef\u94fe\u8def\"]\n    WMS --> CROSS\n    SF --> CROSS\n```\n\n\u4e00\u6761\u70b9\u51fb\u4e8b\u4ef6\u7a7f\u8fc7\u4e94\u4e2a\u4f53\u7cfb\uff1a**IMS \u6536\u4e8b\u4ef6 \u2192 WMS \u5b9a\u7a97\u53e3 \u2192 App \u5904\u7406 \u2192 SF \u5408\u6210 \u2192 HWC \u4e0a\u5c4f**\u3002`cross_module/` \u5c31\u662f\u628a\u8fd9\u4e94\u6bb5\u4e32\u6210\u4e00\u6761\u5b8c\u6574\u94fe\u8def\u3002\n\n## \u4e09\u3001\u76ee\u5f55\u901f\u67e5\n\n| \u76ee\u5f55 | \u7bc7\u6570 | \u884c\u6570 | \u5185\u5bb9 | \u5165\u53e3 |\n|---|---|---|---|---|\n| `ams/` | 38 | 18,850 | Activity/Service/\u5e7f\u64ad/Provider/\u8fdb\u7a0b/\u5185\u5b58/ANR/\u591a\u7528\u6237/\u51bb\u7ed3/\u9000\u51fa\u8ffd\u8e2a + 10 \u7bc7\u5b9a\u5236 Demo + 13 \u7bc7\u6e90\u7801\u966a\u8bfb | [ams/README](ams/README.html) |\n| `wms/` | 38 | 19,230 | \u542f\u52a8/\u7a97\u53e3\u6dfb\u52a0/\u5c42\u7ea7\u6811/\u591a\u5c4f/\u52a8\u753b/\u7126\u70b9/Surface \u751f\u547d\u5468\u671f/\u7cfb\u7edf\u7a97\u53e3/\u62d6\u62fd/\u5168\u5c40\u9501/\u6295\u5c4f\u5b89\u5168 + 10 \u7bc7 Demo + 13 \u7bc7\u966a\u8bfb | [wms/README](wms/README.html) |\n| `ims/` | 34 | 18,229 | \u542f\u52a8/EventHub/Reader/Dispatcher/\u7126\u70b9/Channel/\u5e94\u7528\u4fa7\u63a5\u6536/ANR/\u6ce8\u5165\u6620\u5c04/\u5ef6\u8fdf + 10 \u7bc7 Demo + 11 \u7bc7\u966a\u8bfb | [ims/README](ims/README.html) |\n| `sf/` | 28 | 12,603 | \u603b\u89c8/\u4e00\u5e27\u65c5\u7a0b/VSync/BufferQueue/\u5408\u6210\u7b56\u7565/\u6027\u80fd + 10 \u7bc7 Demo + 8 \u7bc7\u966a\u8bfb | [sf/README](sf/README.html) |\n| `hwc/` | 20 | 10,167 | \u67b6\u6784/ComposerHAL/Layer \u4e0e Display/validate \u4e0e present/\u5408\u6210\u51b3\u7b56/\u865a\u62df\u5c4f/VSync \u7535\u6e90/\u5b9a\u5236\u5b9e\u6218 + 10 \u7bc7 Demo | [hwc/README](hwc/README.html) |\n| `cross_module/` | 1 | 1,184 | startActivity \u5230\u9996\u5e27\u4e0a\u5c4f\u7684\u7aef\u5230\u7aef\u94fe\u8def | [\u6b63\u6587](cross_module/01_startactivity_to_firstframe/\u4ecestartActivity\u5230\u9996\u5e27\u4e0a\u5c4f.html) |\n\n\u5408\u8ba1 **161 \u7bc7 / 80,549 \u884c**\uff08\u542b\u672c README \u4e0e `_SPEC.md`\uff09\u3002\n\n## \u56db\u3001\u4e09\u6761\u5b66\u4e60\u8def\u7ebf\n\n### \u8def\u7ebf\u4e00\uff1a\u65b0\u624b\u6253\u57fa\u7840\uff08\u6bcf\u4f53\u7cfb\u5148\u8bfb 3 \u7bc7\uff09\n\n\u6309\u300c\u542f\u52a8 \u2192 \u6838\u5fc3\u673a\u5236 \u2192 \u4e00\u6b21\u5b8c\u6574\u6d41\u7a0b\u300d\u7684\u987a\u5e8f\uff0c\u5148\u628a\u9aa8\u67b6\u7acb\u8d77\u6765\uff1a\n\n| \u4f53\u7cfb | \u7b2c 1 \u7bc7 | \u7b2c 2 \u7bc7 | \u7b2c 3 \u7bc7 |\n|---|---|---|---|\n| AMS | 01 \u542f\u52a8\u6d41\u7a0b | 02 Activity \u751f\u547d\u5468\u671f | 06 \u8fdb\u7a0b\u7ba1\u7406 |\n| WMS | 01 \u542f\u52a8\u4e0e\u4f53\u7cfb\u7ed3\u6784 | 03 WindowState \u4e0e\u5c42\u7ea7\u6811 | 02 \u7a97\u53e3\u6dfb\u52a0 |\n| IMS | 01 \u542f\u52a8\u4e0e\u4f53\u7cfb\u7ed3\u6784 | 04 InputDispatcher \u5206\u53d1 | 07 \u5e94\u7528\u4fa7\u63a5\u6536 |\n| SF | 01 SurfaceFlinger \u603b\u89c8 | 02 \u4e00\u5e27\u7684\u5b8c\u6574\u65c5\u7a0b | 05 \u5408\u6210\u7b56\u7565 |\n| HWC | 01 \u4f53\u7cfb\u67b6\u6784\u4e0e\u542f\u52a8 | 04 validate \u4e0e present | 05 \u5408\u6210\u51b3\u7b56 |\n\n### \u8def\u7ebf\u4e8c\uff1a\u9762\u8bd5\u7a81\u51fb\n\n\u6bcf\u4e2a\u4f53\u7cfb\u7684\u4e13\u9898\u90fd\u5e26\u300c\u5927\u5382\u9762\u8bd5\u9898 Top 10 \u4e0e\u6e90\u7801\u7ea7\u7b54\u6848\u300d\u5c0f\u8282\uff0c\u76f4\u63a5\u8bfb\u6bcf\u7bc7\u7684\u7b2c 4 \u8282\u3002\u8de8\u4f53\u7cfb\u9898\u770b `cross_module/`\u3002\n\n### \u8def\u7ebf\u4e09\uff1a\u4ea7\u54c1\u5b9a\u5236\n\n\u5148\u7528\u5404\u4f53\u7cfb\u7684\u300c\u6df1\u5ea6\u5b9a\u5236\u5b9e\u6218\u300d\u5b9a\u4f4d\u804c\u8d23\u9762\uff0c\u518d\u56de\u5230\u5bf9\u5e94\u673a\u5236\u4e13\u9898\u8865\u7ec6\u8282\uff0c\u6700\u540e\u53bb `demos/` \u6284\u4ee3\u7801\uff1a\n\n| \u4f53\u7cfb | \u5b9a\u5236\u4e13\u9898 | \u914d\u5957 Demo |\n|---|---|---|\n| AMS | `13_customization` | `ams/demos/` 10 \u7bc7 \u2705 |\n| WMS | `13_customization` | `wms/demos/` 10 \u7bc7 \u2705 |\n| IMS | `11_customization` | `ims/demos/` 10 \u7bc7 \u2705 |\n| SF | `07_customization` | `sf/demos/` 10 \u7bc7 \u2705 |\n| HWC | `08_customization` | `hwc/demos/` 10 \u7bc7 \u2705 |\n\n## \u4e94\u3001\u6587\u6863\u89c4\u8303\uff08\u5199\u65b0\u6587\u6863\u524d\u5148\u770b\uff09\n\n\u6240\u6709\u6587\u6863\u9075\u5faa [`_SPEC.md`](_SPEC.html)\uff0c\u6838\u5fc3\u51e0\u6761\uff1a\n\n1. **\u4ee3\u7801\u7247\u6bb5**\u5fc5\u987b\u6709\u9996\u884c\u6ce8\u91ca\u6807\u6ce8\u300c\u6587\u4ef6\u8def\u5f84 + \u884c\u53f7\u533a\u95f4\u300d\uff0c\u4e14\u884c\u53f7\u771f\u5b9e\u53ef\u6838\u3002\n2. **Demo \u6587\u6863**\u56fa\u5b9a 10 \u7ae0\uff1a\u573a\u666f\u4e0e\u9700\u6c42\u3001AOSP \u539f\u751f\u5b9e\u73b0\u5168\u666f\u3001\u539f\u751f\u80fd\u529b\u8fb9\u754c\u3001\u65b9\u6848\u9009\u578b\u3001\u5b8c\u6574\u5b9e\u73b0\u3001\u96c6\u6210\u7f16\u8bd1\u3001\u9a8c\u8bc1\u65b9\u6cd5\u3001\u6392\u9519\u8868\u3001\u98ce\u9669\u56de\u9000\u3001\u5ef6\u4f38\u95ee\u7b54\u3002\n3. **Mermaid \u56fe**\u7684\u8282\u70b9\u4e0e participant \u6807\u7b7e\u7981\u6b62\u51fa\u73b0 `( ) [ ] { } < > ; #` \u4e0e\u5f15\u53f7\u3001\u53cd\u5f15\u53f7\u3002\n4. **\u6362\u884c\u7b26**\u7edf\u4e00 CRLF\uff0c\u7981\u6b62\u6c61\u67d3\u3002\n5. **\u672c\u57fa\u7ebf\u5dee\u5f02**\uff1a\u51e1\u4e0e\u793e\u533a AOSP \u4e0d\u4e00\u81f4\u5904\u5fc5\u987b\u663e\u5f0f\u6807\u6ce8\u3002\n\n## \u516d\u3001\u751f\u6210 HTML \u9605\u8bfb\u7248\n\n```bash\n# \u5728 android-source-analysis \u76ee\u5f55\u4e0b\npython build_html.py\n```\n\n\u811a\u672c\u4f1a\u628a\u6bcf\u4e2a `.md` \u8f6c\u6210\u540c\u540d `.html`\uff1aMarkdown \u5185\u5d4c\u4e3a JS \u5b57\u7b26\u4e32\uff0c\u5ba2\u6237\u7aef\u7528 marked.js \u6e32\u67d3\uff0c`mermaid` \u4ee3\u7801\u5757\u81ea\u52a8\u8f6c\u6210\u56fe\u5f62\u3002\u65e0\u7f51\u7edc\u65f6\u964d\u7ea7\u4e3a\u539f\u6587\u5c55\u793a\u3002\n\n## \u4e03\u3001\u5f53\u524d\u5b8c\u6210\u5ea6\n\n| \u9879 | \u72b6\u6001 |\n|---|---|\n| \u4e94\u5927\u4f53\u7cfb\u4e13\u9898\uff0801-13\uff09 | \u2705 \u5168\u90e8\u5b8c\u6210 |\n| \u56db\u5927\u4f53\u7cfb\u5b9a\u5236 Demo\uff08AMS/WMS/IMS/SF \u5404 10 \u7bc7\uff09 | \u2705 \u5168\u90e8\u5b8c\u6210\uff0c\u6bcf\u7bc7 550-1000 \u884c |\n| \u6e90\u7801\u966a\u8bfb\uff08AMS 13 / WMS 13 / IMS 11 / SF 8\uff09 | \u2705 \u5168\u90e8\u5b8c\u6210 |\n| \u8de8\u6a21\u5757\u7aef\u5230\u7aef\u94fe\u8def | \u2705 \u5b8c\u6210 |\n| HWC \u914d\u5957 Demo\uff0810 \u7bc7\uff09 | \u2705 \u5168\u90e8\u5b8c\u6210\uff0c\u6bcf\u7bc7 462-596 \u884c |\n| \u884c\u53f7\u7ea0\u504f\u6838\u9a8c | AMS \u4fee\u6b63 17 \u5904\uff1bWMS / IMS / SF \u62bd\u67e5\u65e0\u5b9e\u8d28\u504f\u5dee |\n\n## \u516b\u3001\u4f7f\u7528\u5efa\u8bae\n\n1. **\u5148\u8bfb README \u518d\u8bfb\u6b63\u6587**\uff1a\u6bcf\u4e2a\u4f53\u7cfb\u7684 README \u6709\u529f\u80fd\u5730\u56fe\u3001\u9605\u8bfb\u987a\u5e8f\u3001\u901f\u67e5\u8868\uff0c\u6bd4\u76f4\u63a5\u7ffb\u76ee\u5f55\u9ad8\u6548\u3002\n2. **\u966a\u8bfb\u6587\u6863\u914d\u5408\u4e13\u9898\u7528**\uff1a\u4e13\u9898\u8bb2\u300c\u662f\u4ec0\u4e48\u300d\uff0c\u966a\u8bfb\u8bb2\u300c\u4e0b\u4e00\u6b65\u6253\u5f00\u54ea\u4e2a\u6587\u4ef6\u3001\u770b\u54ea\u51e0\u884c\u3001\u600e\u4e48\u81ea\u6d4b\u300d\u3002\n3. **\u9047\u5230\u884c\u53f7\u5bf9\u4e0d\u4e0a**\uff1a\u5148\u786e\u8ba4\u57fa\u7ebf\u7248\u672c\uff08TP1A / MTK \u5206\u652f\uff09\uff0c\u793e\u533a\u7248 AOSP \u4f1a\u6709\u504f\u79fb\uff1b\u672c\u5e93\u884c\u53f7\u53ea\u5bf9\u672c\u57fa\u7ebf\u8d1f\u8d23\u3002\n4. **\u5b9a\u5236\u524d\u5148\u627e\u5c5e\u6027\u5f00\u5173**\uff1a\u6240\u6709\u5b9a\u5236\u65b9\u6848\u90fd\u8bbe\u8ba1\u4e86 `persist.sys.*` \u5f00\u5173\uff0c\u6539\u4e4b\u524d\u5148\u786e\u8ba4\u80fd\u5173\u6389\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>
