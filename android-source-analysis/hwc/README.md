@@ -2,7 +2,7 @@
 
 > 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
 
-> 本目录是 Android 13 / TP1A（MTK 定制分支）HWC 子系统的源码分析。10 篇专题（8 篇机制/定制 + 故障树 + 版本演进）从「HAL 接口长什么样」讲到「怎么在产品上做定制、怎么排障」，所有行号均由远端源码实测取得。
+> 本目录是 Android 13 / TP1A（MTK 定制分支）HWC 子系统的源码分析。11 篇专题（8 篇机制/定制 + 故障树 + 版本演进 + 调试手册）从「HAL 接口长什么样」讲到「怎么在产品上做定制、怎么排障」，所有行号均由远端源码实测取得。
 >
 > 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。
 
@@ -65,6 +65,7 @@ graph TB
 | 08 | [深度定制实战](08_customization/HWC深度定制实战.md) | 多文件 | 七个职责面的 hook 点、属性开关与回退方案 |
 | 09 | [故障树与排障手册](09_troubleshooting/HWC故障树与排障手册.md) | `ComposerHal.cpp`、`HWComposer.cpp`、`HWC2.cpp`、`OutputLayer.cpp` | HWC 起不来/validate 失败/present 超时/fence 泄漏/合成回退/黑屏/虚拟屏/热插拔/VSync/DOZE/crash |
 | 10 | [版本演进与 Android 14-16 差异](10_version_diff/HWC版本演进与Android14-16差异.md) | Composer AIDL 3.x/4、HwcHal、FrameTargeter、ARR、HDR/secure | 14/15/16 变化、迁移影响与新版源码路径 |
+| 11 | [HWC 调试手册](11_debugging/HWC调试手册.md) | `ComposerHal.cpp`、`HWComposer.cpp`、`HWC2.cpp` | dumpsys SurfaceFlinger/lshal/composer 日志/validate-present-fence |
 
 ## 四、定制专区（08 的落地指引）
 
@@ -142,3 +143,5 @@ hwc/
 | WMS | 决定窗口层级与可见性，间接决定 Layer 列表 | `wms/` 系列，尤其 `wms/07_surface_lifecycle` |
 | DisplayManager | 显示设备管理与热插拔的上层入口 | `sf/` 与 `hwc/03` |
 | 端到端链路 | 从点击到上屏的完整一段 | [`cross_module/startActivity到首帧上屏`](../cross_module/01_startactivity_to_firstframe/从startActivity到首帧上屏.md) |
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

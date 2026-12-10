@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测 `grep -n` 与带行号 `sed` 取得。
 > 核心文件：`ActivityManagerService.java`、`ActivityStarter.java`、`ActivityTaskManagerService.java`、`ActiveServices.java`、`BroadcastQueue.java`、`ContentProviderHelper.java`、`ProcessList.java`、`OomAdjuster.java`、`AnrHelper.java`、`AppErrors.java`、`Watchdog.java`、`CachedAppOptimizer.java`、`AppExitInfoTracker.java`。
 > 一句话摘要：AMS 是「进程与组件的决策者」，它的故障很少直接说「我错了」，而是表现为**启动慢、界面不出来、ANR、被杀、广播超时、Provider 卡死**；排障的关键是先用 `dumpsys`、EventLog、`/data/anr`、trace 把证据钉在某一层，再回到 AMS 的决策点。
@@ -459,3 +461,7 @@ adb shell cat /data/anr/traces.txt
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [AMS 调试手册](../16_debugging/AMS调试手册.md)。

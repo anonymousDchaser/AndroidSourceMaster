@@ -505,3 +505,7 @@ adb logcat -b all | grep -E "ForegroundService|SecurityException|RemoteServiceEx
 - AOSP 源码：`https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/`
 - 冻结器：`https://source.android.com/docs/core/perf/cached-apps-freezer`
 - Binder frozen：`https://source.android.com/docs/core/architecture/ipc/binder-freezer`
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [AMS 调试手册](../16_debugging/AMS调试手册.md)。

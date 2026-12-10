@@ -449,3 +449,7 @@ adb shell getconf PAGE_SIZE
 - 二手参考（仅用于版本线索，需以 AOSP tag 复核）：Gracker `android-internals-wiki` 的 SurfaceFlinger FrontEnd/Scheduler 章节；Android Authority 关于 Android 16 HDR 截图的报道。
 
 > 再次强调：本文 Android 14/15/16 内容为公开资料整理，不是本基线实测；落地前请用目标 tag 的源码与官方文档复核。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [SurfaceFlinger 调试手册](../11_debugging/SF调试手册.md)。

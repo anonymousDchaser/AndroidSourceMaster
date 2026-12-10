@@ -59,6 +59,7 @@ graph LR
 | `20_troubleshooting/` | 症状到根因的故障树与命令 | [Camera故障树与排障手册](20_troubleshooting/Camera故障树与排障手册.md) |
 | `21_glossary/` | 术语、版本演进、学习地图 | [Camera术语版本演进与学习地图](21_glossary/Camera术语版本演进与学习地图.md) |
 | `22_version_diff/` | Android 14/15/16 Camera 差异、优点与源码位置 | [Camera版本演进与Android14-16差异](22_version_diff/Camera版本演进与Android14-16差异.md) |
+| `23_debugging/` | dumpsys media.camera、HAL 日志、buffer/fence 调试 | [Camera调试手册](23_debugging/Camera调试手册.md) |
 | `demos/` | 10 篇车载高频场景 Demo + 2 篇专项 Demo + 2 篇手机影像 Demo | [Demo 库](demos/README.md) |
 | `reading/` | 8 篇源码陪读路线 | [陪读专区](reading/README.md) |
 
@@ -144,7 +145,7 @@ AVB/TSN、AVTP、AAF/MJPEG 的协议细节与芯片相关，文档中凡涉及�
 
 | 项 | 状态 |
 |---|---|
-| 22 篇专题（01-22） | ✅ 完成 |
+| 23 篇专题（01-23） | ✅ 完成 |
 | 10 篇车载高频 Demo | ✅ 完成 |
 | 2 篇专项 Demo（CPU 优化 / 绕过 Camera2） | ✅ 完成 |
 | 2 篇手机影像 Demo（水印 / 实时滤镜） | ✅ 完成 |
@@ -153,3 +154,5 @@ AVB/TSN、AVTP、AAF/MJPEG 的协议细节与芯片相关，文档中凡涉及�
 | 行号与链接校验 | ✅ 完成（见 .workbuddy 工作日志） |
 
 > 全体系共 **48 篇 / 23,890 行**（21 专题 + 16 Demo + 8 陪读 + 3 README）；统计数字以仓库实际文件为准，本 README 不含内网环境信息。
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

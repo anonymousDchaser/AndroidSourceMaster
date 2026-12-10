@@ -754,3 +754,7 @@ S1 用「行驶态下触摸 100 次，UI 响应 0 次且 `touchBlocked` 增 100�
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [IMS 调试手册](../../14_debugging/IMS调试手册.md)。

@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测取得。
 > 核心文件：`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`Scheduler/MessageQueue.cpp`、`BufferLayerConsumer.cpp`、`DisplayHardware/HWComposer.cpp`、`DisplayHardware/HWC2.cpp`、`frameworks/native/libs/gui/BufferQueueProducer.cpp`、`BufferQueueConsumer.cpp`。
 > 一句话摘要：显示问题先分清是 **App 没画、BufferQueue 没流通、SF 没合成、HWC 没上屏** 哪一段。`dumpsys SurfaceFlinger` + `--latency` + perfetto 是三条最有效的证据链；不要一上来就怀疑 GPU 或屏幕。
@@ -451,3 +453,7 @@ adb logcat -s SurfaceFlinger HWC2 HWComposer
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [SurfaceFlinger 调试手册](../11_debugging/SF调试手册.md)。

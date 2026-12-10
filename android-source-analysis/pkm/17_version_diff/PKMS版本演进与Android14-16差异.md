@@ -512,3 +512,7 @@ adb shell logcat | grep -i -E "linker|page size|dlopen"
 - AOSP 源码：`https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r3/services/core/java/com/android/server/pm/`
 
 > 以上新版结论基于公开资料与 AOSP tag 路径整理，**不是本基线实测**；不同 OEM/版本可能有差异，落地前请以目标版本源码与设备实际输出为准。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [PKMS 调试手册](../18_debugging/PKMS调试手册.md)。

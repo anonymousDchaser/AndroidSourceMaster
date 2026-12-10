@@ -3,7 +3,7 @@
 > 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
 
 > 本索引是 `android-source-analyzer` 在源码根目录 上对 **ActivityManagerService（AMS）** 全功能拆解的**总入口**。
-> 共 15 个专题（12 功能 + 1 定制实战 + 1 故障树 + 1 版本演进），每个专题均含：设计理念 + 源码级剖析（绝对路径+行号）+ Mermaid 时序/状态图 + 大厂面试题 Top10 + 新手阅读指引（含答案）+ 边界说明，并提供 Markdown 与 HTML5 双格式。
+> 共 16 个专题（12 功能 + 1 定制实战 + 1 故障树 + 1 版本演进 + 1 调试手册），每个专题均含：设计理念 + 源码级剖析（绝对路径+行号）+ Mermaid 时序/状态图 + 大厂面试题 Top10 + 新手阅读指引（含答案）+ 边界说明，并提供 Markdown 与 HTML5 双格式。
 >
 > 路径约定：下文所有 `frameworks/base/...` 均**相对 AOSP 根目录**，即你指定的 `源码根目录`。不同 Android 版本中部分 Helper 类（如 `ContentProviderHelper`、`PhantomProcessList`）可能拆分或改名，建议在 `am/`、`wm/` 包内 `grep` 确认。
 
@@ -67,6 +67,7 @@ graph TD
 | 13 | AMS 深度定制实战 | 厂商级 AMS 定制 Top10：开机优化/后台限制/ANR/多用户/保活/minfree/预加载/Watchdog/性能/监控，含思路与修改点 | `SystemServer.java`、`ActiveServices.java`、`AnrHelper.java`、`OomAdjuster.java` 等 | 六个面向的定制 hook 点 | [MD](13_customization/ActivityManagerService深度定制实战.md) / [HTML](13_customization/ActivityManagerService深度定制实战.html) |
 | 14 | AMS 故障树与排障手册 | 从症状到根因：启动/Activity/ANR/Service/FGS/广播/Provider/进程/冻结/Watchdog | `ActivityStarter.java`、`ActiveServices.java`、`BroadcastQueue.java`、`OomAdjuster.java`、`Watchdog.java` 等 | 五层证据模型 + 命令速查 + Top10 故障 | [MD](14_troubleshooting/AMS故障树与排障手册.md) / [HTML](14_troubleshooting/AMS故障树与排障手册.html) |
 | 15 | AMS 版本演进与 Android 14-16 差异 | 新版 FGS/BAL、进程/冻结、广播、ANR、多用户、ExitInfo 的变化与源码位置 | `ActivityManagerService`、`BroadcastQueue*`、`ActiveServices`、`CachedAppOptimizer`、`OomAdjuster`、`UserController` | 14/15/16 变化 + 迁移影响 + 路径索引 | [MD](15_version_diff/AMS版本演进与Android14-16差异.md) / [HTML](15_version_diff/AMS版本演进与Android14-16差异.html) |
+| 16 | AMS 调试手册 | dumpsys activity、EventLog、/data/anr、进程/OOM/广播/Service 调试 | `ActivityManagerService`、`AnrHelper`、`ProcessList`、`BroadcastQueue` | 命令/字段解析 + 3 案例 | [MD](16_debugging/AMS调试手册.md) / [HTML](16_debugging/AMS调试手册.html) |
 
 ## Demo 专区（AMS 定制可照抄落地）
 
@@ -142,3 +143,5 @@ android-source-analysis/
 │   └── 14_troubleshooting/
 └── README.md                 # 本导航（总入口）
 ```
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

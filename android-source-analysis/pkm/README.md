@@ -66,6 +66,7 @@ graph LR
 | `15_uid_selinux/` | UID、sharedUserId、isolated、SELinux | [UID共享UID与SELinux](15_uid_selinux/UID共享UID与SELinux.md) |
 | `16_incremental_staged/` | incfs、staged session、回滚 | [增量与暂存安装](16_incremental_staged/增量与暂存安装.md) |
 | `17_version_diff/` | Android 14/15/16 PKMS 差异、app archiving、源码位置 | [PKMS版本演进与Android14-16差异](17_version_diff/PKMS版本演进与Android14-16差异.md) |
+| `18_debugging/` | dumpsys package、pm、packages.xml、安装失败码调试 | [PKMS调试手册](18_debugging/PKMS调试手册.md) |
 | `demos/` | 10 篇可落地 Demo | [Demo 库](demos/README.md) |
 | `reading/` | 8 篇源码陪读 | [陪读专区](reading/README.md) |
 
@@ -131,9 +132,11 @@ graph LR
 
 | 项 | 状态 |
 |---|---|
-| 17 篇专题（01-17） | ✅ 完成 |
+| 18 篇专题（01-18） | ✅ 完成 |
 | 10 篇实战 Demo | ✅ 完成 |
 | 8 篇源码陪读 | ✅ 完成 |
 | 行号与链接校验 | ✅ 完成（见 .workbuddy 工作日志） |
 
 > 全专栏共 **37 篇 / 13,585 行**（16 专题 + 10 Demo + 8 陪读 + 3 README）；统计数字以仓库实际文件为准，本 README 不含内网环境信息。
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

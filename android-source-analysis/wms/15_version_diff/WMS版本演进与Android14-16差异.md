@@ -512,3 +512,7 @@ adb shell wm set-desktop-mode-enabled true
 - 输入：`ims/04_input_dispatcher`、`ims/05_focus_target`。
 - 多屏/投屏：`wms/12_casting_security`、`sf/08_practice`。
 - 开机与 SystemServer：`boot/05_systemserver`。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [WMS 调试手册](../16_debugging/WMS调试手册.md)。

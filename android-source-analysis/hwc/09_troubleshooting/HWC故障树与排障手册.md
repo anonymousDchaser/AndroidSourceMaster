@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测 `grep -n` 与带行号 `sed` 取得。
 > 核心文件：`frameworks/native/services/surfaceflinger/DisplayHardware/HWComposer.cpp`、`HWC2.cpp`、`ComposerHal.cpp`、`SurfaceFlinger.cpp`、`CompositionEngine/src/OutputLayer.cpp`、`hardware/interfaces/graphics/composer/`。
 > 一句话摘要：HWC 故障几乎都能归到四段——**服务发现（AIDL/HIDL）→ validate（能力/组合）→ present（fence/驱动）→ 上屏（格式/secure/client target）**。排障不是猜「HAL 坏了」，而是按这四段固定证据、逐段排除。
@@ -548,3 +550,7 @@ adb logcat -s SurfaceFlinger HWComposer HWC2 ComposerHal
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [HWC 调试手册](../11_debugging/HWC调试手册.md)。

@@ -581,3 +581,7 @@ adb logcat -s CameraService CameraExtensionSession Camera3Device
 - [Low Light Boost AE](https://developer.android.com/media/camera/lowlight/low-light-boost-ae)
 - [Automotive multi-client cameras](https://source.android.com/docs/automotive/camera/acs/multi-client-cameras)
 - [Automotive Camera2 migration](https://source.android.com/docs/automotive/camera/acs/camera2-migration)
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [Camera 调试手册](../23_debugging/Camera调试手册.md)。

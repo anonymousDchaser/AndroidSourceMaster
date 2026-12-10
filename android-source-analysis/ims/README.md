@@ -3,7 +3,7 @@
 > 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
 
 > 本索引是 `android-source-analyzer` 在源码根目录 上对 **InputManagerService（IMS）/ InputFlinger** 全功能拆解的**总入口**。
-> 共 13 个专题（10 功能专题 + 1 定制实战 + 1 故障树 + 1 版本演进），每个专题遵循与 AMS/SF/WMS 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
+> 共 14 个专题（10 功能专题 + 1 定制实战 + 1 故障树 + 1 版本演进 + 1 调试手册），每个专题遵循与 AMS/SF/WMS 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
 >
 > 输入链路跨 Java → JNI → Native C++ 三层，且时序性强，各专题图示密度较高。
 >
@@ -67,6 +67,7 @@ graph TD
 | 11 | IMS 故障树与排障手册 | 触摸/按键无响应、坐标偏移、焦点错、Channel broken、Dispatcher ANR、热插拔、注入失效、多屏输入 | `InputReader.cpp`、`EventHub.cpp`、`InputDispatcher.cpp`、`InputManagerService.java` | 五层故障树 + getevent/dumpsys input/ANR trace | [MD](11_troubleshooting/IMS故障树与排障手册.md) / [HTML](11_troubleshooting/IMS故障树与排障手册.html) |
 | 12 | IMS 版本演进与 Android 14-16 差异 | InputProcessor/Listener 链、NotifyArgs、触摸/焦点、ANR/延迟、16KB 的变化 | `frameworks/native/services/inputflinger/`、`InputManagerService.java`、`InputMonitor.java` | 14/15/16 变化 + 迁移影响 + 路径索引 | [MD](12_version_diff/IMS版本演进与Android14-16差异.md) / [HTML](12_version_diff/IMS版本演进与Android14-16差异.html) |
 | 13 | IMS 深度定制实战 | 车机场景 Top10：监控/按键/防误触/焦点/ANR/注入/手套/延迟/热插拔/安全 | `InputDispatcher.cpp`、`EventHub.cpp`、`InputManagerService.java`、`InputMonitor.java` 等 | 六面向 hook 地图 + 10 个可照抄 Demo | [MD](13_customization/InputManagerService深度定制实战.md) / [HTML](13_customization/InputManagerService深度定制实战.html) |
+| 14 | IMS 调试手册 | dumpsys input、getevent、InputDispatcher ANR、Channel/焦点 | `InputDispatcher.cpp`、`InputReader.cpp`、`EventHub.cpp` | 命令/字段解析 + 3 案例 | [MD](14_debugging/IMS调试手册.md) / [HTML](14_debugging/IMS调试手册.html) |
 
 ## 四、Demo 专区（可照抄落地）
 
@@ -140,3 +141,5 @@ android-source-analysis/
     ├── demos/                            # 10 个可照抄 Demo
     └── README.md                         # 本导航
 ```
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测 `grep -n` 与带行号 `sed` 取得。
 > 核心文件：`WindowManagerService.java`、`RootWindowContainer.java`、`DisplayContent.java`、`WindowState.java`、`WindowContainer.java`、`WindowSurfacePlacer.java`、`AppTransition.java`、`InputDispatcher.cpp`、`InputManagerService.java`、`WindowManagerGlobalLock.java`。
 > 一句话摘要：WMS 的故障几乎都能归纳为「窗口没加上、层级不对、Surface 没就绪、焦点没给它、合成没跟上」五类；排障要同时看 `dumpsys window`、`dumpsys SurfaceFlinger`、`dumpsys input` 三份快照，缺一不可。
@@ -455,3 +457,7 @@ adb logcat -b system -s WindowManager ActivityTaskManager InputDispatcher
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [WMS 调试手册](../16_debugging/WMS调试手册.md)。

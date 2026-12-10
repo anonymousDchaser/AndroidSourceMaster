@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [PKMS](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测取得。
 > 核心文件：`PackageManagerService.java`、`InstallPackageHelper.java`、`PackageInstallerSession.java`、`Settings.java`、`PermissionManagerServiceImpl.java`、`PackageManagerShellCommand.java`、`ScanPackageUtils.java`、`PackageManagerServiceUtils.java`。
 > 一句话摘要：PKMS 排障的关键不是背错误码，而是**先定位故障发生在「启动扫描 / 安装会话 / 解析校验 / 状态提交 / 查询过滤 / 权限签名 / dexopt」哪一层，再用对应证据（EventLog、logcat、dumpsys、packages.xml、pm 命令）闭环**；本手册按症状组织，每个症状都给「层 → 命令 → 日志关键字 → 根因 → 处理」。
@@ -461,3 +463,7 @@ adb logcat -b all | grep -E "PackageManager|PackageInstaller|avc: denied"
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [PKMS 调试手册](../18_debugging/PKMS调试手册.md)。

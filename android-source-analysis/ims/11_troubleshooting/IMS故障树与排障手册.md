@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测取得。
 > 核心文件：`frameworks/base/services/core/java/com/android/server/input/InputManagerService.java`、`frameworks/native/services/inputflinger/reader/InputReader.cpp`、`EventHub.cpp`、`frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`frameworks/native/libs/input/`。
 > 一句话摘要：输入问题不要一上来就换触摸屏或重刷系统。IMS 的故障几乎都能落到四层——**EventHub 有没有读到事件、InputReader 有没有正确解析、InputDispatcher 有没有找到目标并送达、App/Window 有没有在超时内 ack**。按层取证，比盲试快得多。
@@ -452,3 +454,7 @@ adb logcat -s InputDispatcher InputReader InputManagerService ActivityManager
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [IMS 调试手册](../14_debugging/IMS调试手册.md)。

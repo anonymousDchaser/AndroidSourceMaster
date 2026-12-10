@@ -22,8 +22,9 @@
 | [08 录屏/投屏定制](08_screencast/录屏投屏定制Demo.md) | 案例 6 | VirtualDisplay + 层重定向 | 系统服务类（Java） | ✅ 完整 |
 | [09 安全显示（DRM/Secure）](09_secure/安全显示DRM与防截屏Demo.md) | 案例 7 | SurfaceControl.setSecure + capture 排除 | WMS/SF 补丁 | ✅ 完整 |
 | [10 卡顿监控上报](10_jankmonitor/卡顿监控上报Demo.md) | 案例 10 | FrameTimeline 扩展 + dumpsys | SF C++ + 系统服务 | ✅ 完整 |
+| [11 车载桌面嵌入地图](11_embedded_map/车载桌面嵌入地图Demo.md) | 跨进程 Surface 嵌入 | `SurfaceControlViewHost` + `SurfacePackage` + `Transaction.reparent` | Java + AIDL（AMS/WMS/SF 协作） | ✅ 完整 |
 
-> ✅ 10 个 demo 全部完成（01-10）。Java 侧为完整可编译代码；C++ 侧（05/06/09/10）为补丁样式 + 属性开关，落地时按厂商版本对齐行号。
+> ✅ 11 个 demo 全部完成（01-11）。Java 侧为完整可编译代码；C++ 侧（05/06/09/10）为补丁样式 + 属性开关，落地时按厂商版本对齐行号。
 
 ## 二、环境准备（所有 demo 通用）
 

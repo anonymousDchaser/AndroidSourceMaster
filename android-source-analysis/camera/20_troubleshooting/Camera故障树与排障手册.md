@@ -2,6 +2,8 @@
 
 > 导航：[总目录](../../README.md) · [Camera](../README.md) · [← 返回上一层](../README.md)
 
+> 深度案例库：本文是「症状速查表」；10 个从发现、取证到修复的完整模拟故障复盘见 [perf_debug 深度案例库](../../perf_debug/06_deep_cases/README.md)。
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码树实测取得。
 > 核心文件：`frameworks/av/services/camera/libcameraservice/CameraService.cpp`、`device3/Camera3Device.cpp`、`device3/Camera3OutputStream.cpp`、`device3/Camera3OutputUtils.cpp`、`frameworks/base/core/java/android/hardware/camera2/*`。
 > 一句话摘要：Camera 的故障几乎都不是「相机坏了」，而是**某一层的契约没对上**。排障的正确顺序是「固定证据 → 判断层 → 最小复现 → 修复验证」，而不是一上来就换 HAL 或重刷版本。
@@ -622,3 +624,7 @@ adb shell top -H -p $(pidof cameraserver)
 ---
 
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [Camera 调试手册](../23_debugging/Camera调试手册.md)。

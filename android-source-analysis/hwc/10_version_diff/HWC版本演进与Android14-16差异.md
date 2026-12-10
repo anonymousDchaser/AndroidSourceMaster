@@ -465,3 +465,7 @@ adb shell getprop | grep -i -E "arr|refresh"
 ## 附：一句话速记
 
 **Android 14 看 3.2 与 bufferSlotsToClear，Android 15 看 FrameTargeter 与 ARR v3，Android 16 看 ARR 公开 API 与 composer3 V4；所有新版结论以 AOSP tag 复核为准，不把 15 的特性误记成 16。**
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [HWC 调试手册](../11_debugging/HWC调试手册.md)。

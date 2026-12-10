@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>动效打断与性能调试实战（WinScope / Systrace / Perfetto） — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../README.html">总目录</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# \u52a8\u6548\u6253\u65ad\u4e0e\u6027\u80fd\u8c03\u8bd5\u5b9e\u6218\uff08WinScope / Systrace / Perfetto\uff09\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u4e00\u5957\u9762\u5411**\u5361\u987f\u3001\u6389\u5e27\u3001\u9ed1\u5c4f\u3001\u7eff\u5c4f\u3001\u5c42\u7ea7\u9519\u4e71\u3001\u52a8\u6548\u6253\u65ad**\u7684\u5b9e\u6218\u5206\u6790\u5e93\uff1a\u628a WMS\u3001SurfaceFlinger\u3001HWC\u3001Input \u7684\u8bc1\u636e\u4e32\u8d77\u6765\uff0c\u7528 WinScope + Systrace/Perfetto + dumpsys/ProtoLog \u4e09\u5de5\u5177\u8054\u5408\u5b9a\u4f4d\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\u3002\u884c\u53f7\u7531\u57fa\u7ebf\u6e90\u7801\u5b9e\u6d4b\uff1b\u65b0\u7248\u5dee\u5f02\u89c1\u5404\u4f53\u7cfb `*_version_diff`\u3002\n> \u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n## \u4e00\u3001\u8fd9\u4e2a\u4f53\u7cfb\u89e3\u51b3\u4ec0\u4e48\u95ee\u9898\n\n\u6027\u80fd\u95ee\u9898\u6700\u96be\u7684\u4e0d\u662f\u300c\u6ca1\u6709\u5de5\u5177\u300d\uff0c\u800c\u662f\u300c\u5de5\u5177\u6293\u4e86\u4e00\u5806\uff0c\u4e0d\u77e5\u9053\u600e\u4e48\u8bfb\u300d\u3002\u672c\u4f53\u7cfb\u6309\u300c\u73b0\u8c61 \u2192 \u8bc1\u636e \u2192 \u6839\u56e0 \u2192 \u9a8c\u8bc1\u300d\u7ec4\u7ec7\uff1a\n\n1. **\u539f\u7406\u7ebf**\uff1aShell Transition \u52a8\u6548\u6253\u65ad\u3001WMS/SF/HWC \u7684\u5e27\u751f\u547d\u5468\u671f\u3001jank \u5224\u5b9a\u3002\n2. **\u5de5\u5177\u7ebf**\uff1aWinScope\u3001Systrace/atrace\u3001Perfetto\u3001dumpsys\u3001ProtoLog \u7684\u6293\u53d6\u4e0e\u5b57\u6bb5\u89e3\u6790\u3002\n3. **\u6848\u4f8b\u7ebf**\uff1a\u6d41\u7545\u6027/\u6389\u5e27 Top10 + \u9ed1\u5c4f/\u7eff\u5c4f/\u5c42\u7ea7\u9519\u4e71 Top10\uff0c\u6bcf\u4e2a\u6848\u4f8b\u4e09\u5de5\u5177\u8054\u67e5\u3002\n4. **\u540d\u8bcd\u7ebf**\uff1aVSync\u3001FrameTimeline\u3001fence\u3001BLAST\u3001Transaction\u3001ARR \u7b49\u4e13\u4e1a\u8bcd\u89e3\u91ca\u3002\n\n## \u4e8c\u3001\u5206\u6790\u603b\u6d41\u7a0b\n\n```mermaid\ngraph LR\n    SYM[\"\u73b0\u8c61\uff1a\u5361\u987f/\u9ed1\u5c4f/\u7eff\u5c4f/\u5c42\u7ea7\u9519\u4e71\"]\n    CAP[\"\u6293\u8bc1\u636e\uff1aWinScope + Perfetto + dumpsys/ProtoLog\"]\n    LAYER[\"\u5224\u5c42\uff1aApp / WMS / SF / HWC / \u9a71\u52a8\"]\n    ROOT[\"\u6839\u56e0\uff1a\u9501/ fence/ buffer/ \u5408\u6210/ \u8c03\u5ea6\"]\n    FIX[\"\u4fee\u590d\u5e76\u590d\u6d4b\"]\n    SYM --> CAP --> LAYER --> ROOT --> FIX\n```\n\n**\u6838\u5fc3\u539f\u5219**\uff1a\u5148\u7528 WinScope \u770b\u300c\u7a97\u53e3/Layer/Transaction \u7684\u65f6\u5e8f\u300d\uff0c\u518d\u7528 Perfetto \u770b\u300cCPU/GPU/VSync \u7684\u65f6\u95f4\u7ebf\u300d\uff0c\u6700\u540e\u7528 dumpsys/ProtoLog \u770b\u300c\u6846\u67b6\u5185\u90e8\u72b6\u6001\u300d\u3002\u4e09\u8005\u65f6\u95f4\u5bf9\u9f50\uff0c\u624d\u80fd\u5224\u65ad\u662f App\u3001WMS\u3001SF \u8fd8\u662f HWC\u3002\n\n## \u4e09\u3001\u76ee\u5f55\u901f\u67e5\n\n| \u76ee\u5f55 | \u5185\u5bb9 | \u5165\u53e3 |\n|---|---|---|\n| `01_animation_interrupt/` | Shell Transition\u3001\u52a8\u6548\u6253\u65ad\u3001\u53d6\u6d88/\u5408\u5e76\u3001jank | [\u4e1d\u6ed1\u52a8\u6548\u6253\u65ad\u539f\u7406](01_animation_interrupt/\u4e1d\u6ed1\u52a8\u6548\u6253\u65ad\u539f\u7406.html) |\n| `02_tools/` | WinScope\u3001Systrace\u3001Perfetto\u3001dumpsys\u3001ProtoLog \u5b9e\u64cd | [WinScope_Systrace_Perfetto\u5b9e\u6218](02_tools/WinScope_Systrace_Perfetto\u5b9e\u6218.html) |\n| `03_jank_cases/` | \u6d41\u7545\u6027/\u6389\u5e27 Top10\uff0c\u4e09\u5de5\u5177\u8054\u5408\u5206\u6790 | [\u6d41\u7545\u6027\u4e0e\u6389\u5e27Top10\u6848\u4f8b](03_jank_cases/\u6d41\u7545\u6027\u4e0e\u6389\u5e27Top10\u6848\u4f8b.html) |\n| `04_display_cases/` | \u9ed1\u5c4f/\u7eff\u5c4f/\u5c42\u7ea7\u9519\u4e71 Top10\uff0c\u4e09\u5de5\u5177\u8054\u5408\u5206\u6790 | [\u9ed1\u5c4f\u7eff\u5c4f\u4e0e\u5c42\u7ea7\u9519\u4e71Top10\u6848\u4f8b](04_display_cases/\u9ed1\u5c4f\u7eff\u5c4f\u4e0e\u5c42\u7ea7\u9519\u4e71Top10\u6848\u4f8b.html) |\n| `05_glossary/` | \u6027\u80fd\u5206\u6790\u4e13\u4e1a\u540d\u8bcd\u8868 | [\u6027\u80fd\u5206\u6790\u4e13\u4e1a\u540d\u8bcd\u8868](05_glossary/\u6027\u80fd\u5206\u6790\u4e13\u4e1a\u540d\u8bcd\u8868.html) |\n| `06_deep_cases/` | 10 \u4e2a\u6df1\u5ea6\u6545\u969c\u6848\u4f8b\uff1a\u6a21\u62df\u771f\u5b9e\u5f02\u5e38\uff0c\u4ece\u53d1\u73b0\u5230\u89e3\u51b3\uff0c\u542b dumpsys/WinScope/Perfetto \u8bc1\u636e\u94fe | [\u6df1\u5ea6\u6848\u4f8b\u5e93](06_deep_cases/README.html) |\n\n## \u56db\u3001\u5efa\u8bae\u5b66\u4e60\u8def\u7ebf\n\n1. **\u5148\u5b66\u5de5\u5177**\uff1a02 \u7684\u6293\u53d6\u547d\u4ee4 + \u5b57\u6bb5\u89e3\u6790\uff0c\u80fd\u72ec\u7acb\u6293\u4e00\u4efd WinScope/Perfetto\u3002\n2. **\u518d\u5b66\u539f\u7406**\uff1a01 \u7684 Transition \u72b6\u6001\u673a\u4e0e\u6253\u65ad\u8bed\u4e49\uff0c\u77e5\u9053\u300c\u4e3a\u4ec0\u4e48\u6253\u65ad\u4f1a\u5361\u300d\u3002\n3. **\u6309\u6848\u4f8b\u7ec3**\uff1a03/04 \u6bcf\u4e2a\u6848\u4f8b\u5148\u81ea\u5df1\u770b\u8bc1\u636e\uff0c\u518d\u770b\u6839\u56e0\u3002\n4. **\u67e5\u540d\u8bcd**\uff1a05 \u9047\u5230 VSync/FrameTimeline/fence/BLAST \u7b49\u8bcd\u968f\u65f6\u56de\u67e5\u3002\n\n## \u4e94\u3001\u5de5\u5177\u901f\u67e5\n\n```bash\n# WinScope\nadb shell wm tracing start\nadb shell wm tracing stop\nadb pull /data/misc/wmtrace/wm_trace.winscope\npython3 development/tools/winscope/adb_proxy/winscope_proxy.py\n\n# ProtoLog\nadb shell wm logging start\nadb shell wm logging enable-text WM_DEBUG_STARTING_WINDOW\nadb shell wm logging status\nadb shell wm logging stop\nadb pull /data/misc/wmtrace/wm_log.winscope\n\n# Systrace / Perfetto\nadb shell atrace -t 10 -b 8192 gfx view wm am sched freq idle binder_driver\nadb shell perfetto -o /data/misc/perfetto-traces/trace -t 10s -s gfx sched freq idle am wm view binder_driver\n\n# dumpsys\nadb shell dumpsys window\nadb shell dumpsys SurfaceFlinger --latency\nadb shell dumpsys SurfaceFlinger --timestats\nadb shell dumpsys gfxinfo <\u5305\u540d> framestats\n```\n\n## \u516d\u3001\u6587\u6863\u89c4\u8303\n\n\u9075\u5faa [`../_SPEC.md`](../_SPEC.html)\uff1a\u4e13\u9898 8 \u7ae0\u3001Demo 10 \u7ae0\uff1b\u4ee3\u7801/\u547d\u4ee4\u53ef\u6838\uff1bMermaid \u6807\u7b7e\u5b89\u5168\uff1bLF\uff1b\u65b0\u7248\u5dee\u5f02\u53e6\u89c1\u5404\u4f53\u7cfb\u7248\u672c\u6f14\u8fdb\u4e13\u9898\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

@@ -553,3 +553,7 @@ adb shell am compat disable BLOCK_UNTRUSTED_TOUCHES <pkg>
 - 定制/排障见 `ims/11_troubleshooting`、`ims/13_customization`。
 - 多屏/窗口见 `wms/04_display_content`、`wms/06_input_focus`。
 - 开机启动见 `boot/05_systemserver`、`boot/10_handler`。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [IMS 调试手册](../14_debugging/IMS调试手册.md)。

@@ -48,17 +48,18 @@ Boot 是整条启动链的地基：**init → ServiceManager → Zygote → Syst
 
 | 目录 | 篇数 | 行数 | 内容 | 入口 |
 |---|---|---|---|---|
-| `ams/` | 40 | 20,046 | Activity/Service/广播/Provider/进程/内存/ANR/多用户/冻结/退出追踪 + 10 篇定制 Demo + 13 篇源码陪读 | [ams/README](ams/README.md) |
-| `wms/` | 40 | 20,428 | 启动/窗口添加/层级树/多屏/动画/焦点/Surface 生命周期/系统窗口/拖拽/全局锁/投屏安全 + 10 篇 Demo + 13 篇陪读 | [wms/README](wms/README.md) |
-| `ims/` | 36 | 19,441 | 启动/EventHub/Reader/Dispatcher/焦点/Channel/应用侧接收/ANR/注入映射/延迟 + 10 篇 Demo + 11 篇陪读 | [ims/README](ims/README.md) |
-| `sf/` | 30 | 13,673 | 总览/一帧旅程/VSync/BufferQueue/合成策略/性能 + 10 篇 Demo + 8 篇陪读 | [sf/README](sf/README.md) |
-| `hwc/` | 30 | 12,609 | 架构/ComposerHAL/Layer 与 Display/validate 与 present/合成决策/虚拟屏/VSync 电源/定制实战 + 10 篇 Demo | [hwc/README](hwc/README.md) |
-| `camera/` | 49 | 24,654 | 架构/Camera2/CameraService/HAL/NDK/AVB 车载接入/数据流/CPU 优化/定制与并发/手机影像/HAL Buffer/bring-up/安全/高级会话/故障树/术语 + 16 篇 Demo + 8 篇陪读 | [camera/README](camera/README.md) |
-| `boot/` | 27 | 9,353 | init/ServiceManager/Zygote/SystemServer/Binder/Handler/开机优化/启动排障/启动定制 + 6 篇 Demo + 7 篇陪读 | [boot/README](boot/README.md) |
-| `pkm/` | 38 | 14,236 | 架构/安装/扫描/解析/Settings/权限/Intent/签名/更新多用户/dexopt/APEX/split/Overlay/故障树/UID-SELinux/增量暂存 + 10 篇 Demo + 8 篇陪读 | [pkm/README](pkm/README.md) |
+| `ams/` | 41 | 20,660 | Activity/Service/广播/Provider/进程/内存/ANR/多用户/冻结/退出追踪 + 10 篇定制 Demo + 13 篇源码陪读 | [ams/README](ams/README.md) |
+| `wms/` | 41 | 21,057 | 启动/窗口添加/层级树/多屏/动画/焦点/Surface 生命周期/系统窗口/拖拽/全局锁/投屏安全 + 10 篇 Demo + 13 篇陪读 | [wms/README](wms/README.md) |
+| `ims/` | 37 | 20,033 | 启动/EventHub/Reader/Dispatcher/焦点/Channel/应用侧接收/ANR/注入映射/延迟 + 10 篇 Demo + 11 篇陪读 | [ims/README](ims/README.md) |
+| `sf/` | 32 | 14,955 | 总览/一帧旅程/VSync/BufferQueue/合成策略/性能 + 10 篇 Demo + 8 篇陪读 | [sf/README](sf/README.md) |
+| `hwc/` | 31 | 13,183 | 架构/ComposerHAL/Layer 与 Display/validate 与 present/合成决策/虚拟屏/VSync 电源/定制实战 + 10 篇 Demo | [hwc/README](hwc/README.md) |
+| `camera/` | 50 | 25,293 | 架构/Camera2/CameraService/HAL/NDK/AVB 车载接入/数据流/CPU 优化/定制与并发/手机影像/HAL Buffer/bring-up/安全/高级会话/故障树/术语 + 16 篇 Demo + 8 篇陪读 | [camera/README](camera/README.md) |
+| `boot/` | 28 | 9,904 | init/ServiceManager/Zygote/SystemServer/Binder/Handler/开机优化/启动排障/启动定制 + 6 篇 Demo + 7 篇陪读 | [boot/README](boot/README.md) |
+| `pkm/` | 39 | 14,831 | 架构/安装/扫描/解析/Settings/权限/Intent/签名/更新多用户/dexopt/APEX/split/Overlay/故障树/UID-SELinux/增量暂存 + 10 篇 Demo + 8 篇陪读 | [pkm/README](pkm/README.md) |
+| `perf_debug/` | 17 | 8,139 | 动效打断/WinScope/Systrace/Perfetto/10 个深度故障案例/名词表 | [perf_debug/README](perf_debug/README.md) |
 | `cross_module/` | 1 | 1,184 | startActivity 到首帧上屏的端到端链路 | [正文](cross_module/01_startactivity_to_firstframe/从startActivity到首帧上屏.md) |
 
-合计 **293 篇 / 135,961 行**（含本 README 与 `_SPEC.md`）。
+合计 **319 篇 / 149,577 行**（含本 README 与 `_SPEC.md`）。
 
 > 每个体系另有「Android 14/15/16 版本演进与差异」专题，给出新版变化、优点/代价、对定制与排障的影响，以及新版 AOSP 路径与版本 tag；新版内容基于公开 AOSP/官方文档，非 Android 13 基线实测，行号需在对应版本复核。
 

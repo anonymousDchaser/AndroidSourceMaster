@@ -53,6 +53,7 @@ graph TD
 | 8 | 08 | 显示定制实战：水印/专属Surface/多屏异显/一屏多显 | 四个完整实战：全局水印、单应用专属 Surface、多屏异显、一屏多显（含方案图/实现要点/验证/风险） | [MD](08_practice/显示定制实战.md) / [HTML](08_practice/显示定制实战.html) |
 | 9 | 09 | 故障树与排障手册：掉帧/黑屏/花屏/BufferQueue/fence/VSync/合成回退 | 从 App 到 BufferQueue 到 SF 到 HWC 到面板的五层归因 | [MD](09_troubleshooting/SF故障树与排障手册.md) / [HTML](09_troubleshooting/SF故障树与排障手册.html) |
 | 10 | 10 | 版本演进与 Android 14-16 差异 | ARR、FrontEnd、HWC 3.2/3.x、FrameTimeline、16KB 与截图变化 | [MD](10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md) / [HTML](10_version_diff/SurfaceFlinger版本演进与Android14-16差异.html) |
+| 11 | 11 | SF 调试手册 | dumpsys SurfaceFlinger/--latency/--timestats、gfxinfo、FrameTimeline、Perfetto | [MD](11_debugging/SF调试手册.md) / [HTML](11_debugging/SF调试手册.html) |
 
 ## 三、核心源码文件地图（相对 AOSP 根目录）
 
@@ -96,8 +97,9 @@ graph TD
 | [08 录屏投屏定制](demos/08_screencast/录屏投屏定制Demo.md) | VirtualDisplay + MediaCodec + 内容过滤 | ✅ 完整 |
 | [09 安全显示 DRM](demos/09_secure/安全显示DRM与防截屏Demo.md) | setSecure + capture 排除策略 | ✅ 完整 |
 | [10 卡顿监控上报](demos/10_jankmonitor/卡顿监控上报Demo.md) | FrameTimeline 聚合 + 周期上报 | ✅ 完整 |
+| [11 车载桌面嵌入地图](demos/11_embedded_map/车载桌面嵌入地图Demo.md) | SurfaceControlViewHost + SurfacePackage 跨进程嵌入（AMS/WMS/SF 协作） | ✅ 完整 |
 
-> ✅ 10 个 demo 全部完成（01-10）。Java 侧完整可编译，C++ 侧（05/06/09/10）为补丁样式 + 属性开关，落地时按厂商版本对齐行号。
+> ✅ 11 个 demo 全部完成（01-11）。Java 侧完整可编译，C++ 侧（05/06/09/10）为补丁样式 + 属性开关，落地时按厂商版本对齐行号。
 
 ## 故障树与排障专区
 
@@ -115,3 +117,5 @@ graph TD
 | 04 BufferQueue 与缓冲 | [陪读](reading/04_buffer_queue陪读.md) | 08 显示定制实战 | [陪读](reading/08_practice陪读.md) |
 
 > 陪读过程中已对原专题做事实校正：`SurfaceFlinger.cpp:2709/2718` 实为 MTK `MSYNC` 厂商钩子而非 AOSP `onMessageRefresh`，真正帧循环入口在 `MessageQueue.cpp:56/60`；`mMaxBufferCount` 字段初值为 64（`frameworks/native/libs/ui/include/ui/BufferQueueDefs.h:25`），2-3 个槽是 `getMaxBufferCountLocked()` 收紧后的结果；本基线 VSync 相位默认 App/SF 各 1ms。相关专题正文已按实测值标注。
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

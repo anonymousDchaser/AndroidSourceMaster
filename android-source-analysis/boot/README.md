@@ -55,6 +55,7 @@ graph LR
 | `09_binder/` | Binder 驱动、事务、Parcel、death、线程池、AIDL/HIDL | [Binder机制与跨进程通信](09_binder/Binder机制与跨进程通信.md) |
 | `10_handler/` | Looper/MessageQueue/Handler、同步屏障、HandlerThread、AMS/WMS 消息循环 | [Handler_Looper与MessageQueue](10_handler/Handler_Looper与MessageQueue.md) |
 | `11_version_diff/` | Android 14/15/16 启动链、16KB、init/Zygote/SystemServer 差异 | [Boot版本演进与Android14-16差异](11_version_diff/Boot版本演进与Android14-16差异.md) |
+| `12_debugging/` | logcat -b all、dmesg、bootstat、init/Zygote/SystemServer 调试 | [Boot调试手册](12_debugging/Boot调试手册.md) |
 | `demos/` | 6 篇可落地 Demo | [Demo 库](demos/README.md) |
 | `reading/` | 7 篇源码陪读 | [陪读专区](reading/README.md) |
 
@@ -95,9 +96,11 @@ graph LR
 
 | 项 | 状态 |
 |---|---|
-| 11 篇专题（01-11） | ✅ 完成 |
+| 12 篇专题（01-12） | ✅ 完成 |
 | 6 篇实战 Demo | ✅ 完成 |
 | 7 篇源码陪读 | ✅ 完成 |
 | 行号与链接校验 | ✅ 完成（见 .workbuddy 工作日志） |
 
 > 全体系共 **26 篇 / 8,719 行**（10 专题 + 6 Demo + 7 陪读 + 3 README）；统计数字以仓库实际文件为准，本 README 不含内网环境信息。
+
+> 深度案例：10 个从发现、取证（WinScope/Systrace/Perfetto/dumpsys）到修复的完整故障复盘见 [perf_debug 深度案例库](../perf_debug/06_deep_cases/README.md)。

@@ -2,7 +2,6 @@
 
 > 导航：[总目录](../../README.md) · [Boot](../README.md) · [← 返回上一层](../README.md)
 
-
 > 源码基线：Android 13（TP1A，MTK 定制分支），本基线行号均由 `ssh` 远端源码实测。
 > **重要口径**：本文关于 Android 14/15/16 的内容基于公开 AOSP 文档、Android Developers 行为变更页与 AOSP 代码仓库（`android-14/15/16` 分支/tag）整理，**不是本基线实测**；新版源码只给路径与版本 tag，**不编造新版本行号**。落地前请在对应版本源码上复核。
 > 核心文件（新版路径同样适用）：`system/core/init/`、`system/core/rootdir/init.rc`、`system/core/rootdir/init.zygote64_32.rc`、`frameworks/base/cmds/app_process/app_main.cpp`、`frameworks/base/core/java/com/android/internal/os/ZygoteInit.java`、`ZygoteServer.java`、`frameworks/base/services/java/com/android/server/SystemServer.java`、`frameworks/base/core/jni/AndroidRuntime.cpp`、`system/core/bootstat/bootstat.cpp`、`system/core/init/perfboot.py`、`frameworks/native/libs/binder/`、`frameworks/native/cmds/servicemanager/`、`frameworks/base/core/java/android/os/Looper.java`、`Handler.java`、`MessageQueue.java`。
@@ -539,3 +538,7 @@ readelf -lW <lib.so> | grep LOAD
   https://developer.android.com/about/versions/14/behavior-changes-all
 
 > 以上链接与结论以官方页面为准；本文只做与 Boot 定制/排障相关的提炼，不替代对应版本源码复核。
+
+---
+
+> 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [Boot 调试手册](../12_debugging/Boot调试手册.md)。

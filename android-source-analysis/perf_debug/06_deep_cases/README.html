@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>深度案例库：从现象到根因的完整取证 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">perf_debug</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# \u6df1\u5ea6\u6848\u4f8b\u5e93\uff1a\u4ece\u73b0\u8c61\u5230\u6839\u56e0\u7684\u5b8c\u6574\u53d6\u8bc1\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [\u6027\u80fd\u8c03\u8bd5](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u6559\u5b66\u6a21\u62df\u58f0\u660e**\uff1a\u672c\u76ee\u5f55\u7684\u6848\u4f8b\u662f\u300c\u81ea\u5df1\u51fa\u9898\u3001\u81ea\u5df1\u89e3\u9898\u300d\u7684\u6a21\u62df\u6545\u969c\u3002dumpsys\u3001WinScope\u3001Perfetto \u7684\u6570\u503c\u4e0e\u65e5\u5fd7\u4e3a**\u6784\u9020\u6570\u636e**\uff0c\u7528\u4e8e\u6f14\u793a\u5206\u6790\u8fc7\u7a0b\uff1b\u547d\u4ee4\u3001\u5b57\u6bb5\u540d\u3001\u6e90\u7801\u8def\u5f84\u4e0e\u884c\u4e3a\u8bed\u4e49\u5747\u6309 Android 13 / TP1A \u57fa\u7ebf\u771f\u5b9e\u6838\u5bf9\u3002\u771f\u5b9e\u9879\u76ee\u8bf7\u4ee5\u8bbe\u5907\u5b9e\u9645\u8f93\u51fa\u4e3a\u51c6\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u5e73\u53f0\u5b9a\u5236\u7edf\u4e00\u79f0\u300cC \u5e73\u53f0\u5b9a\u5236\u300d\u3002\n> \u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n## \u4e00\u3001\u8fd9\u4e2a\u6848\u4f8b\u5e93\u548c Top10 \u6709\u4ec0\u4e48\u533a\u522b\n\n| \u6587\u6863 | \u5b9a\u4f4d | \u9002\u5408\u8c01 |\n|---|---|---|\n| `03_jank_cases` / `04_display_cases` | **\u95ee\u9898\u7d22\u5f15 + \u9762\u8bd5\u95ee\u7b54**\uff1a\u6bcf\u4e2a\u73b0\u8c61\u7ed9\u65b9\u5411\u3001\u5173\u952e\u8bc1\u636e\u3001\u5feb\u901f\u5224\u65ad | \u5148\u5efa\u7acb\u6392\u67e5\u5730\u56fe |\n| `06_deep_cases` | **\u5b8c\u6574\u6848\u4f8b\u590d\u76d8**\uff1a\u4ece\u590d\u73b0\u3001\u53d6\u8bc1\u3001\u5047\u8bbe\u3001\u6392\u9664\u5230\u4fee\u590d\u3001\u9a8c\u8bc1 | \u8981\u771f\u6b63\u5b66\u4f1a\u300c\u600e\u4e48\u7834\u6848\u300d |\n\nTop10 \u56de\u7b54\u300c\u53ef\u80fd\u662f\u4ec0\u4e48\u300d\uff0c\u6df1\u5ea6\u6848\u4f8b\u56de\u7b54\u300c\u8fd9\u4e00\u6b21\u5230\u5e95\u600e\u4e48\u67e5\u51fa\u6765\u7684\u300d\u3002\n\n## \u4e8c\u3001\u6848\u4f8b\u7d22\u5f15\n\n| # | \u75c7\u72b6 | \u76ee\u5f55 | \u5de5\u5177\u7ec4\u5408 | \u5173\u952e\u8bc1\u636e |\n|---|---|---|---|---|\n| 01 | \u5217\u8868\u6ed1\u52a8\u5361\u987f\u3001\u6389\u5e27 | [\u5217\u8868\u6ed1\u52a8\u5361\u987f](01_scroll_jank/\u5217\u8868\u6ed1\u52a8\u5361\u987f\u6df1\u5ea6\u6848\u4f8b.html) | Perfetto + gfxinfo + WinScope | \u4e3b\u7ebf\u7a0b `onBindViewHolder` \u957f\u8017\u65f6\u3001RenderThread \u6392\u961f |\n| 02 | \u754c\u9762\u5207\u6362/\u8f6c\u573a\u4e0d\u6d41\u7545\u3001\u52a8\u753b\u88ab\u6253\u65ad | [\u754c\u9762\u5207\u6362\u4e0d\u6d41\u7545](02_transition_jank/\u754c\u9762\u5207\u6362\u4e0d\u6d41\u7545\u6df1\u5ea6\u6848\u4f8b.html) | WinScope Transition + Perfetto + ProtoLog | Transition \u72b6\u6001\u673a\u3001`mergeAnimation`\u3001buffer \u63d0\u4ea4\u5ef6\u8fdf |\n| 03 | \u542f\u52a8\u9ed1\u5c4f\u3001\u9996\u5e27\u6162 | [\u51b7\u542f\u52a8\u9ed1\u5c4f](03_black_screen/\u51b7\u542f\u52a8\u9ed1\u5c4f\u6df1\u5ea6\u6848\u4f8b.html) | Perfetto + dumpsys window/SF + logcat | startingWindow \u7f3a\u5931\u3001App \u9996\u6b21 draw \u5ef6\u8fdf |\n| 04 | \u82b1\u5c4f/\u7eff\u5c4f\u3001\u989c\u8272\u9519\u3001\u6761\u7eb9 | [\u89c6\u9891\u5c42\u7eff\u5c4f](04_green_screen/\u89c6\u9891\u5c42\u7eff\u5c4f\u6df1\u5ea6\u6848\u4f8b.html) | dumpsys SF + HWC \u65e5\u5fd7 + Perfetto | Layer format/dataspace\u3001HWC \u56de\u9000\u3001fence |\n| 05 | \u5c42\u7ea7\u9519\u4e71\u3001\u5730\u56fe\u76d6\u72b6\u6001\u680f\u3001\u70b9\u51fb\u9519\u7a97\u53e3 | [\u8f66\u8f7d\u684c\u9762\u5c42\u7ea7\u9519\u4e71](05_layer_misorder/\u8f66\u8f7d\u684c\u9762\u5c42\u7ea7\u9519\u4e71\u6df1\u5ea6\u6848\u4f8b.html) | WinScope Layer + SF dump + dumpsys window/input | `setLayer` \u8d8a\u754c\u3001touchable region \u5168\u5c4f |\n| 06 | ANR\u3001\u4e3b\u7ebf\u7a0b\u9501\u7b49\u5f85 | [ANR\u4e3b\u7ebf\u7a0b\u9501\u7b49\u5f85](06_ams_anr/ANR\u4e3b\u7ebf\u7a0b\u9501\u7b49\u5f85\u6df1\u5ea6\u6848\u4f8b.html) | `/data/anr` + dumpsys activity + Perfetto | \u4e3b\u7ebf\u7a0b\u9501\u3001Binder \u7b49\u5f85\u3001`am_anr` |\n| 07 | \u8986\u76d6\u5b89\u88c5\u5931\u8d25\u3001\u7b7e\u540d/\u7248\u672c/\u4f1a\u8bdd\u5f02\u5e38 | [\u5e94\u7528\u8986\u76d6\u5b89\u88c5\u5931\u8d25](07_pkm_install/\u5e94\u7528\u8986\u76d6\u5b89\u88c5\u5931\u8d25\u6df1\u5ea6\u6848\u4f8b.html) | dumpsys package + logcat + packages.xml | `INSTALL_FAILED_*`\u3001session \u72b6\u6001\u3001\u7b7e\u540d\u6bd4\u8f83 |\n| 08 | \u5f00\u673a\u5faa\u73af\u91cd\u542f\u3001system_server crash | [\u5f00\u673a\u670d\u52a1\u5d29\u6e83\u5faa\u73af](08_boot_loop/\u5f00\u673a\u670d\u52a1\u5d29\u6e83\u5faa\u73af\u6df1\u5ea6\u6848\u4f8b.html) | logcat -b all/crash + dmesg + bootstat | init.svc \u72b6\u6001\u3001FATAL \u6808\u3001zygote \u91cd\u542f |\n| 09 | \u89e6\u6478\u65e0\u54cd\u5e94\u3001\u70b9\u51fb\u65e0\u53cd\u5e94 | [\u89e6\u6478\u65e0\u54cd\u5e94](09_ims_touch/\u89e6\u6478\u65e0\u54cd\u5e94\u6df1\u5ea6\u6848\u4f8b.html) | dumpsys input + getevent + Perfetto | FocusedWindows/TouchStates\u3001Input ANR |\n| 10 | \u76f8\u673a\u6253\u5f00\u5931\u8d25\u3001\u5012\u8f66\u5f71\u50cf\u9ed1\u5c4f | [\u76f8\u673a\u6253\u5f00\u5931\u8d25](10_camera_open_fail/\u76f8\u673a\u6253\u5f00\u5931\u8d25\u6df1\u5ea6\u6848\u4f8b.html) | dumpsys media.camera + HAL \u65e5\u5fd7 + Perfetto | `ERROR_CAMERA_IN_USE`\u3001session/stream \u914d\u7f6e |\n\n> \u6240\u6709\u6848\u4f8b\u5747\u4e3a\u300c\u6559\u5b66\u6a21\u62df\u300d\uff1a\u6570\u503c/\u65e5\u5fd7\u4e3a\u6784\u9020\uff0c\u547d\u4ee4\u3001\u5b57\u6bb5\u3001\u6e90\u7801\u8def\u5f84\u771f\u5b9e\u3002\u6bcf\u4e2a\u6848\u4f8b\u90fd\u542b WinScope/Perfetto/dumpsys \u8bc1\u636e\u94fe\u4e0e ASCII \u65f6\u95f4\u7ebf\u3002\n\n## \u4e09\u3001\u4ece\u75c7\u72b6\u9009\u6848\u4f8b\n\n| \u4f60\u770b\u5230\u7684\u73b0\u8c61 | \u5148\u770b\u54ea\u4e2a\u6848\u4f8b | \u7b2c\u4e00\u5200 |\n|---|---|---|\n| \u6ed1\u52a8\u5217\u8868\u4e00\u5361\u4e00\u5361 | 01 \u6ed1\u52a8\u5361\u987f | `dumpsys gfxinfo <pkg> framestats` \u627e\u8d85 16.6ms \u7684\u5e27 |\n| \u70b9\u5f00\u65b0\u9875\u9762\u5361\u4e00\u4e0b/\u95ea\u4e00\u4e0b | 02 \u8f6c\u573a | WinScope \u770b Transition \u662f\u5426\u88ab\u6253\u65ad\u3001\u662f\u5426 `mergeAnimation` |\n| \u70b9\u56fe\u6807\u540e\u9ed1\u5c4f 1s \u624d\u51fa\u753b\u9762 | 03 \u9ed1\u5c4f | `dumpsys window` \u770b\u6709\u6ca1\u6709 startingWindow\uff1bPerfetto \u770b\u9996\u5e27 |\n| \u89c6\u9891/\u76f8\u673a\u9884\u89c8\u7eff\u5c4f\u3001\u6761\u7eb9 | 04 \u82b1\u5c4f | `dumpsys SurfaceFlinger` \u770b Layer format/dataspace |\n| \u5f39\u7a97\u88ab\u76d6\u3001\u72b6\u6001\u680f\u88ab\u76d6\u3001\u70b9\u9519\u7a97\u53e3 | 05 \u5c42\u7ea7 | SF layer \u503c + `dumpsys window` touchable region |\n\n## \u56db\u3001\u901a\u7528\u53d6\u8bc1\u547d\u4ee4\n\n```bash\n# \u7ed3\u6784\uff1a\u7a97\u53e3 + Layer + \u8f93\u5165\nadb shell dumpsys window windows > /sdcard/wm.txt\nadb shell dumpsys SurfaceFlinger --list > /sdcard/sf_list.txt\nadb shell dumpsys SurfaceFlinger > /sdcard/sf.txt\nadb shell dumpsys input > /sdcard/input.txt\n\n# \u65f6\u95f4\uff1aWinScope + Perfetto\nadb shell wm tracing start\n# \u590d\u73b0\nadb shell wm tracing stop\nadb pull /data/misc/wmtrace/wm_trace.winscope\nadb shell perfetto -o /data/misc/perfetto-traces/case.pftrace -t 8s \\\n  -s gfx sched freq idle wm view binder_driver\nadb pull /data/misc/perfetto-traces/case.pftrace\n\n# \u65e5\u5fd7\uff1aProtoLog + logcat\nadb shell wm logging start\nadb shell wm logging enable-text WM_DEBUG_WINDOW_MOVEMENT WM_DEBUG_ADD_REMOVE\n# \u590d\u73b0\nadb shell wm logging stop\nadb pull /data/misc/wmtrace/wm_log.winscope\nadb logcat -d -v threadtime > /sdcard/logcat.txt\n```\n\n## \u4e94\u3001\u6bcf\u4e2a\u6df1\u5ea6\u6848\u4f8b\u7684\u56fa\u5b9a\u7ed3\u6784\n\n1. **\u80cc\u666f\u4e0e\u73b0\u8c61**\uff1a\u73af\u5883\u3001\u590d\u73b0\u6b65\u9aa4\u3001\u5f71\u54cd\u9762\u3001\u5148\u7ed9\u7ed3\u8bba\u3002\n2. **\u8bc1\u636e\u91c7\u96c6**\uff1a\u547d\u4ee4\u3001\u65f6\u95f4\u5bf9\u9f50\u3001\u5de5\u5177\u5206\u5de5\u3002\n3. **WinScope \u89e3\u6790**\uff1aLayer \u6811\u3001Transaction \u65f6\u95f4\u7ebf\u3001\u5173\u952e\u53d1\u73b0\u3002\n4. **Systrace/Perfetto \u89e3\u6790**\uff1a\u8f68\u9053\u3001\u5207\u7247\u3001SQL\u3001\u7ed3\u8bba\u3002\n5. **dumpsys/\u65e5\u5fd7\u89e3\u6790**\uff1a\u5b57\u6bb5\u542b\u4e49\u3001\u9519\u8bef\u7801\u3001\u7f3a\u5931\u8bc1\u636e\u3002\n6. **\u5047\u8bbe\u4e0e\u6839\u56e0**\uff1aH1-H4\u3001\u9a8c\u8bc1\u77e9\u9635\u3001\u6839\u56e0\u94fe\u3001\u4e3a\u4ec0\u4e48\u5176\u4ed6\u4fee\u6cd5\u4e0d\u591f\u3002\n7. **\u4fee\u590d\u4e0e\u9a8c\u8bc1**\uff1a\u4ee3\u7801/\u8865\u4e01\u3001\u524d\u540e\u5bf9\u6bd4\u3001\u56de\u5f52\u6e05\u5355\u3002\n8. **\u590d\u76d8\u4e0e\u95ee\u7b54**\uff1a\u8bef\u5224\u3001\u9884\u9632\u6e05\u5355\u3001\u540c\u7c7b\u6392\u67e5\u8868\u300110 \u95ee\u3002\n\n## \u516d\u3001\u4f7f\u7528\u5efa\u8bae\n\n1. **\u5148\u81ea\u5df1\u505a\u4e00\u904d**\uff1a\u53ea\u770b\u300c\u73b0\u8c61\u300d\u548c\u8bc1\u636e\uff0c\u5148\u5199\u4f60\u7684\u5047\u8bbe\uff0c\u518d\u770b\u6839\u56e0\u3002\n2. **\u5bf9\u9f50\u65f6\u95f4**\uff1aPerfetto \u7684\u5207\u7247\u65f6\u95f4\u8981\u80fd\u5728 WinScope Transaction \u91cc\u627e\u5230\u540c\u4e00\u65f6\u523b\u3002\n3. **\u63a5\u53d7\u300c\u6ca1\u6709\u5f02\u5e38\u300d\u7684\u8bc1\u636e**\uff1a\u4f8b\u5982\u5c42\u7ea7\u6848\u4f8b\u91cc Perfetto \u6ca1\u6709\u6389\u5e27\uff0c\u8fd9\u672c\u8eab\u5c31\u662f\u7ed3\u8bba\u2014\u2014\u95ee\u9898\u4e0d\u5728\u6027\u80fd\u3002\n4. **\u4fee\u5b8c\u590d\u6293**\uff1a\u540c\u4e00\u547d\u4ee4\u3001\u540c\u4e00\u573a\u666f\uff0c\u5bf9\u6bd4 before/after\uff0c\u800c\u4e0d\u662f\u53ea\u770b\u300c\u611f\u89c9\u597d\u4e86\u300d\u3002\n\n## \u4e03\u3001\u6848\u4f8b\u76ee\u5f55\u7ed3\u6784\n\n```text\n06_deep_cases/\n\u251c\u2500\u2500 README.md                         \u672c\u7d22\u5f15\n\u251c\u2500\u2500 01_scroll_jank/                   \u5217\u8868\u6ed1\u52a8\u5361\u987f\n\u251c\u2500\u2500 02_transition_jank/               \u754c\u9762\u5207\u6362/\u52a8\u753b\u6253\u65ad\n\u251c\u2500\u2500 03_black_screen/                  \u542f\u52a8\u9ed1\u5c4f/\u9996\u5e27\u6162\n\u251c\u2500\u2500 04_green_screen/                  \u82b1\u5c4f/\u7eff\u5c4f/\u989c\u8272\u9519\n\u2514\u2500\u2500 05_layer_misorder/                \u5c42\u7ea7\u9519\u4e71/\u70b9\u51fb\u9519\u7a97\u53e3\n```\n\n## \u516b\u3001\u5e38\u7528\u672f\u8bed\u901f\u67e5\n\n| \u672f\u8bed | \u4e00\u53e5\u8bdd\u89e3\u91ca | \u672c\u76ee\u5f55\u54ea\u91cc\u7528\u5230 |\n|---|---|---|\n| jank | \u4e00\u5e27\u8d85\u8fc7\u5e27\u9884\u7b97\uff0860Hz \u4e3a 16.6ms\uff09 | 01\u300102 |\n| FrameTimeline | \u7cfb\u7edf\u7ed9\u51fa\u7684\u6bcf\u5e27\u8d77\u6b62\u4e0e jank \u7c7b\u578b | 01\u300102 |\n| Transaction | SurfaceControl \u7684\u5c5e\u6027/\u5c42\u7ea7/\u7236\u5b50\u53d8\u66f4\u6279\u6b21 | 02\u300105 |\n| Transition | \u7a97\u53e3/Activity \u5207\u6362\u7684\u52a8\u753b\u4e0e\u72b6\u6001\u673a | 02 |\n| dataspace | buffer \u7684\u989c\u8272\u7a7a\u95f4/\u4f20\u8f93\u7279\u6027 | 04 |\n| touchable region | \u7a97\u53e3\u53ef\u63a5\u6536\u89e6\u6478\u7684\u533a\u57df | 05 |\n| trusted overlay | \u7cfb\u7edf\u53d7\u4fe1\u6d6e\u5c42\uff0c\u53d7\u7cfb\u7edf\u7a97\u53e3\u5c42\u7ea7\u7ea6\u675f | 05 |\n\n## \u4e5d\u3001\u8fb9\u754c\n\n- \u672c\u76ee\u5f55\u4e0d\u66ff\u4ee3\u771f\u5b9e\u8bbe\u5907\u65e5\u5fd7\uff1b\u6a21\u62df\u6570\u636e\u7684\u6570\u503c\u4e0d\u80fd\u4f5c\u4e3a\u6027\u80fd\u627f\u8bfa\u3002\n- \u5382\u5546\u79c1\u6709 trace tag\u3001HWC \u65e5\u5fd7\u3001dumpsys \u5b57\u6bb5\u53ef\u80fd\u968f\u9879\u76ee\u4e0d\u540c\uff0c\u9700\u6309\u5b9e\u9645\u8bbe\u5907\u786e\u8ba4\u3002\n- \u65b0\u7248 Android \u7684 Transition/\u5de5\u5177\u5dee\u5f02\u89c1\u5404\u4f53\u7cfb `*_version_diff`\uff0c\u672c\u76ee\u5f55\u4ee5 Android 13 \u4e3a\u4e3b\u3002\n- \u6848\u4f8b\u91cc\u7684\u4fee\u590d\u4ee3\u7801\u662f\u300c\u6700\u5c0f\u793a\u610f\u300d\uff0c\u91cf\u4ea7\u8981\u8865\u5f02\u5e38\u5904\u7406\u3001\u7ebf\u7a0b\u5b89\u5168\u3001\u8d44\u6e90\u91ca\u653e\u4e0e\u7070\u5ea6\u5f00\u5173\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>
