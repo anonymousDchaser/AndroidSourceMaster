@@ -1,5 +1,7 @@
 # SurfaceFlinger 定制实战 Demo 库（可照抄落地）
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 本目录是 `sf/07_customization`（深度定制 Top10）与 `sf/08_practice`（四个实战）的**可执行配套**——每个 demo 给出**完整可照抄的代码 + 编译集成步骤 + 验证命令**，照着做即可落地。
 >
 > 源码基线：Android 13 / TP1A。所有代码基于本基线真实 API（已核实文件与行号）；厂商私有源码请按方法名对齐。

@@ -1,7 +1,9 @@
 # WMS 全功能学习导航总览
 
+> 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
+
 > 本索引是 `android-source-analyzer` 在源码根目录 上对 **WindowManagerService（WMS）** 全功能拆解的**总入口**。
-> 共 13 个专题（12 功能专题 + 1 定制实战），每个专题遵循与 AMS/SF 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
+> 共 15 个专题（12 功能专题 + 1 定制实战 + 1 故障树 + 1 版本演进），每个专题遵循与 AMS/SF 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
 >
 > WMS 属于窗口/图形类系统服务，图示密度按 `_SPEC.md` 一.5 执行（高于普通专题）。
 >
@@ -66,6 +68,8 @@ graph TD
 | 11 | 全局锁与稳定性 | 一把大锁的粒度、ANR 与诊断 | `wm/WindowManagerGlobalLock.java`、`ActivityTaskManagerService.java`、`InputManagerCallback.java`、`SystemServer.java` | 锁内快照、draw lock 超时、dumpsys（WMS 行 557/1233/6941） | [MD](11_lock_stability/全局锁与窗口稳定性.md) / [HTML](11_lock_stability/全局锁与窗口稳定性.html) |
 | 12 | 投屏与安全 | 虚拟屏归属、FLAG_SECURE 与防截屏 | `core/java/android/media/projection/MediaProjection.java`、`Display.java`、`WindowManager.java`、`WindowSurfaceController.java` | 同名不同值的 FLAG_SECURE、跨 Display 三道闸（WindowManager 行 1876，Display 行 214） | [MD](12_casting_security/投屏虚拟显示与窗口安全.md) / [HTML](12_casting_security/投屏虚拟显示与窗口安全.html) |
 | 13 | WMS 深度定制实战 | 厂商级定制 Top10：水印/置顶/分屏/多屏/系统栏/动画/触摸/高刷/拖放/安全 | `WindowManagerService.java`、`PhoneWindowManager.java`、`InputMonitor.java`、`AppTransitionController.java` 等 | 六个面向的 hook 点地图 + 10 个可照抄 Demo | [MD](13_customization/WindowManagerService深度定制实战.md) / [HTML](13_customization/WindowManagerService深度定制实战.html) |
+| 14 | WMS 故障树与排障手册 | 黑屏/白屏、addWindow 失败、层级/焦点、Surface 生命周期、多屏、动画、系统窗口、全局锁死锁 | `WindowManagerService.java`、`RootWindowContainer.java`、`WindowState.java`、`DisplayContent.java`、`InputDispatcher.cpp` | 窗口树+SF Layer+输入三快照 + dumpsys 速查 | [MD](14_troubleshooting/WMS故障树与排障手册.md) / [HTML](14_troubleshooting/WMS故障树与排障手册.html) |
+| 15 | WMS 版本演进与 Android 14-16 差异 | Activity Embedding、桌面窗口化、edge-to-edge、多屏/虚拟屏、投屏安全的变化 | `WindowManagerShell/desktopmode/`、`WindowInfosListener`、`DisplayWindowPolicyController`、`PhoneWindow` | 14/15/16 变化 + 迁移影响 + 路径索引 | [MD](15_version_diff/WMS版本演进与Android14-16差异.md) / [HTML](15_version_diff/WMS版本演进与Android14-16差异.html) |
 
 ## 四、Demo 专区（可照抄落地）
 
@@ -84,6 +88,10 @@ graph TD
 | [08 性能与高刷联动](demos/08_perf_refresh/窗口性能与高刷联动Demo.md) | draw lock + 系统层全局帧率策略 | ✅ 完整 |
 | [09 跨屏拖拽](demos/09_cross_display_drag/跨屏拖拽Demo.md) | DragState InputInterceptor 跨 Display | ✅ 完整 |
 | [10 窗口安全与防截屏](demos/10_security/窗口安全与防截屏Demo.md) | FLAG_SECURE 双值辨析 + 系统层策略 | ✅ 完整 |
+
+## 故障树与排障专区
+
+[WMS 故障树与排障手册](14_troubleshooting/WMS故障树与排障手册.md)：用「窗口树 + SurfaceFlinger Layer + 输入窗口」三份快照交叉定位黑屏、白屏、层级/焦点错乱、Surface 生命周期、多屏/投屏、动画与 `mGlobalLock` 死锁，附 `dumpsys window` 字段速查。
 
 ## 源码陪读专区（独立读码路线）
 
@@ -133,6 +141,7 @@ android-source-analysis/
 └── wms/
     ├── 01_launch/ ... 12_casting_security/   # 12 个功能专题
     ├── 13_customization/                     # 定制 Top10
+    ├── 14_troubleshooting/                   # 故障树与排障
     ├── demos/                                # 10 个可照抄 Demo
     └── README.md                             # 本导航
 ```

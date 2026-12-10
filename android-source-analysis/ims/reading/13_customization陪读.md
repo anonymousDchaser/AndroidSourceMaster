@@ -1,5 +1,7 @@
 # InputManagerService 深度定制 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/13_customization/InputManagerService深度定制实战.md`](../13_customization/InputManagerService深度定制实战.md)（十个职责面、Top10 案例、风险清单都在专题里；本文按「**先读 hook 点表格 → 再读一个完整案例 → 再对照 demo 代码 → 最后写自己的补丁**」四步带你落地）
 > **前置知识**：读过本系列 [`01_launch陪读.md`](01_launch陪读.md)~[`10_latency_perf陪读.md`](10_latency_perf陪读.md) 中至少 01/03/04；知道事件流 `InputReader → UnwantedInteractionBlocker → InputClassifier → InputDispatcher`；会看 `dumpsys input`；不要求写过 Native 代码。
 > **预计时长**：3-3.5 小时（Step 1 约 50 分钟，Step 2 约 45 分钟，Step 3 约 40 分钟，Step 4 约 60 分钟）。
@@ -226,3 +228,7 @@ adb logcat -s InputDispatcher:* InputReader:* InputManagerService:*
 - 第 6 章「边界说明」——确认哪些环节不要碰（分发锁内回调、JNI 高频开销、内核驱动）。
 - 第 8 章 8.2「定制十大坑」与 8.4「面试/汇报加分思路」——把本文 Stage 4 的六步法与之对齐。
 - 配套 Demo：从 [`../demos/README.md`](../demos/README.md) 进入，按案例编号逐个对照。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

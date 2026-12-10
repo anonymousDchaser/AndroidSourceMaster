@@ -1,5 +1,7 @@
 # WindowState 与窗口层级树（功能 03）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（厂商定制基线）
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/wm/WindowContainer.java`
@@ -693,3 +695,7 @@ adb logcat -d | grep -iE "DisplayArea|checkChild|WindowContainer"
 - 转场动画驱动 requested 态：`wms/05_animation`。
 - 输入焦点与窗口层级：`wms/06_input_focus`。
 - 图层属性提交与 SF 合成：`sf/02_display_pipeline`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

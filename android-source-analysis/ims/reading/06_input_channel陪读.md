@@ -1,5 +1,7 @@
 # InputChannel 跨进程通道 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/06_input_channel/InputChannel跨进程通道.md`](../06_input_channel/InputChannel跨进程通道.md)（socketpair 原理、面试答案、模块关系在专题；本文只给读码路线与自测问题）
 > **前置知识**：读过 [`05_focus_target陪读.md`](05_focus_target陪读.md)，知道 `InputDispatcher` 选完目标后拿到的是 `InputTarget`；知道 `Parcel` 能传 Binder 与文件描述符；知道 `Looper::addFd` 的基本用法。不需要先懂 `InputTransport` 的消息结构。
 > **预计时长**：2.5 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 30 分钟，Stage 5 约 25 分钟，Stage 6 约 35 分钟）。
@@ -236,3 +238,7 @@ adb shell atrace input --time=5                    # startDispatchCycleLocked �
 - 第 2.6-2.7 节——对照 Stage 6；`sendFinishedSignal` 的实现行号补上 1268。
 - 第 4 章 Q2/Q3/Q4——用 Stage 3-5 的行号复述，尤其 Q2 的「5508 vs 5542」。
 - 第 8.1 节易错点——与本文卡点 1-6 完全对应，可当复习清单。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Camera HAL Provider 接入 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">Camera</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Camera HAL Provider \u63a5\u5165 \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [Camera](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`camera/04_camera_hal/CameraHAL3\u4e0eProvider\u63a5\u5165.md`](../../04_camera_hal/CameraHAL3\u4e0eProvider\u63a5\u5165.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u4e86\u89e3 HIDL/AIDL \u670d\u52a1\u6ce8\u518c\u4e0e `ServiceManager` \u7684\u57fa\u672c\u7528\u6cd5\uff1b\u77e5\u9053 `camera3_device_t` \u662f HAL \u4fa7\u7684\u8bbe\u5907\u7ed3\u6784\uff1b\u8bfb\u8fc7\u300cCameraService \u8fde\u63a5\u966a\u8bfb\u300d\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2.5 \u5c0f\u65f6\uff08Stage 1-3 \u5404 30 \u5206\u949f\uff0cStage 4 \u7ea6 40 \u5206\u949f\uff0cStage 5 \u7ea6 20 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u884c\u53f7\u5747\u5b9e\u6d4b\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u4f4d\u7f6e | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| Provider \u56de\u8c03\u6ce8\u518c | `provider/2.4/ICameraProvider.hal` | 80 |\n| \u5382\u5546 tag | \u540c\u4e0a | 99 |\n| \u76f8\u673a\u5217\u8868 | \u540c\u4e0a | 121 |\n| \u8bbe\u5907\u63a5\u53e3 V1.x / V3.x | \u540c\u4e0a | 184 / 187 |\n| \u76f8\u673a\u72b6\u6001\u56de\u8c03 | `provider/2.4/ICameraProviderCallback.hal` | 47 |\n| \u624b\u7535\u7b52\u56de\u8c03 | \u540c\u4e0a | 65 |\n| \u8bbe\u5907\u9759\u6001\u80fd\u529b | `device/3.2/ICameraDevice.hal` | 82 |\n| \u6253\u5f00\u8bbe\u5907 | \u540c\u4e0a | 175 |\n| \u624b\u7535\u7b52 | \u540c\u4e0a | 142 |\n| \u914d\u7f6e\u6d41 | `device/3.2/ICameraDeviceSession.hal` | 167 |\n| \u4e0b\u53d1\u8bf7\u6c42 | \u540c\u4e0a | 245 |\n| \u7ed3\u679c\u56de\u8c03 | `device/3.2/ICameraDeviceCallback.hal` | 36 |\n| 3.7 \u914d\u7f6e\u6d41 | `device/3.7/ICameraDeviceSession.hal` | 85 |\n| 3.7 \u4e0b\u53d1\u8bf7\u6c42 | \u540c\u4e0a | 122 |\n| 2.6 \u5e76\u53d1\u7ec4\u5408 | `provider/2.6/ICameraProvider.hal` | 101 / 149 |\n| MTK service \u4e3b\u51fd\u6570 | `mtkcam3/main/hal/service/service.cpp` | 90 |\n| MTK \u6ce8\u518c HIDL Provider | \u540c\u4e0a | 130 |\n| MTK `getCameraIdList` | `mtkcam3/.../provider/2.6/HidlCameraProvider.cpp` | 365 |\n| MTK \u8bbe\u5907\u63a5\u53e3 | \u540c\u4e0a | 400 / 438 |\n| MTK \u914d\u7f6e\u6d41 3.5 / 3.6 | `mtkcam3/.../device/3.x/HidlCameraDeviceSession.cpp` | 333 / 374 |\n| MTK \u4e0b\u53d1\u8bf7\u6c42 | \u540c\u4e0a | 444 |\n| MTK flush / close | \u540c\u4e0a | 618 / 639 |\n| AIDL Provider \u63a5\u53e3 | `provider/aidl/.../ICameraProvider.aidl` | 34 |\n| AIDL \u8bbe\u5907\u6253\u5f00 | `device/aidl/.../ICameraDevice.aidl` | 187 |\n| AIDL \u7ed3\u679c\u56de\u8c03 | `device/aidl/.../ICameraDeviceCallback.aidl` | 151 |\n\n---\n\n## Stage 1\uff1aProvider \u53ea\u505a\u4e09\u4ef6\u4e8b\n\n**\u6253\u5f00**\uff1a`hardware/interfaces/camera/provider/2.4/ICameraProvider.hal` \u884c **80 / 99 / 121 / 184 / 187**\uff1b`hardware/interfaces/camera/provider/2.6/ICameraProvider.hal` \u884c **101 / 149**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1aProvider \u7684 `getCameraIdList` \u8fd4\u56de\u7684\u5b57\u7b26\u4e32\u662f\u4ec0\u4e48\u683c\u5f0f\uff1f`getCameraDeviceInterface_V3_x` \u4e0e `_V1_x` \u4e3a\u4ec0\u4e48\u5206\u5f00\uff1f2.6 \u65b0\u589e\u7684\u4e24\u4e2a\u65b9\u6cd5\u89e3\u51b3\u4ec0\u4e48\u95ee\u9898\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `setCallback`\uff08\u884c 80\uff09\u5728 cameraserver \u542f\u52a8\u65f6\u8c03\u7528\u4e00\u6b21\uff0c\u4e4b\u540e provider \u7528 callback \u4e0a\u62a5\u8bbe\u5907\u63d2\u62d4\u4e0e\u624b\u7535\u7b52\u72b6\u6001\u3002\n2. `getVendorTags`\uff08\u884c 99\uff09\u8ba9 HAL \u6ce8\u518c\u5382\u5546\u81ea\u5b9a\u4e49 metadata tag\uff1b\u6846\u67b6\u5728 `setUpVendorTags` \u65f6\u6536\u96c6\u3002\n3. `getCameraIdList`\uff08\u884c 121\uff09\u8fd4\u56de\u8bbe\u5907\u540d\u5217\u8868\uff0c\u8bbe\u5907\u540d\u540c\u65f6\u7528\u4e8e `getCameraDeviceInterface` \u4e0e\u670d\u52a1\u540d\u3002\n4. `getCameraDeviceInterface_V1_x`\uff08\u884c 184\uff09\u4e0e `_V3_x`\uff08\u884c 187\uff09\u5206\u522b\u8fd4\u56de API1 \u4e0e API2/3 \u7684\u8bbe\u5907\u4ee3\u7406\uff1b\u65b0 HAL \u53ea\u5b9e\u73b0 V3_x\u3002\n5. 2.6 \u7684 `getConcurrentStreamingCameraIds`\uff08\u884c 101\uff09\u4e0e `isConcurrentStreamCombinationSupported`\uff08\u884c 149\uff09\u7528\u4e8e\u591a\u6444\u5e76\u53d1\u80fd\u529b\u67e5\u8be2\uff0c\u6846\u67b6\u636e\u6b64\u51b3\u5b9a\u80fd\u5426\u540c\u65f6\u5f00\u591a\u9897\u76f8\u673a\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 provider \u4e0d\u76f4\u63a5\u8fd4\u56de\u76f8\u673a\u80fd\u529b\uff0c\u800c\u662f\u8fd4\u56de\u4e00\u4e2a\u300c\u8bbe\u5907\u63a5\u53e3\u300d\u8ba9\u6846\u67b6\u518d\u67e5\uff1f\n- \u8bbe\u5907\u540d\u91cc\u5e26\u7248\u672c\u53f7\u7684\u597d\u5904\u662f\u4ec0\u4e48\uff1f\n\n---\n\n## Stage 2\uff1aDevice \u63d0\u4f9b\u9759\u6001\u80fd\u529b\u4e0e\u6253\u5f00\u5165\u53e3\n\n**\u6253\u5f00**\uff1a`hardware/interfaces/camera/device/3.2/ICameraDevice.hal` \u884c **82 / 142 / 175**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`getCameraCharacteristics` \u8fd4\u56de\u7684 metadata \u5305\u542b\u54ea\u4e9b\u5173\u952e\u9879\uff1f`open` \u7684\u53c2\u6570\u4e3a\u4ec0\u4e48\u662f callback\uff1f`setTorchMode` \u4e3a\u4ec0\u4e48\u5728 device \u800c\u4e0d\u662f session\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `getCameraCharacteristics`\uff08\u884c 82\uff09\u8fd4\u56de\u9759\u6001 metadata\uff1a\u955c\u5934\u671d\u5411\u3001\u4f20\u611f\u5668\u5c3a\u5bf8\u3001\u652f\u6301\u7684\u6d41\u914d\u7f6e\u3001\u80fd\u529b\u5217\u8868\u7b49\uff1b\u6846\u67b6\u628a\u5b83\u7f13\u5b58\u8fdb `CameraCharacteristics`\u3002\n2. `open(ICameraDeviceCallback callback)`\uff08\u884c 175\uff09\u8fd4\u56de `ICameraDeviceSession`\uff1bcallback \u662f\u540e\u7eed `processCaptureResult` \u4e0e `notify` \u7684\u901a\u9053\u3002\n3. `setTorchMode`\uff08\u884c 142\uff09\u5728\u8bbe\u5907\u672a\u6253\u5f00\u65f6\u4e5f\u80fd\u7528\uff0c\u6240\u4ee5\u653e\u5728 device \u63a5\u53e3\uff1b\u5b83\u4f1a\u89e6\u53d1 provider \u7684 `torchModeStatusChange` \u56de\u8c03\u3002\n4. \u8bbe\u5907\u6253\u5f00\u662f\u72ec\u5360\u7684\uff1a\u540c\u4e00\u65f6\u523b\u4e00\u4e2a device \u53ea\u80fd\u6709\u4e00\u4e2a session\uff08\u591a\u6444\u5e76\u53d1\u662f\u4e0d\u540c device\uff09\u3002\n5. \u6253\u5f00\u5931\u8d25\u8981\u8fd4\u56de\u660e\u786e\u72b6\u6001\u7801\uff0c\u6846\u67b6\u636e\u6b64\u7ed9 App `onError`\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 `getCameraCharacteristics` \u4e0d\u653e\u5728 provider \u4e0a\uff1f\n- \u8bbe\u5907\u5df2\u6253\u5f00\u65f6\u518d `open` \u4f1a\u53d1\u751f\u4ec0\u4e48\uff1f\n\n---\n\n## Stage 3\uff1aSession \u7684\u914d\u7f6e\u3001\u8bf7\u6c42\u4e0e\u7ed3\u679c\n\n**\u6253\u5f00**\uff1a`hardware/interfaces/camera/device/3.2/ICameraDeviceSession.hal` \u884c **167 / 245**\uff1b`hardware/interfaces/camera/device/3.2/ICameraDeviceCallback.hal` \u884c **36**\uff1b`hardware/interfaces/camera/device/3.7/ICameraDeviceSession.hal` \u884c **85 / 122**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`configureStreams` \u8fd4\u56de\u7684 `StreamConfiguration` \u91cc\u54ea\u4e9b\u5b57\u6bb5\u7531 HAL \u51b3\u5b9a\uff1f`processCaptureRequest` \u4e3a\u4ec0\u4e48\u8981\u6c42\u4e32\u884c\u8c03\u7528\uff1f\u7ed3\u679c\u53ef\u4ee5\u5206\u51e0\u6b21\u56de\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `configureStreams`\uff08\u884c 167\uff09\u8f93\u5165\u662f\u6846\u67b6\u671f\u671b\u7684\u6d41\u5217\u8868\uff0c\u8f93\u51fa\u662f HAL \u5b9e\u9645\u63a5\u53d7\u7684\u914d\u7f6e\u4e0e\u6bcf\u4e2a\u6d41\u7684 `maxBuffers`\uff1bHAL \u53ef\u4ee5\u62d2\u7edd\u4e0d\u652f\u6301\u7684\u7ec4\u5408\u3002\n2. `processCaptureRequest`\uff08\u884c 245\uff09\u6bcf\u6b21\u5e26\u4e00\u6279\u8bf7\u6c42\u4e0e\u8981\u79fb\u9664\u7684 buffer cache\uff1bHAL \u5fc5\u987b\u8fd4\u56de\u5904\u7406\u4e86\u591a\u5c11\u4e2a\u8bf7\u6c42\u3002\n3. \u7ed3\u679c\u901a\u8fc7 `ICameraDeviceCallback.processCaptureResult`\uff08\u884c 36\uff09\u56de\u4f20\uff1b\u5143\u6570\u636e\u4e0e buffer \u53ef\u4ee5\u5206\u591a\u6b21\uff0c\u6700\u540e\u4e00\u6b21\u5fc5\u987b\u5b8c\u6574\u3002\n4. `notify` \u8d1f\u8d23 shutter\u3001error\u3001buffer \u4e22\u5931\u7b49\u4e8b\u4ef6\uff1b\u5b83\u4e0e `processCaptureResult` \u662f\u4e24\u6761\u72ec\u7acb\u901a\u9053\u3002\n5. 3.7 \u7684 `configureStreams_3_7`\uff08\u884c 85\uff09\u4e0e `processCaptureRequest_3_7`\uff08\u884c 122\uff09\u5728 3.6 \u57fa\u7840\u4e0a\u589e\u52a0\u65b0\u80fd\u529b\uff1b\u6846\u67b6\u6309 HAL \u7248\u672c\u9009\u62e9\u8c03\u7528\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- HAL \u5728 `configureStreams` \u91cc\u628a `maxBuffers` \u8c03\u5c0f\uff0c\u6846\u67b6\u4f1a\u600e\u4e48\u5904\u7406\uff1f\n- \u4e3a\u4ec0\u4e48 `processCaptureRequest` \u4e0d\u80fd\u5e76\u53d1\u8c03\u7528\uff1f\n\n---\n\n## Stage 4\uff1a\u672c\u57fa\u7ebf\u5382\u5546\u5b9e\u73b0\u600e\u4e48\u63a5\n\n**\u6253\u5f00**\uff1a`vendor/mediatek/proprietary/hardware/mtkcam3/main/hal/service/service.cpp` \u884c **90 / 125 / 130**\uff1b`.../main/hal/entry/hidl/provider/2.6/HidlCameraProvider.cpp` \u884c **300 / 353 / 365 / 400 / 438**\uff1b`.../main/hal/entry/hidl/device/3.x/HidlCameraDeviceSession.cpp` \u884c **333 / 374 / 444 / 618 / 639**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1aservice \u8fdb\u7a0b\u542f\u52a8\u4e86\u54ea\u4e9b HAL\uff1f`HidlCameraProvider` \u5982\u4f55\u628a AOSP \u63a5\u53e3\u8f6c\u6210 MTK \u7684 `ICameraProvider`\uff1fsession \u7684 `configureStreams_3_5/3_6` \u4e3a\u4ec0\u4e48\u8981\u5206\u7248\u672c\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `service.cpp` \u884c 90 \u662f `main`\uff0c\u884c 101 \u7528 `/dev/vndbinder` \u521d\u59cb\u5316\uff0c\u884c 125 `configureRpcThreadpool(16, true)`\u3002\n2. \u884c 130 \u6ce8\u518c HIDL 2.6 `ICameraProvider`\uff0c\u5b9e\u4f8b\u540d `internal/0`\uff1b\u540c\u4e00\u8fdb\u7a0b\u8fd8\u6ce8\u518c\u4e86 `IAdvCamControl`\u3001`IISPModule`\u3001`IPostDevice` \u7b49\u5382\u5546 HAL\u3002\n3. `HidlCameraProvider::setCallback`\uff08\u884c 300\uff09\u3001`getVendorTags`\uff08\u884c 353\uff09\u3001`getCameraIdList`\uff08\u884c 365\uff09\u3001`getCameraDeviceInterface`\uff08\u884c 400\uff09\u662f AOSP \u5951\u7ea6\u7684\u843d\u70b9\uff1b`getCameraDeviceInterface_V3_x`\uff08\u884c 438\uff09\u8fd4\u56de `V3_2::ICameraDevice`\u3002\n4. `HidlCameraDeviceSession::configureStreams_3_5`\uff08\u884c 333\uff09\u4e0e `_3_6`\uff08\u884c 374\uff09\u5206\u522b\u5904\u7406\u4e0d\u540c\u7248\u672c\u7684\u6d41\u914d\u7f6e\uff1b`processCaptureRequest`\uff08\u884c 444\uff09\u628a HIDL \u8bf7\u6c42\u8f6c\u6210 MTK \u7684 `CaptureRequest`\u3002\n5. `flush`\uff08\u884c 618\uff09\u4e0e `close`\uff08\u884c 639\uff09\u8d1f\u8d23\u6536\u5c3e\uff1b`close` \u4e4b\u540e session \u4e0d\u53ef\u518d\u7528\u3002\n\n**\u672c\u57fa\u7ebf\u4e8b\u5b9e\uff08\u91cd\u8981\uff0c\u522b\u5199\u9519\uff09**\uff1a\n\n- \u8bbe\u5907 manifest\uff08`device/mediatek/vendor/common/project_manifest/manifest_cameraprovider.xml`\uff09**\u540c\u65f6\u58f0\u660e**\u4e86 AIDL `android.hardware.camera.provider` v1 `internal/0` \u4e0e HIDL 2.6 `internal/1`\u3002\n- \u4f46 mtkcam3 \u7684 `service.cpp` \u6ce8\u518c\u7684\u662f HIDL 2.6 `internal/0`\uff0c\u4e14\u5728 mtkcam3 \u4e0b\u6ca1\u6709\u627e\u5230 AIDL provider \u5b9e\u73b0\u3002manifest \u4e0e\u4ee3\u7801\u7684\u5b9e\u4f8b\u540d/\u683c\u5f0f\u5b58\u5728\u4e0d\u4e00\u81f4\uff0c**\u5b9e\u9645\u751f\u6548\u7684 provider \u5fc5\u987b\u4ee5\u8bbe\u5907\u4e0a\u7684 `lshal`\u3001`dumpsys media.camera` \u4e3a\u51c6**\uff0c\u4e0d\u8981\u53ea\u51ed manifest \u4e0b\u7ed3\u8bba\u3002\n- \u56e0\u6b64\u6587\u6863\u91cc\u7edf\u4e00\u5199\u300c\u672c\u57fa\u7ebf\u5382\u5546\u5b9e\u73b0\u662f HIDL 2.6\uff0cAIDL \u5951\u7ea6\u5728\u6e90\u7801\u6811\u4e2d\u5b58\u5728\uff0c\u662f\u5426\u542f\u7528\u770b\u8bbe\u5907 manifest \u4e0e\u5b9e\u9645\u670d\u52a1\u300d\uff0c\u907f\u514d\u628a\u300c\u6e90\u7801\u6709 AIDL\u300d\u8bef\u5199\u6210\u300c\u8fd0\u884c\u671f\u8d70 AIDL\u300d\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u5982\u679c\u8981\u628a\u4e00\u53f0 AVB \u6444\u50cf\u5934\u63a5\u8fdb\u6765\uff0cprovider \u9700\u8981\u6539\u54ea\u51e0\u4e2a\u65b9\u6cd5\uff1f\n- \u4e3a\u4ec0\u4e48 `getCameraDeviceInterface_V3_x` \u8fd4\u56de\u7684\u662f 3.2 \u8bbe\u5907\u800c\u4e0d\u662f 3.7\uff1f\n\n---\n\n## Stage 5\uff1aAIDL \u5951\u7ea6\u5bf9\u7167\uff08\u4e3a\u540e\u7eed\u8fc1\u79fb\u505a\u51c6\u5907\uff09\n\n**\u6253\u5f00**\uff1a`hardware/interfaces/camera/provider/aidl/android/hardware/camera/provider/ICameraProvider.aidl` \u884c **34**\uff1b`hardware/interfaces/camera/device/aidl/android/hardware/camera/device/ICameraDevice.aidl` \u884c **62 / 187 / 272**\uff1b`.../ICameraDeviceCallback.aidl` \u884c **69 / 151**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1aAIDL \u4e0e HIDL \u7684\u65b9\u6cd5\u540d\u662f\u5426\u4e00\u4e00\u5bf9\u5e94\uff1f`processCaptureResult` \u7684\u53c2\u6570\u4e3a\u4ec0\u4e48\u662f\u6570\u7ec4\uff1f\u8fc1\u79fb\u65f6\u6700\u5bb9\u6613\u6f0f\u7684\u662f\u4ec0\u4e48\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. AIDL `ICameraProvider`\uff08\u884c 34\uff09\u4e0e HIDL 2.4 \u7684 provider \u65b9\u6cd5\u57fa\u672c\u4e00\u4e00\u5bf9\u5e94\uff1b\u8bbe\u5907\u540d\u683c\u5f0f\u4e0e\u5b9e\u4f8b\u540d\u89c4\u5219\u5199\u5728\u6587\u4ef6\u5934\u6ce8\u91ca\u91cc\u3002\n2. AIDL `ICameraDevice.getCameraCharacteristics`\uff08\u884c 62\uff09\u3001`open`\uff08\u884c 187\uff09\u3001`setTorchMode`\uff08\u884c 272\uff09\u4e0e HIDL 3.2 \u5bf9\u5e94\u3002\n3. AIDL `ICameraDeviceCallback.notify`\uff08\u884c 69\uff09\u4e0e `processCaptureResult`\uff08\u884c 151\uff09\u5bf9\u5e94 HIDL \u7684\u540c\u540d\u65b9\u6cd5\uff1bAIDL \u7528\u5f3a\u7c7b\u578b\u6570\u7ec4\uff0cHIDL \u7528 `vec`\u3002\n4. \u8fc1\u79fb\u91cd\u70b9\uff1a`StreamBuffer`/`NativeHandle` \u7684\u5c01\u88c5\u3001fence \u4f20\u9012\u3001metadata \u7684 FMQ \u961f\u5217\u3001\u9519\u8bef\u7801\u6620\u5c04\u3002\n5. \u8fc1\u79fb\u540e\u4ecd\u8981\u4fdd\u8bc1 `getCameraIdList` \u7684\u8bbe\u5907\u540d\u4e0e manifest \u5b9e\u4f8b\u540d\u4e00\u81f4\uff0c\u5426\u5219\u6846\u67b6\u53d1\u73b0\u4e0d\u4e86\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- AIDL \u4e0e HIDL \u7684 `processCaptureResult` \u5728\u300c\u5206\u591a\u6b21\u56de\u7ed3\u679c\u300d\u7684\u8bed\u4e49\u4e0a\u662f\u5426\u4e00\u81f4\uff1f\n- \u8fc1\u79fb\u65f6\u4e3a\u4ec0\u4e48\u4e0d\u80fd\u53ea\u6539\u63a5\u53e3\u6587\u4ef6\uff0c\u8fd8\u8981\u6539 manifest \u4e0e init\uff1f\n\n**\u5361\u70b9\u6e05\u5355**\uff1a\n\n- \u4e0d\u8981\u628a manifest \u58f0\u660e\u5f53\u6210\u8fd0\u884c\u671f\u4e8b\u5b9e\uff1b\u672c\u57fa\u7ebf manifest \u540c\u65f6\u5199\u4e86 AIDL \u4e0e HIDL\uff0c\u5fc5\u987b\u7528 `lshal`/`dumpsys` \u786e\u8ba4\u3002\n- `getCameraDeviceInterface_V3_x` \u8fd4\u56de\u7684\u662f `V3_2::ICameraDevice`\uff0c\u4e0d\u662f 3.7\uff1b\u7248\u672c\u80fd\u529b\u901a\u8fc7 session \u7684 `_3_x` \u65b9\u6cd5\u6269\u5c55\u3002\n- MTK \u7684 `service.cpp` \u6ce8\u518c\u5b9e\u4f8b\u662f `internal/0`\uff0cmanifest \u5199\u7684\u662f `internal/1`\uff1b\u5199\u4f5c/\u6392\u67e5\u65f6\u4ee5\u8bbe\u5907\u5b9e\u9645\u670d\u52a1\u540d\u4e3a\u51c6\u3002\n- `processCaptureRequest` \u7684\u4e32\u884c\u8981\u6c42\u662f HAL \u5951\u7ea6\uff0c\u4e0d\u662f\u6846\u67b6\u7684\u4efb\u610f\u9650\u5236\u3002\n\n**\u901a\u5173\u6807\u51c6**\uff1a\n\n- \u80fd\u753b\u51fa\u300ccameraserver \u2192 Provider.getCameraIdList \u2192 getCameraDeviceInterface_V3_x \u2192 ICameraDevice.open \u2192 ICameraDeviceSession.configureStreams \u2192 processCaptureRequest \u2192 processCaptureResult\u300d\u5168\u94fe\u3002\n- \u80fd\u6307\u51fa provider/device/session/callback \u56db\u4e2a\u63a5\u53e3\u5404\u81ea\u7684\u804c\u8d23\u3002\n- \u80fd\u8bf4\u6e05\u672c\u57fa\u7ebf HIDL 2.6 \u4e0e AIDL \u5951\u7ea6\u7684\u5dee\u5f02\u4e0e\u6838\u5b9e\u65b9\u6cd5\u3002\n\n**\u56de\u5230\u4e13\u9898**\uff1a\u770b [`camera/04_camera_hal/CameraHAL3\u4e0eProvider\u63a5\u5165.md`](../../04_camera_hal/CameraHAL3\u4e0eProvider\u63a5\u5165.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\u4e0e\u300c2.5 \u65b0\u589e provider \u7684\u6539\u52a8\u6e05\u5355\u300d\uff1b\u518d\u770b [`camera/06_avb_hal/\u8f66\u8f7dAVB\u6444\u50cf\u5934\u63a5\u5165.md`](../../06_avb_hal/\u8f66\u8f7dAVB\u6444\u50cf\u5934\u63a5\u5165.html) \u5982\u4f55\u628a AVB \u5e27\u586b\u8fdb\u8fd9\u5957\u5951\u7ea6\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [Camera \u7248\u672c\u6f14\u8fdb](../../22_version_diff/Camera\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # 输入焦点与 InputMonitor · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/06_input_focus/输入焦点与InputMonitor.md`](../06_input_focus/输入焦点与InputMonitor.md)（输入链路原理、面试答案、模块关系在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `InputChannel` 是 App 与 `InputDispatcher` 的事件管道；知道 `SurfaceControl` 是 WMS 给 App 的图层句柄；理解「焦点窗口」在 WMS 里是 `DisplayContent.mCurrentFocus`。不需要读过 InputMonitor。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-5 各 40 分钟，Stage 6 约 30 分钟）。
@@ -210,3 +212,7 @@ adb shell dumpsys input | grep -i "TouchStates\|Windows"
 - 第 4 章 Q1/Q3/Q4/Q10——重点检验「WMS 与 IMS 分工」「异步原因」「焦点算法」「点击无反应定位」。
 - 第 6 章「边界说明」——确认 native `InputDispatcher` 的职责边界。
 - 第 8.3 节「版本差异」——对照本文卡点 7（Wrapper）。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

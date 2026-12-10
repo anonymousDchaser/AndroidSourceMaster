@@ -1,5 +1,7 @@
 # WindowManagerService 深度定制实战 Top 10（功能 13）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 定制）
 > 核心文件：
 > - `源码根目录\frameworks\base\services\core\java\com\android\server\wm\WindowManagerService.java`（`addWindow` 行 1480、`relayoutWindow` 行 2333、`updateFocusedWindowLocked` 行 6144）
@@ -670,3 +672,7 @@ adb shell getprop persist.sys.demo.watermark.enable
 - 动画与输入焦点：`wms/05`、`wms/06`。
 - 系统窗口与多屏安全：`wms/08`、`wms/10`、`wms/12`。
 - 显示侧联动与图层属性：`sf/01`~`sf/08`；高刷与防截屏的 SF 侧实现见 `sf/demos/08`、`sf/demos/10`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

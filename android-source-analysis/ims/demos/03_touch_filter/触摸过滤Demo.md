@@ -1,5 +1,7 @@
 # Demo 03：触摸过滤（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/` 输入子系统总链路 ｜ 相关：`ims/demos/01_global_monitor`、`ims/demos/02_key_remap`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**触摸过滤的难点不在「怎么丢」，而在「在哪一层才看得懂坐标」**。EventHub 只有 `type/code/value`，看不懂屏幕坐标；`TouchInputMapper` 在 `cookPointerData` 之后才把设备坐标换算成屏幕坐标；`InputDispatcher` 只看窗口 `touchableRegion`，而且「哪儿都不命中」时会把事件兜底投给第一个前台窗口。选错层，要么丢不掉，要么把整台设备的触摸一起丢了。
@@ -740,3 +742,7 @@ adb logcat -s ImsTouchFilter
 ---
 
 > **衔接**：触摸事件的全局观测见 `ims/demos/01_global_monitor`；把物理键映射成「一键退出清洁模式」见 `ims/demos/02_key_remap`；窗口命中之后的层级与焦点问题见 `wms/demos/02_focus_top`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # Demo 02：单应用专属 Surface 深度版（VirtualDisplay 通道独占 + 区域置顶）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 补丁）
 > 核心文件：`DisplayManager.java`、`DisplayManagerService.java`、`VirtualDisplayAdapter.java`、`SurfaceFlinger.cpp`、`CompositionEngine/src/Output.cpp`、`Layer.cpp`
 > 一句话：专属 Surface 有两条完全不同的路——**换层栈**（VirtualDisplay / own-content）和**换 Z 序**（专用 DisplayArea 置顶）；前者是内容隔离，后者只是排队靠前，不能混为一谈。
@@ -778,3 +780,7 @@ WMS 每次布局都会走 `WindowContainer.assignChildLayers`（行 2522-2543）
 ### Q5. 专属通道要不要开 secure？
 
 看内容。若通道里是 DRM 视频，必须 `VIRTUAL_DISPLAY_FLAG_SECURE`，否则解密后的帧可能落到非安全路径；若只是普通导航，开 secure 反而会让截图/录屏拿不到，影响调试与用户分享。这是产品与合规的取舍，不是纯技术选择。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

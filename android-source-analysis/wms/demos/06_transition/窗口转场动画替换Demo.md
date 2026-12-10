@@ -1,5 +1,7 @@
 # WMS Demo 06：窗口转场动画替换（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/06` ｜ 动画与渲染基础：`wms/08`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\AppTransition.java`、`AppTransitionController.java`、`SurfaceAnimationRunner.java`、`TransitionController.java`、`Transition.java`、`RemoteAnimationController.java`、`源码根目录\frameworks\base\libs\WindowManager\Shell\src\com\android\wm\shell\transition\Transitions.java`、`DefaultTransitionHandler.java`、`源码根目录\frameworks\base\core\java\android\view\RemoteAnimationAdapter.java`、`源码根目录\frameworks\base\core\java\android\window\TransitionInfo.java`
@@ -746,3 +748,7 @@ adb shell stop && adb shell start
 ---
 
 > **与其它文档的衔接**：多屏任务归属见 `wms/demos/04_multidisplay`；系统栏与 insets 见 `wms/demos/05_systembar`；Surface 动画执行与帧调度见 `wms/demos/08_perf_refresh`；Shell 转场的完整状态机见 SF/WM Shell 专题。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

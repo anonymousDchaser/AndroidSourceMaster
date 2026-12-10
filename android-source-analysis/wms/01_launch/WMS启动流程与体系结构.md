@@ -1,5 +1,7 @@
 # WMS 启动流程与体系结构（功能 01）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（厂商定制基线，非纯净 AOSP）
 > 核心文件：
 > - `frameworks/base/services/java/com/android/server/SystemServer.java`
@@ -698,3 +700,7 @@ adb shell settings get system KEY_WINDOW_SWITCH_INFO  # 定制埋点，行1817-1
 - 输入焦点与 InputChannel：`wms/06_input_focus`。
 - 图层属性提交与 SF 合成：`sf/02_display_pipeline`。
 - AMS 启动与 `Lifecycle` 对比：`ams/01_launch`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # AMS Demo 07：开机预加载（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 7 ｜ 机制基础：`ams/01` 启动流程、`ams/06` 进程启动
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`core/java/com/android/internal/os/ZygoteInit.java`、`services/core/java/com/android/server/pm/InitAppsHelper.java`、`pm/DexOptHelper.java`、`pm/PackageManagerService.java`、`services/java/com/android/server/SystemServer.java`、`core/java/android/app/ActivityThread.java`、`services/core/java/com/android/server/am/ActivityManagerService.java`、`core/java/android/app/ActivityManagerInternal.java`
@@ -798,3 +800,7 @@ adb logcat -s BootPreload   # 预期无任何输出
 ---
 
 > **与其它文档的衔接**：开机阶段分解见 `demos/01_boot_opt`；常驻与 maxAdj 见 `demos/05_process_keepalive`；后台启动限制见 `demos/02_bg_whitelist`；进程启动链路见 `ams/06`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

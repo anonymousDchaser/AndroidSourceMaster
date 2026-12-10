@@ -1,5 +1,7 @@
 # Demo 04：输入焦点策略（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/04_input_dispatcher`、`wms/` 焦点与层级 ｜ 前置：`wms/demos/02_focus_top`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`.../wm/DisplayContent.java`、`.../wm/InputMonitor.java`、`.../wm/WindowState.java`、`.../wm/WindowManagerService.java`、`.../wm/InputWindowHandleWrapper.java`、`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`.../FocusResolver.cpp`、`.../Connection.h`
@@ -745,3 +747,7 @@ adb push <原版>/services.jar /system/framework/ && adb reboot
 - 两者共用同一份窗口列表（`setInputWindows` 下发），但没有任何交叉引用。
 - 实测：开 `focus_native_log`，先 `input tap` 到窗口 A，再 `input keyevent`，`keyTarget` 与 `TouchStatesByDisplay` 会指向不同窗口。
 - **加分项**：`dispatchPointerDownOutsideFocus`（行 3239）只负责「点击后把焦点迁过去」，它本身不改触摸目标——触摸目标在这个 DOWN 事件里已经确定了。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

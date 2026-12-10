@@ -1,5 +1,7 @@
 # 多用户与显示策略 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/10_multiuser_display/多用户与显示策略.md`](../10_multiuser_display/多用户与显示策略.md)（用户坐标、加窗校验、显示策略的原理与面试答案在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 Android 多用户与 profile 的基本概念；知道 `session.mUid` 由 Binder 驱动提供、客户端无法伪造；读过 `DisplayContent` 是「一块屏的窗口容器」；知道 WMS 用 `mGlobalLock` 保护窗口树（不熟可先读 11 篇 Stage 1-2）。
 > **预计时长**：2.5-3 小时（Stage 1 约 25 分钟，Stage 2 约 40 分钟，Stage 3 约 40 分钟，Stage 4 约 25 分钟，Stage 5 约 35 分钟，Stage 6 约 20 分钟）。
@@ -207,3 +209,7 @@ adb logcat -s WindowManagerService | grep -iE "switchUser|setCurrentUser"
 - 第 3 章「执行流程」——用两张时序图复核调用顺序，注意前台/后台分支。
 - 第 4 章 Q1/Q2/Q3/Q5/Q7——检验能否用本文核实的行号作答。
 - 第 8 章 8.1 易错点——与本文卡点清单互相印证。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

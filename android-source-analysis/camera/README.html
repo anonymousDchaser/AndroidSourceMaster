@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Android Camera 体系深度分析（Android 13 / TP1A · MTK 定制分支） — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../README.html">总目录</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Android Camera \u4f53\u7cfb\u6df1\u5ea6\u5206\u6790\uff08Android 13 / TP1A \u00b7 MTK \u5b9a\u5236\u5206\u652f\uff09\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u4e00\u5957\u9762\u5411**\u8f66\u8f7d\u843d\u5730\u4e0e\u624b\u673a\u5f71\u50cf\u6269\u5c55**\u7684 Camera \u6e90\u7801\u5206\u6790\u5e93\uff1a\u4ece App \u5c42 Camera2 / CameraNDK\uff0c\u5230 cameraserver\u3001Camera HAL\uff0c\u518d\u5230\u8f66\u8f7d AVB \u4ee5\u592a\u7f51\u6444\u50cf\u5934\u63a5\u5165\u4e0e\u624b\u673a\u6c34\u5370/\u6ee4\u955c\u7ba1\u7ebf\uff0c\u5168\u90e8\u7ed9\u771f\u5b9e\u884c\u53f7\u3001\u53ef\u7167\u6284\u4ee3\u7801\u3001\u9a8c\u8bc1\u547d\u4ee4\u4e0e\u6392\u9519\u8868\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\uff0c\u8def\u5f84\u5747\u76f8\u5bf9 AOSP \u6839\u76ee\u5f55\u3002\u884c\u53f7\u7531\u57fa\u7ebf\u6e90\u7801\u5b9e\u6d4b `grep -n` / `sed -n` \u53d6\u5f97\u3002\n> \u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n## \u4e00\u3001\u8fd9\u4e2a\u4f53\u7cfb\u89e3\u51b3\u4ec0\u4e48\u95ee\u9898\n\nCamera \u662f\u8f66\u8f7d\u7cfb\u7edf\u91cc\u6700\u5bb9\u6613\u300c\u770b\u8d77\u6765\u80fd\u8dd1\u3001\u5b9e\u9645\u4e0a\u4e0d\u53ef\u4ea4\u4ed8\u300d\u7684\u6a21\u5757\uff1a\u9884\u89c8\u80fd\u51fa\u56fe\u4e0d\u4ee3\u8868\u9996\u5e27\u591f\u5feb\uff0c\u80fd\u62cd\u7167\u4e0d\u4ee3\u8868\u957f\u65f6\u95f4\u5f55\u50cf\u4e0d\u70ed\u964d\u9891\uff0c\u80fd\u540c\u65f6\u5f00\u4e24\u8def\u4e0d\u4ee3\u8868\u5e26\u5bbd\u548c buffer \u4e0d\u6253\u67b6\u3002\u672c\u4f53\u7cfb\u6309\u4e94\u6761\u7ebf\u5c55\u5f00\uff1a\n\n1. **\u63a5\u53e3\u7ebf**\uff1aApp \u5c42 Camera2\u3001CameraNDK\u3001HAL \u5c42 Provider \u4e09\u5957\u63a5\u53e3\u5404\u81ea\u80fd\u505a\u4ec0\u4e48\u3001\u4e0d\u80fd\u505a\u4ec0\u4e48\u3002\n2. **\u6570\u636e\u7ebf**\uff1a\u4e00\u5e27\u4ece sensor/AVB \u5230 HAL StreamBuffer\uff0c\u518d\u5230 CameraService\u3001BufferQueue\u3001App Surface \u7684\u5b8c\u6574\u8def\u5f84\u3002\n3. **\u6027\u80fd\u7ebf**\uff1aCPU \u5360\u7528\u3001\u9996\u5e27\u5ef6\u8fdf\u3001\u53cc\u8def\u5e76\u53d1\u3001\u957f\u65f6\u95f4\u8fd0\u884c\u7684\u6d4b\u91cf\u4e0e\u4f18\u5316\u65b9\u6cd5\u3002\n4. **\u8f66\u8f7d\u7ebf**\uff1a\u5012\u8f66\u5f71\u50cf\u3001DVR \u53cc\u8def\u3001\u591c\u89c6\u66dd\u5149\u3001\u8d44\u6e90\u4ef2\u88c1\uff0c\u4ee5\u53ca AVB \u4ee5\u592a\u7f51\u6444\u50cf\u5934\u7684 HAL/App \u4e24\u79cd\u63a5\u5165\u65b9\u6848\u3002\n5. **\u5f71\u50cf\u7ebf**\uff1a\u6c34\u5370\u3001\u6ee4\u955c\u3001\u7f8e\u989c\u3001HDR/\u591c\u666f\u7684\u843d\u70b9\u9009\u62e9\u4e0e\u6027\u80fd\u8fb9\u754c\uff0c\u8986\u76d6\u624b\u673a\u4e0e\u8f66\u673a\u5171\u7528\u7684\u540e\u5904\u7406\u7ba1\u7ebf\u3002\n\n## \u4e8c\u3001\u77e5\u8bc6\u4f53\u7cfb\u5730\u56fe\n\n```mermaid\ngraph LR\n    APP[\"App \u5c42 Camera2 \u6216 CameraNDK\"]\n    CS[\"cameraserver \u4e0e CameraService\"]\n    PM[\"CameraProviderManager\"]\n    HAL[\"Camera HAL Provider HIDL \u6216 AIDL\"]\n    DEV[\"\u9a71\u52a8\u4e0e ISP \u6216 AVB \u534f\u8bae\u6808\"]\n    APP --> CS --> PM --> HAL --> DEV\n    HAL -->|StreamBuffer \u4e0e fence| CS\n    CS -->|BufferQueue| APP\n```\n\n\u4e00\u53e5\u8bdd\u94fe\u8def\uff1a**App \u4e0b\u53d1 CaptureRequest \u2192 CameraService \u6821\u9a8c\u5e76\u8f6c\u6210 HAL \u8bf7\u6c42 \u2192 HAL \u586b StreamBuffer \u5e76\u56de CaptureResult \u2192 CameraService \u628a buffer \u8fd8\u7ed9 App \u7684 Surface/ImageReader**\u3002\n\n## \u4e09\u3001\u76ee\u5f55\u901f\u67e5\n\n| \u76ee\u5f55 | \u5185\u5bb9 | \u5165\u53e3 |\n|---|---|---|\n| `01_architecture/` | \u4e94\u5c42\u67b6\u6784\u3001cameraserver \u542f\u52a8\u3001\u76f8\u673a\u679a\u4e3e\u4e0e open \u94fe\u8def | [Camera\u7cfb\u7edf\u67b6\u6784\u4e0e\u542f\u52a8](01_architecture/Camera\u7cfb\u7edf\u67b6\u6784\u4e0e\u542f\u52a8.html) |\n| `02_camera2_app/` | App \u5c42 Camera2 \u5b8c\u6574\u63a5\u5165\uff1aopen\u3001session\u3001request\u3001ImageReader | [Camera2\u5e94\u7528\u5c42\u63a5\u5165](02_camera2_app/Camera2\u5e94\u7528\u5c42\u63a5\u5165.html) |\n| `03_camera_service/` | CameraService \u8fde\u63a5\u3001\u6743\u9650\u3001\u4ef2\u88c1\u3001ProviderManager | [CameraService\u4e0e\u76f8\u673a\u670d\u52a1](03_camera_service/CameraService\u4e0e\u76f8\u673a\u670d\u52a1.html) |\n| `04_camera_hal/` | HAL3 \u5951\u7ea6\u3001HIDL 2.6 \u4e0e AIDL\u3001\u5382\u5546 Provider \u63a5\u5165 | [CameraHAL3\u4e0eProvider\u63a5\u5165](04_camera_hal/CameraHAL3\u4e0eProvider\u63a5\u5165.html) |\n| `05_camera_ndk/` | CameraNDK \u5168\u5957\u63a5\u53e3\u4e0e C++ \u5b9e\u6218 | [CameraNDK\u539f\u751f\u63a5\u5165](05_camera_ndk/CameraNDK\u539f\u751f\u63a5\u5165.html) |\n| `06_avb_hal/` | \u8f66\u8f7d AVB \u6444\u50cf\u5934\uff1aHAL \u5c42 Provider \u4e0e App \u5c42\u76f4\u8fde\u4e24\u6761\u8def | [\u8f66\u8f7dAVB\u6444\u50cf\u5934\u63a5\u5165](06_avb_hal/\u8f66\u8f7dAVB\u6444\u50cf\u5934\u63a5\u5165.html) |\n| `07_dataflow/` | StreamBuffer\u3001BufferQueue\u3001fence\u3001\u96f6\u62f7\u8d1d | [\u6570\u636e\u6d41\u4e0eBuffer\u7ba1\u7406](07_dataflow/\u6570\u636e\u6d41\u4e0eBuffer\u7ba1\u7406.html) |\n| `08_performance/` | CPU \u5360\u7528\u3001\u9996\u5e27\u5ef6\u8fdf\u3001\u53cc\u8def\u5e76\u53d1\u7684\u6d4b\u91cf\u4e0e\u4f18\u5316 | [Camera\u6846\u67b6CPU\u5360\u7528\u4f18\u5316](08_performance/Camera\u6846\u67b6CPU\u5360\u7528\u4f18\u5316.html) |\n| `09_customization/` | \u8f66\u8f7d Camera \u6df1\u5ea6\u5b9a\u5236 Top10 \u4e0e\u5207\u5165\u70b9\u5730\u56fe | [Camera\u6df1\u5ea6\u5b9a\u5236\u5b9e\u6218](09_customization/Camera\u6df1\u5ea6\u5b9a\u5236\u5b9e\u6218.html) |\n| `10_multicam_concurrency/` | \u591a\u6444\u3001\u5e76\u53d1\u6d41\u3001\u8d44\u6e90\u4ef2\u88c1 | [\u591a\u6444\u4e0e\u5e76\u53d1\u8d44\u6e90\u4ef2\u88c1](10_multicam_concurrency/\u591a\u6444\u4e0e\u5e76\u53d1\u8d44\u6e90\u4ef2\u88c1.html) |\n| `11_mobile_imaging/` | \u624b\u673a\u5f71\u50cf\u7279\u8272\uff1a\u6c34\u5370\u3001\u6ee4\u955c\u3001\u7f8e\u989c\u3001HDR/\u591c\u666f\u7684\u843d\u70b9 | [\u624b\u673a\u5f71\u50cf\u7279\u8272\u80fd\u529b\u4e0e\u6c34\u5370\u6ee4\u955c](11_mobile_imaging/\u624b\u673a\u5f71\u50cf\u7279\u8272\u80fd\u529b\u4e0e\u6c34\u5370\u6ee4\u955c.html) |\n| `12_portrait_bokeh/` | \u4eba\u50cf\u865a\u5316\uff1aCameraExtension BOKEH\u3001\u6df1\u5ea6\u3001\u5355\u6444/\u53cc\u6444\u8fb9\u754c | [\u4eba\u50cf\u865a\u5316\u4e13\u9898](12_portrait_bokeh/\u4eba\u50cf\u865a\u5316\u4e13\u9898.html) |\n| `13_night_multiframe/` | \u591a\u5e27\u591c\u666f\uff1aNIGHT/HDR\u3001\u591a\u5e27\u5bf9\u9f50\u4e0e\u878d\u5408 | [\u591a\u5e27\u591c\u666f\u4e13\u9898](13_night_multiframe/\u591a\u5e27\u591c\u666f\u4e13\u9898.html) |\n| `14_lut/` | 3D LUT\uff1a.cube\u30012D \u5e73\u94fa\u4e0e 3D \u7eb9\u7406 | [3D LUT\u6ee4\u955c\u4e13\u9898](14_lut/3D_LUT\u6ee4\u955c\u4e13\u9898.html) |\n| `15_beauty_shader/` | \u7f8e\u989c shader\uff1a\u78e8\u76ae\u3001\u80a4\u8272\u63a9\u7801\u3001\u91c7\u6837\u9884\u7b97 | [\u7f8e\u989cShader\u6027\u80fd\u4e13\u9898](15_beauty_shader/\u7f8e\u989cShader\u6027\u80fd\u4e13\u9898.html) |\n| `16_hal_buffer_manager/` | HAL buffer manager\u3001bufferId\u3001\u8d85\u65f6\u4e0e\u6cc4\u6f0f | [HAL Buffer\u7ba1\u7406\u4e0ebufferId](16_hal_buffer_manager/HAL_Buffer\u7ba1\u7406\u4e0ebufferId.html) |\n| `17_camera_bringup/` | HAL bring-up\u3001metadata\u3001\u6d41\u7ec4\u5408\u3001vendor tag\u3001CTS/VTS | [Camera_HAL_bringup\u4e0e\u65b0\u82af\u7247\u63a5\u5165](17_camera_bringup/Camera_HAL_bringup\u4e0e\u65b0\u82af\u7247\u63a5\u5165.html) |\n| `18_camera_security/` | \u6743\u9650\u3001AppOps\u3001\u9690\u79c1\u3001SELinux\u3001secure camera | [Camera\u6743\u9650\u9690\u79c1\u4e0e\u5b89\u5168](18_camera_security/Camera\u6743\u9650\u9690\u79c1\u4e0e\u5b89\u5168.html) |\n| `19_advanced_session/` | SessionConfiguration\u3001reprocess\u3001offline\u3001\u591a\u5206\u8fa8\u7387 | [Camera\u9ad8\u7ea7\u4f1a\u8bdd\u4e0e\u8f93\u51fa](19_advanced_session/Camera\u9ad8\u7ea7\u4f1a\u8bdd\u4e0e\u8f93\u51fa.html) |\n| `20_troubleshooting/` | \u75c7\u72b6\u5230\u6839\u56e0\u7684\u6545\u969c\u6811\u4e0e\u547d\u4ee4 | [Camera\u6545\u969c\u6811\u4e0e\u6392\u969c\u624b\u518c](20_troubleshooting/Camera\u6545\u969c\u6811\u4e0e\u6392\u969c\u624b\u518c.html) |\n| `21_glossary/` | \u672f\u8bed\u3001\u7248\u672c\u6f14\u8fdb\u3001\u5b66\u4e60\u5730\u56fe | [Camera\u672f\u8bed\u7248\u672c\u6f14\u8fdb\u4e0e\u5b66\u4e60\u5730\u56fe](21_glossary/Camera\u672f\u8bed\u7248\u672c\u6f14\u8fdb\u4e0e\u5b66\u4e60\u5730\u56fe.html) |\n| `22_version_diff/` | Android 14/15/16 Camera \u5dee\u5f02\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e | [Camera\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02](22_version_diff/Camera\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html) |\n| `demos/` | 10 \u7bc7\u8f66\u8f7d\u9ad8\u9891\u573a\u666f Demo + 2 \u7bc7\u4e13\u9879 Demo + 2 \u7bc7\u624b\u673a\u5f71\u50cf Demo | [Demo \u5e93](demos/README.html) |\n| `reading/` | 8 \u7bc7\u6e90\u7801\u966a\u8bfb\u8def\u7ebf | [\u966a\u8bfb\u4e13\u533a](reading/README.html) |\n\n## \u56db\u3001\u4e09\u6761\u5b66\u4e60\u8def\u7ebf\n\n### \u8def\u7ebf\u4e00\uff1a\u65b0\u624b\u6253\u57fa\u7840\n\n| \u987a\u5e8f | \u6587\u6863 | \u5148\u5efa\u7acb\u4ec0\u4e48\u8ba4\u77e5 |\n|---|---|---|\n| 1 | 01 \u67b6\u6784\u4e0e\u542f\u52a8 | \u4e94\u5c42\u5404\u81ea\u8d1f\u8d23\u4ec0\u4e48\uff0c\u4e00\u5e27\u7ecf\u8fc7\u54ea\u4e9b\u8fdb\u7a0b |\n| 2 | 02 Camera2 \u63a5\u5165 | App \u5c42\u6700\u5c0f\u53ef\u7528\u94fe\u8def |\n| 3 | 03 CameraService | \u76f8\u673a\u4e3a\u4ec0\u4e48\u4f1a\u88ab\u5360\u7528\u3001\u88ab\u62a2\u5360 |\n| 4 | 04 HAL \u4e0e Provider | HAL3 \u7684\u8bf7\u6c42/\u7ed3\u679c\u5951\u7ea6 |\n\n### \u8def\u7ebf\u4e8c\uff1a\u8f66\u8f7d\u4e13\u9879\n\n| \u987a\u5e8f | \u6587\u6863 | \u89e3\u51b3\u4ec0\u4e48\u95ee\u9898 |\n|---|---|---|\n| 1 | 06 AVB \u63a5\u5165 | \u4ee5\u592a\u7f51\u6444\u50cf\u5934\u600e\u4e48\u8fdb Android \u76f8\u673a\u6808\uff0c\u6216\u8005\u600e\u4e48\u7ed5\u8fc7 |\n| 2 | 07 \u6570\u636e\u6d41\u4e0e Buffer | \u5ef6\u8fdf\u3001\u6389\u5e27\u3001\u82b1\u5c4f\u3001buffer \u6cc4\u6f0f |\n| 3 | 08 CPU \u5360\u7528\u4f18\u5316 | \u9884\u89c8/\u5f55\u50cf\u65f6 CPU \u98d9\u9ad8\u7684\u5b9a\u4f4d\u4e0e\u4f18\u5316 |\n| 4 | 10 \u591a\u6444\u4e0e\u5e76\u53d1 | \u5012\u8f66 + DVR \u540c\u65f6\u5f00\u76f8\u673a\u7684\u8d44\u6e90\u4ef2\u88c1 |\n\n### \u8def\u7ebf\u4e09\uff1a\u7167\u7740\u6539\n\n\u5148\u770b `09_customization` \u7684\u5207\u5165\u70b9\u5730\u56fe\u4e0e 10 \u4e2a\u6848\u4f8b\uff0c\u518d\u8fdb `demos/` \u627e\u5bf9\u5e94\u5b8c\u6574\u4ee3\u7801\u3002\u6bcf\u4e2a Demo \u90fd\u6709\u529f\u80fd\u5f00\u5173\u3001\u7f16\u8bd1\u547d\u4ee4\u3001\u9a8c\u8bc1\u547d\u4ee4\u548c\u56de\u9000\u65b9\u6848\u3002\n\n### \u8def\u7ebf\u56db\uff1a\u624b\u673a\u5f71\u50cf\n\n| \u987a\u5e8f | \u6587\u6863 | \u89e3\u51b3\u4ec0\u4e48\u95ee\u9898 |\n|---|---|---|\n| 1 | 11 \u624b\u673a\u5f71\u50cf\u7279\u8272\u80fd\u529b | \u6c34\u5370/\u6ee4\u955c/\u7f8e\u989c/HDR \u5206\u522b\u8be5\u653e App\u3001GL \u8fd8\u662f HAL |\n| 2 | 13 \u6c34\u5370 Demo | \u62cd\u7167\u843d\u76d8\u6c34\u5370\u4e0e\u9884\u89c8 Overlay |\n| 3 | 14 \u5b9e\u65f6\u6ee4\u955c Demo | SurfaceTexture + GLES shader \u96f6\u62f7\u8d1d\u6ee4\u955c |\n| 4 | 14 / 15 \u4e13\u9898 | 3D LUT \u6587\u4ef6\u89e3\u6790\u4e0e\u7f8e\u989c shader \u6027\u80fd\u9884\u7b97 |\n| 5 | 15 / 16 Demo | LUT \u4e0e\u7f8e\u989c\u7684\u5b8c\u6574\u53ef\u7f16\u8bd1\u5b9e\u73b0 |\n\n### \u8def\u7ebf\u4e94\uff1aHAL \u4e0e\u6392\u969c\n\n| \u987a\u5e8f | \u6587\u6863 | \u89e3\u51b3\u4ec0\u4e48\u95ee\u9898 |\n|---|---|---|\n| 1 | 16 HAL Buffer \u7ba1\u7406 | HAL \u81ea\u7ba1\u7406 buffer\u3001bufferId\u3001\u8d85\u65f6/\u6cc4\u6f0f |\n| 2 | 17 HAL bring-up | \u65b0\u82af\u7247/sensor/metadata/\u6d41\u7ec4\u5408/CTS |\n| 3 | 18 \u6743\u9650\u4e0e\u5b89\u5168 | \u6743\u9650/AppOps/\u9690\u79c1/SELinux/secure camera |\n| 4 | 20 \u6545\u969c\u6811 | \u9ed1\u5c4f\u3001\u6253\u4e0d\u5f00\u3001\u6389\u5e27\u3001\u53d1\u70ed\u3001HAL crash |\n\n## \u4e94\u3001Demo \u5e93\uff0810 + 2 + 4\uff09\n\n| # | Demo | \u573a\u666f |\n|---|---|---|\n| 01 | [\u9884\u89c8](demos/01_preview/\u9884\u89c8\u5b8c\u6574Demo.html) | Camera2 + SurfaceView/TextureView |\n| 02 | [\u62cd\u7167](demos/02_capture/\u62cd\u7167\u5b8c\u6574Demo.html) | JPEG ImageReader\u3001\u8fde\u7eed\u62cd\u7167 |\n| 03 | [\u5f55\u50cf](demos/03_record/\u5f55\u50cf\u5b8c\u6574Demo.html) | MediaRecorder \u4e0e MediaCodec \u4e24\u6761\u8def |\n| 04 | [\u591a\u6444\u5207\u6362](demos/04_switch/\u591a\u6444\u5207\u6362Demo.html) | \u524d\u540e\u6444/\u903b\u8f91\u591a\u6444\u5207\u6362 |\n| 05 | [YUV \u53d6\u5e27](demos/05_yuv/YUV\u53d6\u5e27Demo.html) | YUV_420_888 \u4e0e stride \u5904\u7406 |\n| 06 | [\u786c\u7f16\u7801](demos/06_encode/\u786c\u7f16\u7801\u7801\u6d41Demo.html) | MediaCodec Surface \u8f93\u5165 |\n| 07 | [\u5012\u8f66\u5f71\u50cf](demos/07_reversing/\u5012\u8f66\u5f71\u50cf\u4f4e\u5ef6\u8fdfDemo.html) | \u9996\u5e27\u5ef6\u8fdf\u4e0e\u5feb\u901f\u542f\u52a8 |\n| 08 | [DVR \u53cc\u8def](demos/08_dvr_dual/DVR\u53cc\u8def\u5f55\u50cfDemo.html) | \u53cc\u76f8\u673a\u5e76\u53d1\u5f55\u50cf |\n| 09 | [\u591c\u89c6\u66dd\u5149](demos/09_ae_night/\u591c\u89c6\u4e0e\u66dd\u5149\u63a7\u5236Demo.html) | AE/AWB/\u66dd\u5149\u624b\u52a8\u63a7\u5236 |\n| 10 | [\u8d44\u6e90\u4ef2\u88c1](demos/10_arbitration/\u76f8\u673a\u8d44\u6e90\u4ef2\u88c1Demo.html) | \u5360\u7528\u3001\u62a2\u5360\u3001torch \u51b2\u7a81 |\n| 11 | [CPU \u4f18\u5316](demos/11_cpu_opt/Camera\u6846\u67b6CPU\u5360\u7528\u4f18\u5316Demo.html) | **\u4e13\u9879**\uff1a\u6d4b\u91cf + \u4f18\u5316 |\n| 12 | [\u7ed5\u8fc7 Camera2](demos/12_bypass_camera2/\u7ed5\u8fc7Camera2\u53d6\u6d41Demo.html) | **\u4e13\u9879**\uff1aCameraNDK \u4e0e AVB HAL \u53d6\u6d41 |\n| 13 | [\u6c34\u5370](demos/13_watermark/\u6c34\u5370\u5b8c\u6574Demo.html) | **\u624b\u673a\u5f71\u50cf**\uff1a\u62cd\u7167\u4e0e\u9884\u89c8\u6c34\u5370\u3001EXIF \u65b9\u5411 |\n| 14 | [\u5b9e\u65f6\u6ee4\u955c](demos/14_filter/\u5b9e\u65f6\u6ee4\u955cDemo.html) | **\u624b\u673a\u5f71\u50cf**\uff1aSurfaceTexture + GLES shader |\n| 15 | [LUT \u6ee4\u955c](demos/15_lut/LUT\u6ee4\u955cDemo.html) | **\u624b\u673a\u5f71\u50cf**\uff1a.cube \u89e3\u6790 + 3D LUT |\n| 16 | [\u7f8e\u989c Shader](demos/16_beauty/\u7f8e\u989cShaderDemo.html) | **\u624b\u673a\u5f71\u50cf**\uff1a\u78e8\u76ae + \u80a4\u8272\u63a9\u7801 |\n\n## \u516d\u3001\u5173\u4e8e AVB \u63a5\u5165\u7684\u53e3\u5f84\n\n\u672c\u57fa\u7ebf\u6e90\u7801\u6811\u4e2d**\u6ca1\u6709\u5185\u7f6e AVB Camera HAL \u5b9e\u73b0**\uff0c`hardware/interfaces/camera` \u4e0b\u4e5f\u6ca1\u6709 AVB provider\u3002`06_avb_hal/` \u4e0e Demo 12 \u91cc\u8bb2\u7684\u662f**\u6309\u6807\u51c6 Camera HAL \u5951\u7ea6\u843d\u5730 AVB \u6444\u50cf\u5934**\u7684\u65b9\u6848\u8bbe\u8ba1\uff1a\n\n- HAL \u5c42\uff1a\u5b9e\u73b0 `ICameraProvider` / `ICameraDevice` / `ICameraDeviceSession`\uff0c\u628a AVB \u5e27\u586b\u8fdb `StreamBuffer`\uff0c\u6846\u67b6\u4fa7\u4ecd\u6309\u666e\u901a\u76f8\u673a\u679a\u4e3e\u3002\n- App \u5c42\uff1a\u79c1\u6709 AIDL \u670d\u52a1\u6216 JNI \u76f4\u8fde AVB \u534f\u8bae\u6808\uff0c\u81ea\u5df1\u6e32\u67d3/\u7f16\u7801\uff0c\u4e0d\u7ecf\u8fc7 CameraService\u3002\n- CameraNDK\uff1a\u53ea\u662f\u628a Camera2 \u7684\u8c03\u7528\u6362\u6210 C \u63a5\u53e3\uff0c**\u4ecd\u7136\u7ecf\u8fc7 CameraService \u4e0e HAL**\uff0c\u4e0d\u7b49\u4e8e\u7ed5\u8fc7\u6846\u67b6\u3002\n\nAVB/TSN\u3001AVTP\u3001AAF/MJPEG \u7684\u534f\u8bae\u7ec6\u8282\u4e0e\u82af\u7247\u76f8\u5173\uff0c\u6587\u6863\u4e2d\u51e1\u6d89\u53ca\u5382\u5546\u534f\u8bae\u6808\u7684\u5730\u65b9\u90fd\u4f1a\u6807\u6ce8\u300c\u9700\u6309\u82af\u7247/\u534f\u8bae\u6808\u624b\u518c\u6838\u5b9e\u300d\uff0c\u4e0d\u5192\u5145\u6e90\u7801\u4e8b\u5b9e\u3002\n\n## \u4e03\u3001\u6587\u6863\u89c4\u8303\n\n\u6240\u6709\u6587\u6863\u9075\u5faa [`../_SPEC.md`](../_SPEC.html)\uff1a\u4ee3\u7801\u7247\u6bb5\u6807\u771f\u5b9e\u884c\u53f7\uff1b\u4e13\u9898 8 \u7ae0\uff1bDemo 10 \u7ae0\uff1bMermaid \u8282\u70b9\u6807\u7b7e\u7981\u7528 `()[]{}<>;#` \u4e0e\u5f15\u53f7\uff1b\u6362\u884c LF\uff1b\u4e0e\u793e\u533a AOSP \u7684\u5dee\u5f02\u5728\u300c\u672c\u57fa\u7ebf\u5dee\u5f02\u300d\u4e2d\u663e\u5f0f\u6807\u6ce8\u3002\n\n## \u516b\u3001\u5f53\u524d\u5b8c\u6210\u5ea6\n\n| \u9879 | \u72b6\u6001 |\n|---|---|\n| 22 \u7bc7\u4e13\u9898\uff0801-22\uff09 | \u2705 \u5b8c\u6210 |\n| 10 \u7bc7\u8f66\u8f7d\u9ad8\u9891 Demo | \u2705 \u5b8c\u6210 |\n| 2 \u7bc7\u4e13\u9879 Demo\uff08CPU \u4f18\u5316 / \u7ed5\u8fc7 Camera2\uff09 | \u2705 \u5b8c\u6210 |\n| 2 \u7bc7\u624b\u673a\u5f71\u50cf Demo\uff08\u6c34\u5370 / \u5b9e\u65f6\u6ee4\u955c\uff09 | \u2705 \u5b8c\u6210 |\n| 2 \u7bc7\u624b\u673a\u5f71\u50cf\u8fdb\u9636 Demo\uff08LUT / \u7f8e\u989c\uff09 | \u2705 \u5b8c\u6210 |\n| 8 \u7bc7\u6e90\u7801\u966a\u8bfb | \u2705 \u5b8c\u6210 |\n| \u884c\u53f7\u4e0e\u94fe\u63a5\u6821\u9a8c | \u2705 \u5b8c\u6210\uff08\u89c1 .workbuddy \u5de5\u4f5c\u65e5\u5fd7\uff09 |\n\n> \u5168\u4f53\u7cfb\u5171 **48 \u7bc7 / 23,890 \u884c**\uff0821 \u4e13\u9898 + 16 Demo + 8 \u966a\u8bfb + 3 README\uff09\uff1b\u7edf\u8ba1\u6570\u5b57\u4ee5\u4ed3\u5e93\u5b9e\u9645\u6587\u4ef6\u4e3a\u51c6\uff0c\u672c README \u4e0d\u542b\u5185\u7f51\u73af\u5883\u4fe1\u606f\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

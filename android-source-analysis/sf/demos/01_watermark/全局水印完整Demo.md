@@ -1,5 +1,7 @@
 # Demo 01：全局水印深度版（AOSP 官方实现解剖 + 动态增强）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 补丁）
 > 核心文件：`WindowManagerService.java`、`Watermark.java`、`InputMonitor.java`、`SurfaceFlinger.cpp`、`InputDispatcher.cpp`
 > 一句话：水印不是画在某个 App 上，而是在 WMS 里造一个挂在 `Display Overlays` 容器下的独立 Layer，由 BLAST 提交缓冲，SF 按 Z 序合成，Input 侧用 trusted overlay 把它从遮挡判定里摘掉。
@@ -767,3 +769,7 @@ adb shell dumpsys SurfaceFlinger --list | grep -i dynamicwatermark   # 应为空
 ### Q6. 多屏水印官方为什么不做？怎么改？
 
 `createWatermark` 只取 `getDefaultDisplayContentLocked()`（行 6379），`RootWindowContainer.java:1006` 明确 TODO；`mWatermark` 还是单例字段（行 642）。改法：单例换以 displayId 为 key 的列表，遍历 `mRoot` 的 DisplayContent，`positionSurface` 与 `stop` 按 displayId 分发；本 demo 的 `mDynamicWatermarks` 就是最小实现。车机还要在仪表屏熄屏时停掉该屏水印，否则熄屏后仍 1 Hz 唤醒，增加暗电流。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

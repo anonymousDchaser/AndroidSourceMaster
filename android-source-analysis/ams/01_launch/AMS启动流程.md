@@ -1,5 +1,7 @@
 # AMS 启动流程（功能①）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录
 > 核心文件：
 > - `frameworks/base/services/java/com/android/server/SystemServer.java`
@@ -720,3 +722,7 @@ adb shell getprop service.bootanim.exit
 - Activity 启动完整链路、Home 拉起与 ATMS/WMS 协作：详见 `ams/02_activity_lifecycle`。
 - 广播观察者为何等到 `PHASE_ACTIVITY_MANAGER_READY`（值 550）才启动：详见 `ams/04_broadcast`。
 - Service 子系统在 `PHASE_SYSTEM_SERVICES_READY`（值 500）的 `systemServicesReady` 回调：详见 `ams/03_service_lifecycle`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

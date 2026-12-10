@@ -1,5 +1,7 @@
 # AMS 深度定制实战 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/13_customization/ActivityManagerService深度定制实战.md`](../13_customization/ActivityManagerService深度定制实战.md)（案例全文、风险清单、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：读过 `ams/01`、`ams/03`、`ams/08`、`ams/09`、`ams/10`、`ams/12` 的机制；知道 system_server 是 AMS 的宿主进程；知道改系统代码必须有开关与回退。
 > **预计时长**：约 90–120 分钟（5 个 Stage；路线固定为「hook 点表格 → 一个完整案例 → demo 代码 → 护栏 → 举一反三」）。
@@ -164,3 +166,7 @@
 - 回看定制指引：专题 `## 5. 新手定制指引`（四步走）
 - 回看风险与边界：专题 `## 6. 边界说明`、`## 8. 教学专家补充`（8.2 定制十大坑）
 - 回看 demo：`ams/demos/02_bg_whitelist/后台启动白名单Demo.md`（完整代码、集成、验证、排错）
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

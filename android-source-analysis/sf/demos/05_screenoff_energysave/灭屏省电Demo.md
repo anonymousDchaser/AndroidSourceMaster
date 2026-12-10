@@ -1,5 +1,7 @@
 # Demo 05：灭屏省电（PowerMode 全链路 + 合成闸门，深度版）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 8「灭屏省电」
 > 落地方式：`frameworks/native/services/surfaceflinger` C++ 补丁，属性开关 `persist.sys.sf.demo.screenoff_skip_*`
 > 源码基线：Android 13 / TP1A（MTK 定制分支）；所有行号均在本基线 `~/aosp` 上亲自核对
@@ -738,3 +740,7 @@ adb reboot
 - 遇到 `isVirtual()` 直接返回 false，保护录屏/投屏/车载后视。
 - 集合为空时返回 false，避免开机早期误判。
 - 不要只看主屏（`getDefaultDisplayDeviceLocked`），车机常出现「中控灭、仪表亮」。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

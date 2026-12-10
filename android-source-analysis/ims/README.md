@@ -1,7 +1,9 @@
 # IMS（InputManagerService）全功能学习导航总览
 
+> 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
+
 > 本索引是 `android-source-analyzer` 在源码根目录 上对 **InputManagerService（IMS）/ InputFlinger** 全功能拆解的**总入口**。
-> 共 13 个专题（12 功能专题 + 1 定制实战），每个专题遵循与 AMS/SF/WMS 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
+> 共 13 个专题（10 功能专题 + 1 定制实战 + 1 故障树 + 1 版本演进），每个专题遵循与 AMS/SF/WMS 相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程 Mermaid 时序 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**，并提供 Markdown 与 HTML5 双格式。
 >
 > 输入链路跨 Java → JNI → Native C++ 三层，且时序性强，各专题图示密度较高。
 >
@@ -62,6 +64,8 @@ graph TD
 | 08 | 输入 ANR 与超时 | 分发超时如何变成 ANR | `dispatcher/AnrTracker.cpp`、`dispatcher/InputDispatcher.cpp`、`wm/AnrController.java`、`ActivityManagerService.java` | 5000ms × 倍率、`processAnrsLocked`、AnrController 中转（IInputConstants 行 26，InputDispatcher 行 86/698） | [MD](08_input_anr/输入ANR与超时机制.md) / [HTML](08_input_anr/输入ANR与超时机制.html) |
 | 09 | 事件注入与按键映射 | 注入事件如何被鉴权并走到目标 | `core/java/android/hardware/input/InputManager.java`、`services/core/java/com/android/server/input/InputManagerService.java`、`dispatcher/InputDispatcher.cpp` | 三种同步模式、30 秒超时、KL/KCM 两级映射（InputManager 行 225/1140，JNI 行 1696） | [MD](09_injection_keymap/事件注入与按键映射.md) / [HTML](09_injection_keymap/事件注入与按键映射.html) |
 | 10 | 输入延迟与性能 | 延迟如何分段统计与定位 | `dispatcher/LatencyTracker.cpp`、`InputEventTimeline.cpp`、`LatencyAggregator.cpp` | 七段聚合、ns2hus、200ms/60s 限频（LatencyTracker 行 39/68/143，Aggregator 行 31/128） | [MD](10_latency_perf/输入延迟与性能分析.md) / [HTML](10_latency_perf/输入延迟与性能分析.html) |
+| 11 | IMS 故障树与排障手册 | 触摸/按键无响应、坐标偏移、焦点错、Channel broken、Dispatcher ANR、热插拔、注入失效、多屏输入 | `InputReader.cpp`、`EventHub.cpp`、`InputDispatcher.cpp`、`InputManagerService.java` | 五层故障树 + getevent/dumpsys input/ANR trace | [MD](11_troubleshooting/IMS故障树与排障手册.md) / [HTML](11_troubleshooting/IMS故障树与排障手册.html) |
+| 12 | IMS 版本演进与 Android 14-16 差异 | InputProcessor/Listener 链、NotifyArgs、触摸/焦点、ANR/延迟、16KB 的变化 | `frameworks/native/services/inputflinger/`、`InputManagerService.java`、`InputMonitor.java` | 14/15/16 变化 + 迁移影响 + 路径索引 | [MD](12_version_diff/IMS版本演进与Android14-16差异.md) / [HTML](12_version_diff/IMS版本演进与Android14-16差异.html) |
 | 13 | IMS 深度定制实战 | 车机场景 Top10：监控/按键/防误触/焦点/ANR/注入/手套/延迟/热插拔/安全 | `InputDispatcher.cpp`、`EventHub.cpp`、`InputManagerService.java`、`InputMonitor.java` 等 | 六面向 hook 地图 + 10 个可照抄 Demo | [MD](13_customization/InputManagerService深度定制实战.md) / [HTML](13_customization/InputManagerService深度定制实战.html) |
 
 ## 四、Demo 专区（可照抄落地）
@@ -81,6 +85,10 @@ graph TD
 | [08 输入延迟优化](demos/08_latency/输入延迟优化Demo.md) | 七段延迟测量 + 系统层开关 | ✅ 完整 |
 | [09 外接设备策略](demos/09_hotplug/外接设备策略Demo.md) | EventHub 热插拔与设备准入 | ✅ 完整 |
 | [10 车载输入安全](demos/10_security/车载输入安全Demo.md) | 防注入劫持 / 防误触 / 与 FLAG_SECURE 分工 | ✅ 完整 |
+
+## 故障树与排障专区
+
+[IMS 故障树与排障手册](11_troubleshooting/IMS故障树与排障手册.md)：按 EventHub → Reader → Dispatcher → WMS → App 五层定位触摸/按键无响应、坐标偏移、焦点窗口错、InputChannel broken、Input ANR、热插拔、注入失效与多屏输入。
 
 ## 源码陪读专区（独立读码路线）
 
@@ -127,6 +135,7 @@ android-source-analysis/
 ├── wms/                      # WMS 体系
 └── ims/
     ├── 01_launch/ ... 10_latency_perf/   # 10 个功能专题
+    ├── 11_troubleshooting/               # 故障树与排障
     ├── 13_customization/                 # 定制 Top10
     ├── demos/                            # 10 个可照抄 Demo
     └── README.md                         # 本导航

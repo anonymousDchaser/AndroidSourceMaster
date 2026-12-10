@@ -1,5 +1,7 @@
 # Demo 03：ANR 定制（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 3
 > 机制基础：`ams/08` ANR 与 Watchdog
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
@@ -798,3 +800,7 @@ adb push <原版>/services.jar /system/framework/ && adb reboot
 ---
 
 > **与其它文档的衔接**：ANR 的完整机制与 Watchdog 见 `ams/08`；后台 ANR 与进程状态的关系见 `ams/07`；开机阶段广播不判超时的原因见 `01_boot_opt`；ANR 后的保活与进程重启见 `05_process_keepalive`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

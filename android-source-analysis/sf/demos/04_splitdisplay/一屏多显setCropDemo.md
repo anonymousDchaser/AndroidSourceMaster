@@ -1,5 +1,7 @@
 # Demo 04：一屏多显（setCrop 区域裁剪，深度版）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例「一屏多显」、`sf/08_practice` 实战四
 > 落地方式：系统应用 / system_server 内的 Java 控制器，基于 `SurfaceControl.Transaction.setCrop` + `mirrorSurface`
 > 源码基线：Android 13 / TP1A（MTK 定制分支）；本文所有行号均在 `~/aosp` 上以 `grep -n` / `sed -n` 亲自核对
@@ -770,3 +772,7 @@ adb reboot
 - `latchBuffers` 收到 `eVisibleRegion` 后置 `mVisibleRegionsDirty = true`（`SurfaceFlinger.cpp` 行 4270）。
 - 下一帧 `composite` 把 `updatingOutputGeometryThisFrame` 设为 true（行 2678），CompositionEngine 重算所有 output layer 的 `displayFrame/sourceCrop`。
 - 所以 crop 变化的成本不是「改一个矩形」，而是「一次全输出几何刷新」。高频改 crop（如动画）要评估掉帧。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

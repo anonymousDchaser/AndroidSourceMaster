@@ -1,5 +1,7 @@
 # ContentProvider 管理（功能⑤）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java`（1899 行）
@@ -591,3 +593,7 @@ adb shell dumpsys activity providers | grep -i "launching\|published"
 - 进程冷拉（`startProcessLocked` + `HOSTING_TYPE_CONTENT_PROVIDER`）、attach 流程、死亡清理的连锁效应：**详见 `ams/06_process` 与 `ams/08_error_anr`**（ANR 上报经 `appNotRespondingViaProvider` → `mAnrHelper.appNotResponding`，记在 Provider 宿主进程）。
 - OOM 调整三个调用点（`OOM_ADJ_REASON_GET_PROVIDER` / `REMOVE_PROVIDER`）：**详见 `ams/07_memory_oom`**。
 - 权限与 `grantUriPermission` 的授予侧（`UriGrantsManagerService` 之外）：**详见 `ams/08_error_anr`** 的权限异常部分，以及权限专题。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # SurfaceFlinger 全功能学习导航总览
 
+> 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
+
 > 本索引是 `android-source-analyzer` 在源码根目录 上对 **SurfaceFlinger（系统合成器）** 全功能拆解的**总入口**。
 > 每个专题遵循与 AMS 系列相同的 8 章规范：**1. 是什么/为什么/怎么做 2. 核心代码剖析（代码+描述+图） 3. 执行流程（Mermaid 时序） 4. 大厂面试题 Top10 5. 新手阅读指引 6. 边界说明 7. 模块关系图与关联模块业务 8. 教学专家补充**。
 > 因为是图形/显示相关，各专题会**尽可能多用带说明的图**（架构图、数据流图、时序图、状态图、缓冲对比图）。
@@ -49,6 +51,8 @@ graph TD
 | 6 | 06 | 性能与卡顿分析 | 掉帧判定、FrameTimeline 分段、gfxinfo/timestats/systrace 定位方法论 | [MD](06_performance/性能与卡顿分析.md) / [HTML](06_performance/性能与卡顿分析.html) |
 | 7 | 07 | SurfaceFlinger 深度定制与实战 Top10 | 定制切入点地图（图层/合成/VSync/显示/缓冲）+ 十大厂商实战案例（水印/AOD/动态刷新率/多屏/专属Surface/录屏/安全/灭屏省电/性能模式/监控上报） | [MD](07_customization/SurfaceFlinger深度定制实战.md) / [HTML](07_customization/SurfaceFlinger深度定制实战.html) |
 | 8 | 08 | 显示定制实战：水印/专属Surface/多屏异显/一屏多显 | 四个完整实战：全局水印、单应用专属 Surface、多屏异显、一屏多显（含方案图/实现要点/验证/风险） | [MD](08_practice/显示定制实战.md) / [HTML](08_practice/显示定制实战.html) |
+| 9 | 09 | 故障树与排障手册：掉帧/黑屏/花屏/BufferQueue/fence/VSync/合成回退 | 从 App 到 BufferQueue 到 SF 到 HWC 到面板的五层归因 | [MD](09_troubleshooting/SF故障树与排障手册.md) / [HTML](09_troubleshooting/SF故障树与排障手册.html) |
+| 10 | 10 | 版本演进与 Android 14-16 差异 | ARR、FrontEnd、HWC 3.2/3.x、FrameTimeline、16KB 与截图变化 | [MD](10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md) / [HTML](10_version_diff/SurfaceFlinger版本演进与Android14-16差异.html) |
 
 ## 三、核心源码文件地图（相对 AOSP 根目录）
 
@@ -94,6 +98,10 @@ graph TD
 | [10 卡顿监控上报](demos/10_jankmonitor/卡顿监控上报Demo.md) | FrameTimeline 聚合 + 周期上报 | ✅ 完整 |
 
 > ✅ 10 个 demo 全部完成（01-10）。Java 侧完整可编译，C++ 侧（05/06/09/10）为补丁样式 + 属性开关，落地时按厂商版本对齐行号。
+
+## 故障树与排障专区
+
+[SF 故障树与排障手册](09_troubleshooting/SF故障树与排障手册.md)：按「App → BufferQueue → SF → HWC → 面板」五层定位掉帧、黑屏、绿屏/花屏、dequeue 卡死、acquire/release fence 超时、VSync 异常、合成回退、present 失败、虚拟屏与 SF crash。
 
 ## 六、源码陪读专区（独立读码路线）
 

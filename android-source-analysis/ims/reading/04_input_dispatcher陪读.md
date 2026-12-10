@@ -1,5 +1,7 @@
 # InputDispatcher 分发机制 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/04_input_dispatcher/InputDispatcher分发机制.md`](../04_input_dispatcher/InputDispatcher分发机制.md)（队列模型、ANR 算法、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`03_input_reader陪读.md`](03_input_reader陪读.md)，知道事件从 reader 的 `flush()` 出来；知道 `Connection` 是「一个窗口/监视器一条 InputChannel」的 native 代表；了解 `Looper::pollOnce` 的基本用法。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 35 分钟，Stage 5 约 40 分钟，Stage 6 约 40 分钟）。
@@ -238,3 +240,7 @@ adb shell dumpsys input | grep -iE "FocusedWindow|FocusedApplication"        # �
 - 第 4 章 Q3/Q5/Q6/Q7/Q8——重点检验丢弃分类、无焦点窗口 ANR、cycle、超时算法、tracker。
 - 第 6 章「边界说明」——确认 InputChannel 与 Java ANR 处理的归属。
 - 第 8.3 节「版本差异」——与本文卡点 5/6/8/9 对照。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

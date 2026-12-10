@@ -1,5 +1,7 @@
 # InputChannel 跨进程通道（功能06）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/libs/input/InputTransport.cpp`、`frameworks/native/include/input/InputTransport.h`、`frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`frameworks/base/core/java/android/view/InputChannel.java`、`frameworks/base/core/jni/android_view_InputChannel.cpp`、`frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java`、`WindowState.java`、`frameworks/base/services/core/java/com/android/server/input/InputManagerService.java`
 > 行号来自真实 Grep/Read。**路径纠正**：本基线 JNI 是 `android_view_InputChannel.cpp`，不存在题述的 `com_android_server_input_InputChannel.cpp`；`InputTransport.h` 位于 `frameworks/native/include/input/`。
@@ -698,3 +700,7 @@ graph TD
 ### 8.4 面试陷阱速查
 
 - 衔接：目标选择在 `ims/05_focus_target`；App 消费见 `ims/07_app_receive`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

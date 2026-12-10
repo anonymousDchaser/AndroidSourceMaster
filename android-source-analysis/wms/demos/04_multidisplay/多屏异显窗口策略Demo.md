@@ -1,5 +1,7 @@
 # WMS Demo 04：多屏异显窗口策略（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/04` ｜ 机制基础：`wms/02`、`wms/03`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayContent.java`、`DisplayAreaPolicy.java`、`TaskDisplayArea.java`、`RootWindowContainer.java`、`ActivityStarter.java`、`ActivityTaskSupervisor.java`、`ActivityRecord.java`、`ActivityTaskManagerService.java`、`DisplayAreaOrganizerController.java`
@@ -748,3 +750,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：SF 侧 layerStack 与逐屏合成见 `sf/demos/03_multidisplay`；系统栏与 insets 见 `wms/demos/05_systembar`；转场与远程动画见 `wms/demos/06_transition`；多用户与任务栈恢复见 `ams/demos/04_multiuser`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

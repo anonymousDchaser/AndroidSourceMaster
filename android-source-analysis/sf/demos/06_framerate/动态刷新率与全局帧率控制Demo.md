@@ -1,5 +1,7 @@
 # Demo 06：动态刷新率与全局帧率控制（深度版）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 3「动态刷新率」
 > 落地方式：Java 场景策略服务 + `Scheduler/RefreshRateConfigs` C++ 硬闸门，属性开关 `persist.sys.sf.demo.framerate_policy` / `persist.sys.sf.demo.force_refresh_rate`
 > 源码基线：Android 13 / TP1A（MTK 定制分支）；所有行号均在 `~/aosp` 上亲自核对
@@ -729,3 +731,7 @@ adb reboot
 - 规避：优先在同一 mode group 内切换（`allowGroupSwitching=false`），减少非 seamless 切换；对切换频率做滞后；视频起播用 `CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS`。
 - 如果必须强制高刷且面板不支持 seamless，接受一次黑屏，或让面板常驻高刷不切。
 - 加分项：`Policy::allowGroupSwitching` 在 `RefreshRateConfigs.h` 行 72，DMD 的 `SWITCHING_TYPE_*` 决定它。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

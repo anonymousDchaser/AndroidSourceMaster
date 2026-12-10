@@ -1,5 +1,7 @@
 # PowerHint 场景白名单 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 场景 8「PowerHint 白名单」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：`PowerAdvisor::usePowerHintSession`（`PowerAdvisor.cpp:187-190`）是「SF 是否参与 ADPF 上报」的**唯一总闸**。场景白名单加在这里，比改 `sendActualWorkDuration`（`行 220`）安全——后者是逐帧调用点，改它会破坏「会话有效性」与「上报时机」的一致性。
@@ -465,3 +467,7 @@ adb shell setprop persist.sys.sf.demo.powerhint_enable 1
 | 同上 | 193 起 | `supportsPowerHintSession` 能力检测 |
 | 同上 | 220-232 | `sendActualWorkDuration` 上报 |
 | `frameworks/native/services/surfaceflinger/DisplayHardware/PowerAdvisor.h` | 65-66 | 类职责注释（包装器语义） |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

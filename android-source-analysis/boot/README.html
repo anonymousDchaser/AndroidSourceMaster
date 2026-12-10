@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Android 系统启动体系深度分析（Android 13 / TP1A · MTK 定制分支） — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../README.html">总目录</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Android \u7cfb\u7edf\u542f\u52a8\u4f53\u7cfb\u6df1\u5ea6\u5206\u6790\uff08Android 13 / TP1A \u00b7 MTK \u5b9a\u5236\u5206\u652f\uff09\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u4e00\u5957\u9762\u5411**\u5f00\u673a\u5b9a\u5236\u4e0e\u542f\u52a8\u6392\u969c**\u7684\u6e90\u7801\u5206\u6790\u5e93\uff1a\u4ece bootloader/kernel \u4ea4\u7ed9 init \u7684\u7b2c\u4e00\u884c\u4ee3\u7801\uff0c\u5230 ServiceManager\u3001Zygote\u3001SystemServer\u3001AMS/PKMS/SF \u8d77\u6765\u3001Launcher \u9996\u5e27\uff0c\u5168\u90e8\u7ed9\u771f\u5b9e\u884c\u53f7\u3001\u53ef\u7167\u6284\u4ee3\u7801\u3001\u9a8c\u8bc1\u547d\u4ee4\u4e0e\u6392\u9519\u8868\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\uff0c\u8def\u5f84\u5747\u76f8\u5bf9 AOSP \u6839\u76ee\u5f55\u3002\u884c\u53f7\u7531\u57fa\u7ebf\u6e90\u7801\u5b9e\u6d4b `grep -n` / `sed -n` \u53d6\u5f97\u3002\n> \u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n## \u4e00\u3001\u8fd9\u4e2a\u4f53\u7cfb\u89e3\u51b3\u4ec0\u4e48\u95ee\u9898\n\n\u5f00\u673a\u6162\u3001\u5f00\u673a\u5361\u3001\u670d\u52a1\u8d77\u4e0d\u6765\u3001Zygote \u5d29\u3001system_server \u5d29\u3001Launcher \u4e0d\u51fa\u73b0\u2014\u2014\u8fd9\u4e9b\u95ee\u9898\u7684\u5171\u540c\u70b9\u662f\uff1a**\u5b83\u4eec\u8de8\u8fdb\u7a0b\u3001\u8de8\u9636\u6bb5\uff0c\u5355\u770b\u4e00\u4e2a\u6a21\u5757\u6c38\u8fdc\u5b9a\u4f4d\u4e0d\u5230**\u3002\u672c\u4f53\u7cfb\u6309\u300c\u9636\u6bb5 + \u8bc1\u636e\u300d\u7ec4\u7ec7\uff1a\n\n1. **\u94fe\u8def\u7ebf**\uff1abootloader \u2192 kernel \u2192 init \u2192 servicemanager \u2192 zygote \u2192 system_server \u2192 AMS/ATMS \u2192 Launcher\u3002\n2. **\u57fa\u7840\u7ebf**\uff1aBinder \u63d0\u4f9b\u8de8\u8fdb\u7a0b\u670d\u52a1\u53d1\u73b0\u4e0e\u8c03\u7528\uff1bHandler/Looper \u63d0\u4f9b Java \u5c42\u6d88\u606f\u5faa\u73af\u3002\n3. **\u4f18\u5316\u7ebf**\uff1aboot_progress\u3001bootstat\u3001perfetto\u3001\u9636\u6bb5\u5206\u89e3\u4e0e\u53ef\u843d\u5730\u4f18\u5316\u3002\n4. **\u6392\u969c\u7ebf**\uff1a\u75c7\u72b6 \u2192 \u9636\u6bb5 \u2192 \u547d\u4ee4 \u2192 \u65e5\u5fd7\u5173\u952e\u5b57 \u2192 \u6839\u56e0\u3002\n5. **\u5b9a\u5236\u7ebf**\uff1ainit.rc \u670d\u52a1\u3001SystemService\u3001\u5c5e\u6027\u89e6\u53d1\u3001\u5f00\u673a\u52a8\u753b\u3001\u670d\u52a1\u88c1\u526a\u4e0e\u56de\u9000\u3002\n\n## \u4e8c\u3001\u542f\u52a8\u94fe\u8def\u603b\u56fe\n\n```mermaid\ngraph LR\n    BL[\"Bootloader\"]\n    KERNEL[\"Kernel\"]\n    INIT[\"init \u7b2c\u4e00/\u7b2c\u4e8c\u9636\u6bb5\"]\n    SM[\"servicemanager\"]\n    ZY[\"Zygote\"]\n    SS[\"system_server\"]\n    AMS[\"AMS \u4e0e ATMS\"]\n    HOME[\"Launcher \u9996\u5e27\"]\n    BL --> KERNEL --> INIT --> SM --> ZY --> SS --> AMS --> HOME\n    SS --> PKMS[\"PKMS \u4e0e WMS \u4e0e SF\"]\n    BINDER[\"Binder \u9a71\u52a8\u4e0e\u670d\u52a1\u53d1\u73b0\"] -.-> SM\n    BINDER -.-> ZY\n    BINDER -.-> SS\n    HANDLER[\"Handler \u4e0e Looper\"] -.-> SS\n    HANDLER -.-> AMS\n```\n\n**\u4e00\u53e5\u8bdd\u94fe\u8def**\uff1ainit \u62c9\u8d77 servicemanager \u4e0e zygote\uff1bzygote \u5b75\u5316 system_server\uff1bsystem_server \u6309 bootstrap/core/other \u4e09\u9636\u6bb5\u542f\u52a8 AMS/ATMS/PKMS/WMS/SF \u7b49\uff1bAMS `systemReady` \u540e\u542f\u52a8 Home\uff0cSurfaceFlinger/HWC \u628a\u9996\u5e27\u9001\u4e0a\u5c4f\u3002\n\n## \u4e09\u3001\u76ee\u5f55\u901f\u67e5\n\n| \u76ee\u5f55 | \u5185\u5bb9 | \u5165\u53e3 |\n|---|---|---|\n| `01_overview/` | \u5168\u94fe\u8def\u3001\u5404\u9636\u6bb5\u8fdb\u7a0b/\u804c\u8d23/\u65e5\u5fd7/\u5931\u8d25\u540e\u679c | [Android\u542f\u52a8\u94fe\u8def\u603b\u89c8](01_overview/Android\u542f\u52a8\u94fe\u8def\u603b\u89c8.html) |\n| `02_init/` | \u4e24\u4e2a stage\u3001init.rc\u3001property\u3001ueventd\u3001SELinux\u3001Service \u751f\u547d\u5468\u671f | [init\u4e0einit.rc](02_init/init\u4e0einit.rc.html) |\n| `03_servicemanager/` | binder \u9a71\u52a8\u3001context manager\u3001\u670d\u52a1\u6ce8\u518c/\u67e5\u8be2\u3001\u4e09\u79cd servicemanager | [ServiceManager\u4e0eBinder\u670d\u52a1\u6ce8\u518c](03_servicemanager/ServiceManager\u4e0eBinder\u670d\u52a1\u6ce8\u518c.html) |\n| `04_zygote/` | app_process\u3001ZygoteInit\u3001preload\u3001fork\u3001USAP\u300132/64 \u4f4d | [Zygote\u542f\u52a8\u4e0e\u8fdb\u7a0b\u5b75\u5316](04_zygote/Zygote\u542f\u52a8\u4e0e\u8fdb\u7a0b\u5b75\u5316.html) |\n| `05_systemserver/` | main/run\u3001\u4e09\u9636\u6bb5\u3001SystemServiceManager\u3001boot phase\u3001Watchdog | [SystemServer\u542f\u52a8\u4e0e\u9636\u6bb5](05_systemserver/SystemServer\u542f\u52a8\u4e0e\u9636\u6bb5.html) |\n| `06_boot_optimization/` | \u5f00\u673a\u6d4b\u91cf\u3001\u9636\u6bb5\u5206\u89e3\u3001\u5e76\u884c/\u5ef6\u8fdf/\u88c1\u526a/\u9884\u52a0\u8f7d\u3001AMS/SF \u4f18\u5316 | [\u5f00\u673a\u4f18\u5316\u8be6\u89e3](06_boot_optimization/\u5f00\u673a\u4f18\u5316\u8be6\u89e3.html) |\n| `07_troubleshooting/` | \u542f\u52a8\u6545\u969c\u6811\uff1aboot loop\u3001zygote/system_server crash\u3001service \u7f3a\u5931 | [\u542f\u52a8\u6545\u969c\u6811\u4e0e\u6392\u969c\u624b\u518c](07_troubleshooting/\u542f\u52a8\u6545\u969c\u6811\u4e0e\u6392\u969c\u624b\u518c.html) |\n| `08_customization/` | init.rc \u670d\u52a1\u3001SystemService\u3001\u5f00\u673a\u52a8\u753b\u3001\u670d\u52a1\u88c1\u526a\u4e0e\u56de\u9000 | [\u542f\u52a8\u5b9a\u5236\u5b9e\u6218](08_customization/\u542f\u52a8\u5b9a\u5236\u5b9e\u6218.html) |\n| `09_binder/` | Binder \u9a71\u52a8\u3001\u4e8b\u52a1\u3001Parcel\u3001death\u3001\u7ebf\u7a0b\u6c60\u3001AIDL/HIDL | [Binder\u673a\u5236\u4e0e\u8de8\u8fdb\u7a0b\u901a\u4fe1](09_binder/Binder\u673a\u5236\u4e0e\u8de8\u8fdb\u7a0b\u901a\u4fe1.html) |\n| `10_handler/` | Looper/MessageQueue/Handler\u3001\u540c\u6b65\u5c4f\u969c\u3001HandlerThread\u3001AMS/WMS \u6d88\u606f\u5faa\u73af | [Handler_Looper\u4e0eMessageQueue](10_handler/Handler_Looper\u4e0eMessageQueue.html) |\n| `11_version_diff/` | Android 14/15/16 \u542f\u52a8\u94fe\u300116KB\u3001init/Zygote/SystemServer \u5dee\u5f02 | [Boot\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02](11_version_diff/Boot\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html) |\n| `demos/` | 6 \u7bc7\u53ef\u843d\u5730 Demo | [Demo \u5e93](demos/README.html) |\n| `reading/` | 7 \u7bc7\u6e90\u7801\u966a\u8bfb | [\u966a\u8bfb\u4e13\u533a](reading/README.html) |\n\n## \u56db\u3001\u56db\u6761\u5b66\u4e60\u8def\u7ebf\n\n### \u8def\u7ebf\u4e00\uff1a\u7b2c\u4e00\u6b21\u8ddf\u5f00\u673a\n\n| \u987a\u5e8f | \u6587\u6863 | \u5148\u5efa\u7acb\u4ec0\u4e48\u8ba4\u77e5 |\n|---|---|---|\n| 1 | 01 \u603b\u89c8 | \u5f00\u673a\u7ecf\u8fc7\u54ea\u4e9b\u8fdb\u7a0b\u3001\u5404\u81ea\u8d1f\u8d23\u4ec0\u4e48 |\n| 2 | 02 init | init.rc \u5982\u4f55\u62c9\u8d77\u670d\u52a1\u3001`on boot` \u4e0e `class_start` |\n| 3 | 03 ServiceManager | \u670d\u52a1\u5982\u4f55\u88ab\u6ce8\u518c\u4e0e\u53d1\u73b0 |\n| 4 | 04 Zygote | system_server \u4ece\u54ea\u6765 |\n| 5 | 05 SystemServer | AMS/PKMS/SF \u5728\u54ea\u4e2a\u9636\u6bb5\u8d77\u6765 |\n\n### \u8def\u7ebf\u4e8c\uff1a\u5f00\u673a\u4f18\u5316\n\n\u5148\u8bfb 06 \u7684\u6d4b\u91cf\u65b9\u6cd5\u4e0e\u9636\u6bb5\u5206\u89e3\uff0c\u518d\u6309\u74f6\u9888\u56de\u5230 02/04/05\uff0c\u4ee5\u53ca `pkm/10_dexopt`\u3001`ams/01_launch`\u3001`sf/01_overview`\u3002\n\n### \u8def\u7ebf\u4e09\uff1a\u542f\u52a8\u6392\u969c\n\n\u5148\u770b 07 \u7684\u6545\u969c\u6811\uff0c\u518d\u7528 `bootstat`\u3001`logcat -b all`\u3001`dmesg`\u3001`dumpsys`\u3001`lshal` \u56fa\u5b9a\u8bc1\u636e\uff1b\u5fc5\u8981\u65f6\u56de\u5230 02/04/05 \u8bfb\u5931\u8d25\u8def\u5f84\u3002\n\n### \u8def\u7ebf\u56db\uff1a\u5b9a\u5236\u5f00\u53d1\n\n\u5148\u770b 08 \u7684 init.rc/SystemService \u6a21\u677f\uff0c\u518d\u8fdb `demos/` \u6284\u4ee3\u7801\uff1b\u6240\u6709\u6539\u52a8\u90fd\u8981\u6c42\u5c5e\u6027\u5f00\u5173\u4e0e\u56de\u9000\u3002\n\n## \u4e94\u3001\u8de8\u4f53\u7cfb\u57fa\u7840\n\n- **Binder**\uff1a09 \u8bb2\u6e05 `/dev/binder`\u3001context manager\u3001BC/BR \u4e8b\u52a1\u3001Parcel\u3001death recipient\u3001fd passing\u3001AIDL/HIDL \u4e0e\u4e09\u79cd servicemanager\uff1b\u5b83\u662f ServiceManager/Zygote/SystemServer \u4e4b\u95f4\u901a\u4fe1\u7684\u5730\u57fa\u3002\n- **Handler**\uff1a10 \u8bb2\u6e05 Java \u5c42 Looper/MessageQueue/Handler\u3001\u540c\u6b65\u5c4f\u969c\u3001IdleHandler\u3001HandlerThread\uff0c\u4ee5\u53ca AMS/WMS \u4e3a\u4ec0\u4e48\u8981\u4e13\u7528 Handler \u7ebf\u7a0b\uff1b\u5b83\u662f SystemServer \u4e0e App \u4e3b\u7ebf\u7a0b\u6d88\u606f\u6a21\u578b\u7684\u5730\u57fa\u3002\n\n## \u516d\u3001\u6587\u6863\u89c4\u8303\n\n\u6240\u6709\u6587\u6863\u9075\u5faa [`../_SPEC.md`](../_SPEC.html)\uff1a\u4ee3\u7801\u7247\u6bb5\u6807\u771f\u5b9e\u884c\u53f7\uff1b\u4e13\u9898 8 \u7ae0\uff1bDemo 10 \u7ae0\uff1bMermaid \u8282\u70b9\u6807\u7b7e\u7981\u7528 `()[]{}<>;#` \u4e0e\u5f15\u53f7\uff1b\u6362\u884c LF\uff1b\u4e0e\u793e\u533a AOSP \u7684\u5dee\u5f02\u5728\u300c\u672c\u57fa\u7ebf\u5dee\u5f02\u300d\u4e2d\u663e\u5f0f\u6807\u6ce8\u3002\n\n## \u4e03\u3001\u5f53\u524d\u5b8c\u6210\u5ea6\n\n| \u9879 | \u72b6\u6001 |\n|---|---|\n| 11 \u7bc7\u4e13\u9898\uff0801-11\uff09 | \u2705 \u5b8c\u6210 |\n| 6 \u7bc7\u5b9e\u6218 Demo | \u2705 \u5b8c\u6210 |\n| 7 \u7bc7\u6e90\u7801\u966a\u8bfb | \u2705 \u5b8c\u6210 |\n| \u884c\u53f7\u4e0e\u94fe\u63a5\u6821\u9a8c | \u2705 \u5b8c\u6210\uff08\u89c1 .workbuddy \u5de5\u4f5c\u65e5\u5fd7\uff09 |\n\n> \u5168\u4f53\u7cfb\u5171 **26 \u7bc7 / 8,719 \u884c**\uff0810 \u4e13\u9898 + 6 Demo + 7 \u966a\u8bfb + 3 README\uff09\uff1b\u7edf\u8ba1\u6570\u5b57\u4ee5\u4ed3\u5e93\u5b9e\u9645\u6587\u4ef6\u4e3a\u51c6\uff0c\u672c README \u4e0d\u542b\u5185\u7f51\u73af\u5883\u4fe1\u606f\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

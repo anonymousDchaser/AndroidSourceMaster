@@ -1,5 +1,7 @@
 # layer 采样日志 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 场景 7「layer 采样日志」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：`Output::writeCompositionState`（`Output.cpp:793-830`）是「每帧、每个可见层都会经过」的唯一位置。在这里加限流采样日志，能拿到「这一帧有哪些层、层级顺序、是否被 skip、是否有 override buffer」的完整快照，且**不改变任何合成行为**——这是全表最安全的定制。
@@ -483,3 +485,7 @@ adb shell setprop persist.sys.sf.demo.layer_sample 0
 | 同上 | 811-815 | includeGeometry 与 z 初始化 |
 | 同上 | 815 | `getOutputLayersOrderedByZ` 循环 |
 | 同上 | 851 | 逐层 `writeStateToHWC` 与 `z++` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

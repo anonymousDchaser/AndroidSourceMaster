@@ -1,5 +1,7 @@
 # ActivityManagerService 深度定制实战 Top 10（功能 13）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 面向对象：Android 系统开发工程师（车机、DVR、手机/平板做 AMS 侧定制的场景）
 > 说明：与 `sf/07`（SF 定制 Top10）同结构——每个案例含背景 / 定制思路 / 修改内容 / 风险。行号已核实处标注；厂商源码请按方法名对齐。AMS 全部机制见本系列 01-12 专题。
@@ -298,3 +300,7 @@ adb shell dumpsys dropbox --print          # 崩溃/ANR 记录
 - 启动/后台/ANR/多用户/进程/监控机制：`ams/01`~`ams/12` 对应专题。
 - 显示侧联动：`sf/01`~`sf/08`。
 - 可落地代码示例风格：`sf/demos/`（AMS 侧可参照其「完整代码 + 集成 + 验证」结构补做）。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

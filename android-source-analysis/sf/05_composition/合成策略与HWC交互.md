@@ -1,5 +1,7 @@
 # 合成策略与 HWC 交互（功能 05）
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`DisplayHardware/HWComposer.cpp`、`ComposerHal.cpp`、`hardware/interfaces/graphics/composer/2.4/`
 > 行号来自真实 Grep/Read；未核实的以方法名级描述并标注边界。
@@ -335,3 +337,7 @@ adb shell dumpsys SurfaceFlinger --list
 - 合成节拍：`sf/03_vsync_sync`。
 - 全链路：`sf/02_display_pipeline`。
 - 定制实战（水印/overlay/多屏）：`sf/08_practice`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

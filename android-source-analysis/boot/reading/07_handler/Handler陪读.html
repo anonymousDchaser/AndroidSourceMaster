@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Handler、Looper 与 MessageQueue 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">boot</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Handler\u3001Looper \u4e0e MessageQueue \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [Boot](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u5bf9\u5e94\u4e13\u9898\uff1a[Handler\u3001Looper \u4e0e MessageQueue](../../10_handler/Handler_Looper\u4e0eMessageQueue.html)\n> \u524d\u7f6e\u77e5\u8bc6\uff1aJava Thread/ThreadLocal\u3001\u57fa\u672c\u94fe\u8868\u3001\u751f\u4ea7\u8005\u6d88\u8d39\u8005\u6a21\u578b\uff1b\u4e86\u89e3 `synchronized` \u4e0e `native` \u65b9\u6cd5\u3002\n> \u9884\u8ba1\u65f6\u957f\uff1a60-90 \u5206\u949f\u3002\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\uff0c\u884c\u53f7\u5747\u5728\u8be5\u57fa\u7ebf\u5b9e\u6d4b\u3002\n\n## \u8bfb\u7801\u76ee\u6807\n\n\u8bfb\u5b8c\u80fd\u56de\u7b54\u56db\u4e2a\u95ee\u9898\uff1a\n\n1. \u4e00\u4e2a\u7ebf\u7a0b\u4e3a\u4ec0\u4e48\u53ea\u80fd\u6709\u4e00\u4e2a Looper\uff1f\u4e3b\u7ebf\u7a0b Looper \u5728\u54ea\u521b\u5efa\uff1f\n2. \u6d88\u606f\u5982\u4f55\u6309\u65f6\u95f4\u5165\u961f\u3001\u5982\u4f55\u963b\u585e\u4e0e\u5524\u9192\uff1f\n3. \u540c\u6b65\u5c4f\u969c\u4e3a\u4ec0\u4e48\u53ea\u653e\u884c\u5f02\u6b65\u6d88\u606f\uff1f\u5b83\u548c VSync/Traversal \u4ec0\u4e48\u5173\u7cfb\uff1f\n4. \u4e3b\u7ebf\u7a0b\u5361\u987f/ANR \u65f6\uff0c\u5e94\u8be5\u770b\u54ea\u4e9b\u4ee3\u7801\u4e0e\u65e5\u5fd7\uff1f\n\n## Stage 1\uff1a\u5bf9\u8c61\u5173\u7cfb\u4e0e Looper \u521b\u5efa\n\n**\u6253\u5f00**\uff1a\n- `frameworks/base/core/java/android/os/Looper.java` \u884c 108-135\u3001260-292\n- `frameworks/base/core/java/android/os/Handler.java` \u884c 97-108\u3001255-259\n\n**\u5148\u770b\u4ec0\u4e48**\uff1a\n1. `prepare` \u4e3a\u4ec0\u4e48\u7528 `ThreadLocal`\uff1f\u91cd\u590d prepare \u4f1a\u600e\u6837\uff1f\n2. `prepareMainLooper` \u4e0e `prepare` \u7684 `quitAllowed` \u5dee\u5f02\uff1f\n3. `Handler` \u6784\u9020\u5982\u4f55\u62ff\u5230 Looper\uff1f\u4e0d\u4f20\u4f1a\u600e\u6837\uff1f\n\n**\u7b54\u6848\u8981\u70b9**\uff1a\n- `ThreadLocal` \u4fdd\u8bc1\u4e00\u7ebf\u7a0b\u4e00 Looper\uff1b\u91cd\u590d prepare \u629b `RuntimeException`\uff08`Looper.java:108` \u9644\u8fd1\uff09\u3002\n- `prepareMainLooper` \u8c03 `prepare(false)`\uff0c\u4e3b\u7ebf\u7a0b\u961f\u5217\u4e0d\u53ef quit\uff08`:127`\uff09\u3002\n- `Handler` \u4e3b\u6784\u9020\u4fdd\u5b58 `mLooper/mQueue`\uff08`Handler.java:255-259`\uff09\uff1b\u9690\u5f0f\u6784\u9020\u5df2 deprecated\uff08`:142-149`\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u5b50\u7ebf\u7a0b `new Handler()` \u4e00\u5b9a\u5d29\u6e83\u5417\uff1f\u4ec0\u4e48\u60c5\u51b5\u4e0b\u4e0d\u5d29\uff1f\n\n## Stage 2\uff1a\u5165\u961f\u4e0e\u963b\u585e\n\n**\u6253\u5f00**\uff1a\n- `frameworks/base/core/java/android/os/MessageQueue.java` \u884c 319-423\u3001549-601\n- `frameworks/base/core/java/android/os/Message.java` \u884c 153\u3001308\u3001374\n\n**\u5148\u770b\u4ec0\u4e48**\uff1a\n1. `enqueueMessage` \u5982\u4f55\u6309 `when` \u627e\u63d2\u5165\u70b9\uff1f`when=0` \u8d70\u54ea\uff1f\n2. `next` \u7684 `nativePollOnce` \u53c2\u6570\u600e\u4e48\u7b97\uff1f\u6ca1\u6709\u6d88\u606f\u65f6\u4f20\u4ec0\u4e48\uff1f\n3. `mQuitting` \u65f6\u5165\u961f\u4e3a\u4ec0\u4e48\u4e0d\u662f\u629b\u5f02\u5e38\uff1f\n\n**\u7b54\u6848\u8981\u70b9**\uff1a\n- \u6309 `when` \u5347\u5e8f\u63d2\u5165\uff1b`when=0` \u6216\u5c0f\u4e8e\u961f\u9996\u65f6\u63d2\u961f\u9996\uff08`MessageQueue.java:571-575`\uff09\u3002\n- `next` \u7528 `msg.when - now` \u4f5c\u4e3a\u8d85\u65f6\uff1b\u65e0\u6d88\u606f\u4f20 -1 \u6c38\u4e45\u963b\u585e\uff08`:350-368`\uff09\u3002\n- `mQuitting` \u65f6\u6253\u65e5\u5fd7\u3001`recycle`\u3001\u8fd4\u56de false\uff08`:559-564`\uff09\uff0c\u8c03\u7528\u65b9\u4e0d\u68c0\u67e5\u5c31\u9759\u9ed8\u4e22\u5931\u3002\n- `Message.obtain` \u4ece\u6c60\u53d6\uff0c`recycle` \u5f52\u8fd8\uff08`Message.java:153/308`\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u5ef6\u8fdf 10 \u79d2\u7684\u6d88\u606f\u4f1a\u521b\u5efa Timer \u5417\uff1f\u4e3a\u4ec0\u4e48\uff1f\n\n## Stage 3\uff1a\u5206\u53d1\u3001\u5c4f\u969c\u4e0e IdleHandler\n\n**\u6253\u5f00**\uff1a\n- `frameworks/base/core/java/android/os/Looper.java` \u884c 159-215\n- `frameworks/base/core/java/android/os/MessageQueue.java` \u884c 342-348\u3001377-421\u3001472\u3001517\n- `frameworks/base/core/java/android/view/ViewRootImpl.java` \u884c 2329\u30012346\n\n**\u5148\u770b\u4ec0\u4e48**\uff1a\n1. `loopOnce` \u7684 Printer \u6253\u70b9\u5728\u54ea\uff1f\u6162\u65e5\u5fd7\u9608\u503c\u4ece\u54ea\u6765\uff1f\n2. \u5c4f\u969c\u8282\u70b9\u7684 `target` \u662f\u4ec0\u4e48\uff1f`next` \u5982\u4f55\u8df3\u8fc7\u540c\u6b65\u6d88\u606f\uff1f\n3. `IdleHandler` \u5728\u4ec0\u4e48\u6761\u4ef6\u4e0b\u6267\u884c\uff1f\u8fd4\u56de\u503c\u542b\u4e49\uff1f\n\n**\u7b54\u6848\u8981\u70b9**\uff1a\n- `loopOnce` \u5728\u5206\u53d1\u524d\u540e\u6253 `>>>>> Dispatching` / `<<<<< Finished`\uff08`Looper.java:168-171`\uff09\u3002\n- \u5c4f\u969c\u662f `target == null` \u8282\u70b9\uff1b`next` \u53ea\u627e `isAsynchronous()`\uff08`MessageQueue.java:342-348`\uff09\u3002\n- `IdleHandler` \u5728\u961f\u5217\u7a7a\u6216\u961f\u9996\u672a\u5230\u671f\u65f6\u6267\u884c\uff0c\u8fd4\u56de false \u8868\u793a\u79fb\u9664\uff08`:377-421`\uff09\u3002\n- `ViewRootImpl.scheduleTraversals` \u6295\u5c4f\u969c\uff08`:2329`\uff09\uff0c`doTraversal` \u540e\u79fb\u9664\uff08`:2346`\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u5c4f\u969c\u672a\u79fb\u9664\u4f1a\u8868\u73b0\u4e3a\u4ec0\u4e48\uff1f\u7ebf\u7a0b\u4f1a ANR \u5417\uff1f\n\n## Stage 4\uff1aHandlerThread\u3001\u4e3b\u7ebf\u7a0b\u4e0e\u7cfb\u7edf\u670d\u52a1\n\n**\u6253\u5f00**\uff1a\n- `frameworks/base/core/java/android/os/HandlerThread.java` \u884c 28-100\n- `frameworks/base/core/java/android/app/ActivityThread.java` \u884c 7895-7946\n- `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java` \u884c 2411-2420\n- `frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java` \u884c 749\u3001756\u30015363\n\n**\u5148\u770b\u4ec0\u4e48**\uff1a\n1. `HandlerThread.run` \u7684\u987a\u5e8f\uff1f`getLooper` \u4e3a\u4ec0\u4e48\u53ef\u80fd\u963b\u585e\uff1f\n2. `ActivityThread.main` \u5728\u54ea\u521b\u5efa\u4e3b Looper\u3001\u5728\u54ea loop\uff1f\n3. AMS \u4e3a\u4ec0\u4e48\u53e6\u8d77 `ServiceThread`\uff1fWMS \u7684 `mH` \u4e0e `mAnimationHandler` \u4e3a\u4ec0\u4e48\u5206\u5f00\uff1f\n\n**\u7b54\u6848\u8981\u70b9**\uff1a\n- `run`\uff1a`Looper.prepare` \u2192 \u901a\u77e5 `mLooper` \u2192 `onLooperPrepared` \u2192 `Looper.loop`\uff08`HandlerThread.java:58-68`\uff09\u3002\n- `getLooper` \u5728 Looper \u672a\u5efa\u597d\u65f6 `wait`\uff08`:77-93`\uff09\uff1b\u7ebf\u7a0b\u672a start \u8fd4\u56de null\u3002\n- `ActivityThread.main`\uff1a`prepareMainLooper`\uff08`:7917`\uff09\u2192 `attach`\uff08`:7931`\uff09\u2192 `Looper.loop`\uff08`:7946`\uff09\u3002\n- AMS `mHandlerThread` + `mHandler`\uff08`:2411-2414`\uff09\uff1bWMS `mH`\uff08`:749`\uff09\u4e0e\u52a8\u753b Handler\uff08`:756`\uff09\u5206\u7ebf\u7a0b\u907f\u514d\u4e92\u76f8\u62d6\u6162\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- `HandlerThread.quitSafely()` \u540e\u8fd8\u80fd `getLooper()` \u5417\uff1f\u518d\u53d1\u6d88\u606f\u4f1a\u600e\u6837\uff1f\n\n## Stage 5\uff1aChoreographer\u3001VSync \u4e0e\u6392\u969c\n\n**\u6253\u5f00**\uff1a\n- `frameworks/base/core/java/android/view/Choreographer.java` \u884c 1244\u30011278\u30011296\u3001752\u3001999\n- `frameworks/base/core/java/android/os/Looper.java` \u884c 277-283\u3001294-304\u3001345\n- `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java` \u884c 510\u30013458\n\n**\u5148\u770b\u4ec0\u4e48**\uff1a\n1. `onVsync` \u662f\u76f4\u63a5 `doFrame` \u5417\uff1f\u6d88\u606f\u600e\u4e48\u5165\u961f\uff1f\n2. \u6162\u65e5\u5fd7\u5c5e\u6027\u540d\u4e0e\u6253\u5370\u683c\u5f0f\uff1f\n3. ANR \u5806\u6808\u5199\u5230\u54ea\u91cc\uff1f\u8c01 dump\uff1f\n\n**\u7b54\u6848\u8981\u70b9**\uff1a\n- `onVsync` \u628a `doFrame` \u5305\u6210\u6d88\u606f `sendMessageAtTime`\uff08`Choreographer.java:1278`\uff09\uff0c\u5728 `:1296` \u6267\u884c\u3002\n- \u6162\u65e5\u5fd7\u5c5e\u6027 `log.looper.<uid>.<thread>.slow`\uff08`Looper.java:277-283`\uff09\uff0c\u6253\u5370 `Slow dispatch/delivery`\uff08`:294-304`\uff09\u3002\n- ANR trace \u76ee\u5f55 `/data/anr`\uff08`ActivityManagerService.java:510`\uff09\uff0c`dumpStackTraces`\uff08`:3458`\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- VSync \u5230\u4e86\u4f46\u6ca1\u7ed8\u5236\uff0c\u53ef\u80fd\u5361\u5728\u54ea\u51e0\u4e2a\u73af\u8282\uff1f\n\n## \u5e38\u89c1\u65e5\u5fd7\u4e0e\u8bc1\u636e\u901f\u67e5\n\n| \u5173\u952e\u5b57 | \u542b\u4e49 | \u51fa\u5904 |\n|---|---|---|\n| `>>>>> Dispatching to` | \u5f00\u59cb\u5206\u53d1\u67d0\u6761\u6d88\u606f | `Looper.java:170-171` |\n| `Slow dispatch took` | \u5355\u6761\u6d88\u606f\u6267\u884c\u8d85\u8fc7\u9608\u503c | `Looper.java:294-304` |\n| `sending message to a Handler on a dead thread` | \u961f\u5217\u5df2 quit\uff0c\u6d88\u606f\u88ab\u4e22\u5f03 | `MessageQueue.java:559-564` |\n| `Main thread not allowed to quit` | \u4e3b\u7ebf\u7a0b\u961f\u5217\u88ab quit | `MessageQueue.java:425-428` |\n| `No Looper; Looper.prepare() wasn't called` | \u5b50\u7ebf\u7a0b\u76f4\u63a5 new Handler | `Looper.java:262-264` |\n\n```bash\n# \u4e3b\u7ebf\u7a0b\u6162\u6d88\u606f\nadb shell setprop log.looper.<uid>.main.slow 1\nadb logcat -s Looper\n\n# ANR \u5806\u6808\nadb shell ls /data/anr/\nadb shell cat /data/anr/traces.txt\n```\n\n## \u5361\u70b9\u6e05\u5355\n\n1. **Java Looper \u2260 native Looper**\uff1aJava \u5728 `android.os.Looper`\uff0cnative \u5728 `system/core/libutils/Looper.cpp`\uff1b\u4e24\u8005\u90fd\u57fa\u4e8e\u963b\u585e\u5524\u9192\uff0c\u4f46\u4e0d\u662f\u540c\u4e00\u4e2a\u7c7b\u3002\n2. **\u5c4f\u969c\u4e0d\u662f\u666e\u901a\u6d88\u606f**\uff1a`target == null`\uff1b\u53ea\u653e\u884c\u5f02\u6b65\u6d88\u606f\uff1b\u5fc5\u987b\u914d\u5bf9\u79fb\u9664\u3002\n3. **\u4e3b\u7ebf\u7a0b\u4e0d\u53ef quit**\uff1a`prepareMainLooper` \u4f20 `false`\uff1b`MessageQueue.quit` \u4f1a\u629b\u5f02\u5e38\u3002\n4. **quit \u540e send \u4e0d\u5d29**\uff1a\u53ea\u6253\u65e5\u5fd7\u5e76\u4e22\u6d88\u606f\uff1b\u5173\u952e\u8def\u5f84\u8981\u68c0\u67e5 `sendMessage` \u8fd4\u56de\u503c\u3002\n5. **Handler \u6cc4\u6f0f**\uff1a\u975e\u9759\u6001\u5185\u90e8\u7c7b\u6301\u6709 Activity\uff1b\u6d88\u606f\u672a\u5904\u7406\u5b8c\u5c31\u6cc4\u6f0f\u3002\n\n## \u901a\u5173\u6807\u51c6\n\n- \u80fd\u753b\u51fa\u300cThread \u2192 Looper \u2192 MessageQueue \u2192 Handler \u2192 Message\u300d\u5173\u7cfb\u56fe\u3002\n- \u80fd\u6307\u51fa `enqueueMessage`\u3001`next`\u3001`loopOnce`\u3001`dispatchMessage` \u56db\u4e2a\u5173\u952e\u884c\u53f7\u3002\n- \u80fd\u89e3\u91ca\u540c\u6b65\u5c4f\u969c\u4e0e `ViewRootImpl`/Choreographer \u7684\u5173\u7cfb\u3002\n- \u80fd\u8bf4\u51fa\u4e3b\u7ebf\u7a0b\u5361\u987f\u7684\u81f3\u5c11\u4e09\u79cd\u8bc1\u636e\uff1a\u6162\u65e5\u5fd7\u3001`/data/anr`\u3001`dumpsys activity`\u3002\n\n## \u56de\u5230\u4e13\u9898\n\n- \u5bf9\u8c61\u6a21\u578b\u4e0e\u8bbe\u8ba1\u7406\u5ff5\uff1a\u4e13\u9898\u7b2c 1 \u7ae0\u3002\n- \u5165\u961f/\u963b\u585e/\u5c4f\u969c/\u5206\u53d1\uff1a\u4e13\u9898 2.3-2.6\u3002\n- HandlerThread \u4e0e\u7cfb\u7edf\u670d\u52a1\uff1a\u4e13\u9898 2.7-2.8\u3002\n- \u6392\u969c\u4e0e\u9762\u8bd5\uff1a\u4e13\u9898\u7b2c 4\u30018 \u7ae0\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [Boot \u7248\u672c\u6f14\u8fdb](../../11_version_diff/Boot\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # 应用退出追踪 AppExitInfo（功能⑫）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / SDK 33 / TP1A
 > 核心文件：
 > - `frameworks/base/services/core/java/com/android/server/am/AppExitInfoTracker.java`
@@ -530,3 +532,7 @@ adb logcat -s ActivityManager | grep -iE "exit|kill|died"
 - ANR/Crash 上报：`ams/08_error_anr`。
 - FGS 限制导致的杀进程：`ams/10_fgs_bgstart`。
 - 进程死亡回收：`ams/06_process`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

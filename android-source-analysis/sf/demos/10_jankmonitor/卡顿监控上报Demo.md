@@ -1,5 +1,7 @@
 # Demo 10：帧级卡顿监控与上报（FrameTimeline + TimeStats 全链路）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应：`sf/07` 案例 10「厂商级卡顿监控上报（FrameTimeline 扩展）」
 > 落地方式：SF 侧 display 帧聚合（C++ 补丁）+ 系统服务解析上报（Java）+ statsd 拉取
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 平台分支）
@@ -872,3 +874,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：VSync 与帧预算的基础见 `sf/03`；合成路径与 HWC/GPU 分流见 `sf/02`；观测类定制的整体定位见 `sf/07` 案例 10。本文只负责"卡顿数据从哪来、怎么算、怎么送出去"这一段。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

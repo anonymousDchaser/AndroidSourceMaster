@@ -1,5 +1,7 @@
 # 应用侧事件接收与分发 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/07_app_receive/应用侧事件接收与分发.md`](../07_app_receive/应用侧事件接收与分发.md)（原理、面试答案、模块关系在专题；本文只给读码路线与自测问题）
 > **前置知识**：读过 [`06_input_channel陪读.md`](06_input_channel陪读.md)，知道 App 手里是 client 端 fd；知道 `InputConsumer::consume` 能把 socket 字节变成 `InputEvent*`；知道 `Looper` / `MessageQueue` 的基本关系。不要求先懂 `InputStage` 责任链。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 35 分钟，Stage 5 约 35 分钟，Stage 6 约 40 分钟）。
@@ -235,3 +237,7 @@ adb logcat -d | grep -i "InputEventReceiver"       # 回执异常/已 dispose �
 - 第 2.6 节——对照 Stage 6 前半；**JNI 回执片段请以本文卡点 6 为准**（基线是 outbound 队列，不是 `finish.seq != 0` 直写）。
 - 第 2.7 节与 Q7——对照 Stage 6 后半；9217/9218 的区分保持。
 - 第 6 章「边界说明」——确认 Choreographer 只讲调用点，VSync 与绘制不在本文范围。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

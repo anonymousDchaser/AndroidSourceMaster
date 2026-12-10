@@ -1,5 +1,7 @@
 # Demo 01：开机速度优化（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 1
 > 机制基础：`ams/01` 启动流程
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
@@ -798,3 +800,7 @@ adb push <原版>/services.jar /system/framework/ && adb reboot
 ---
 
 > **与其它文档的衔接**：AMS 启动机制见 `ams/01`；后台限制对开机广播的影响见 `02_bg_whitelist`；开机阶段卡死见 `03_anr`；进程预热见 `07_preload`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

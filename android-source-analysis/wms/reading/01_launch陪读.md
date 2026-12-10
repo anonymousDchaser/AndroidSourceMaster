@@ -1,5 +1,7 @@
 # WMS 启动流程 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/01_launch/WMS启动流程与体系结构.md`](../01_launch/WMS启动流程与体系结构.md)（原理、面试答案、模块关系在专题里；本文只回答「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `SystemServer` 是 `system_server` 进程的引导器；了解 `ServiceManager.addService` 与 `LocalServices` 的区别；知道 `Handler.runWithScissors` 是「投递到目标线程并同步等待」；不需要预先读过 WMS 其它专题。
 > **预计时长**：2.5-3 小时（Stage 1 约 25 分钟，Stage 2-4 各 35 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
@@ -212,3 +214,7 @@ adb logcat -d | grep -iE "WATCHDOG|watchdog"             # 对应 WMS 行 1433
 - 第 4 章 Q1/Q2/Q3/Q6/Q7——检验能否不看书说出对应行号。
 - 第 6 章「边界说明」——确认 SurfaceFlinger、Binder 驱动、Watchdog 的职责边界。
 - 第 8 章 8.3「版本差异」——解释为什么本基线的行号与网文对不上。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

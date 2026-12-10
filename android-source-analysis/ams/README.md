@@ -1,7 +1,9 @@
 # AMS 全功能学习导航总览
 
+> 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
+
 > 本索引是 `android-source-analyzer` 在源码根目录 上对 **ActivityManagerService（AMS）** 全功能拆解的**总入口**。
-> 共 12 个功能专题，每个专题均含：设计理念 + 源码级剖析（绝对路径+行号）+ Mermaid 时序/状态图 + 大厂面试题 Top10 + 新手阅读指引（含答案）+ 边界说明，并提供 Markdown 与 HTML5 双格式。
+> 共 15 个专题（12 功能 + 1 定制实战 + 1 故障树 + 1 版本演进），每个专题均含：设计理念 + 源码级剖析（绝对路径+行号）+ Mermaid 时序/状态图 + 大厂面试题 Top10 + 新手阅读指引（含答案）+ 边界说明，并提供 Markdown 与 HTML5 双格式。
 >
 > 路径约定：下文所有 `frameworks/base/...` 均**相对 AOSP 根目录**，即你指定的 `源码根目录`。不同 Android 版本中部分 Helper 类（如 `ContentProviderHelper`、`PhantomProcessList`）可能拆分或改名，建议在 `am/`、`wm/` 包内 `grep` 确认。
 
@@ -59,10 +61,12 @@ graph TD
 | 07 | 内存与 OOM | 进程优先级评分与回收触发 | `services/core/java/com/android/server/am/OomAdjuster.java`、`ProcessList.java` | oom_adj / procState、LMK、applyOomAdjLocked | [MD](07_memory_oom/内存与OOM管理.md) / [HTML](07_memory_oom/内存与OOM管理.html) |
 | 08 | 异常：ANR 与 Crash | 系统如何发现并处置无响应/崩溃 | `services/core/java/com/android/server/am/AppErrors.java`、`AnrHelper.java`、`services/core/java/com/android/server/Watchdog.java` | 4 类 ANR 超时、Crash 处理、Watchdog 看门狗 | [MD](08_error_anr/异常处理ANR与Crash.md) / [HTML](08_error_anr/异常处理ANR与Crash.html) |
 | 09 | 多用户管理 | uid 分段 + 用户状态机 + 切换广播 | `services/core/java/com/android/server/am/UserController.java`、`UserState.java`、`core/java/android/os/UserHandle.java`、`UserManager.java` | PER_USER_RANGE=100000、6 态状态机、切换屏障 | [MD](09_multiuser/多用户管理.md) / [HTML](09_multiuser/多用户管理.html) |
-| 10 | 前台服务与后台启动限制 | 后台行为管控的总闸 | `services/core/java/com/android/server/am/AppRestrictionController.java`、`ActiveServices.java` | FGS 类型、后台启动限制、BASE_APP_STATE_TRACKER | [MD](10_fgs_bgstart/前台服务与后台启动限制.md) / [HTML](10_fgs_bgstart/前台服务与后台启动限制.md) |
+| 10 | 前台服务与后台启动限制 | 后台行为管控的总闸 | `services/core/java/com/android/server/am/AppRestrictionController.java`、`ActiveServices.java` | FGS 类型、后台启动限制、BASE_APP_STATE_TRACKER | [MD](10_fgs_bgstart/前台服务与后台启动限制.md) / [HTML](10_fgs_bgstart/前台服务与后台启动限制.html) |
 | 11 | 进程冻结/压缩/Phantom | 后台进程的冻结与资源回收 | `services/core/java/com/android/server/am/CachedAppOptimizer.java`、`PhantomProcessList.java` | freezer、compaction、PhantomProcess 追踪 | [MD](11_freezer_phantom/进程冻结压缩与PhantomProcess.md) / [HTML](11_freezer_phantom/进程冻结压缩与PhantomProcess.html) |
 | 12 | 应用退出追踪 | 进程为何死、死因留档 | `services/core/java/com/android/server/am/AppExitInfoTracker.java`、`core/java/android/app/ApplicationExitInfo.java` | 退出原因分类、历史记录、隐私过滤 | [MD](12_exitinfo/应用退出追踪AppExitInfo.md) / [HTML](12_exitinfo/应用退出追踪AppExitInfo.html) |
 | 13 | AMS 深度定制实战 | 厂商级 AMS 定制 Top10：开机优化/后台限制/ANR/多用户/保活/minfree/预加载/Watchdog/性能/监控，含思路与修改点 | `SystemServer.java`、`ActiveServices.java`、`AnrHelper.java`、`OomAdjuster.java` 等 | 六个面向的定制 hook 点 | [MD](13_customization/ActivityManagerService深度定制实战.md) / [HTML](13_customization/ActivityManagerService深度定制实战.html) |
+| 14 | AMS 故障树与排障手册 | 从症状到根因：启动/Activity/ANR/Service/FGS/广播/Provider/进程/冻结/Watchdog | `ActivityStarter.java`、`ActiveServices.java`、`BroadcastQueue.java`、`OomAdjuster.java`、`Watchdog.java` 等 | 五层证据模型 + 命令速查 + Top10 故障 | [MD](14_troubleshooting/AMS故障树与排障手册.md) / [HTML](14_troubleshooting/AMS故障树与排障手册.html) |
+| 15 | AMS 版本演进与 Android 14-16 差异 | 新版 FGS/BAL、进程/冻结、广播、ANR、多用户、ExitInfo 的变化与源码位置 | `ActivityManagerService`、`BroadcastQueue*`、`ActiveServices`、`CachedAppOptimizer`、`OomAdjuster`、`UserController` | 14/15/16 变化 + 迁移影响 + 路径索引 | [MD](15_version_diff/AMS版本演进与Android14-16差异.md) / [HTML](15_version_diff/AMS版本演进与Android14-16差异.html) |
 
 ## Demo 专区（AMS 定制可照抄落地）
 
@@ -81,6 +85,10 @@ graph TD
 | [08 Watchdog 增强](demos/08_watchdog/Watchdog监控增强Demo.md) | 锁持有者/主线程/消息 dump | ✅ 完整 |
 | [09 锁与性能优化](demos/09_perf/AMS锁与性能优化Demo.md) | swap 模式 + 异步化（核心工程范式） | ✅ 完整 |
 | [10 生命周期监控上报](demos/10_lifecycle_monitor/生命周期监控上报Demo.md) | 启动/死亡打点 + 聚合落盘上报 | ✅ 完整 |
+
+## 故障树与排障专区
+
+[AMS 故障树与排障手册](14_troubleshooting/AMS故障树与排障手册.md)：按「App → AMS/ATMS → 进程/调度 → 系统服务 → 内核/驱动」五层证据模型，覆盖启动卡住、Activity 启动失败、ANR、Service/FGS 超时、广播超时、Provider 死锁、进程被杀/OOM、冻结/ExitInfo、Watchdog，并提供 `dumpsys activity`、EventLog、`/data/anr` 的读法。
 
 ## 源码陪读专区（独立读码路线）
 
@@ -129,6 +137,8 @@ android-source-analysis/
 │   ├── 09_multiuser/
 │   ├── 10_fgs_bgstart/
 │   ├── 11_freezer_phantom/
-│   └── 12_exitinfo/
+│   ├── 12_exitinfo/
+│   ├── 13_customization/
+│   └── 14_troubleshooting/
 └── README.md                 # 本导航（总入口）
 ```

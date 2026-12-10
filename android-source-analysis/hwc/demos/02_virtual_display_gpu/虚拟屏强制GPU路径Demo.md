@@ -1,5 +1,7 @@
 # 虚拟屏强制 GPU 路径 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 案例二「虚拟屏强制 GPU 路径」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：**本基线已经自带两级开关**——init 期属性 `debug.sf.enable_hwc_vds`（默认 `1`）与运行时 transaction `1021`，都落到 `SurfaceFlinger::enableHalVirtualDisplays`（`SurfaceFlinger.cpp:648-657`）。真正缺的是**按应用/用途的细粒度控制**与**持久化**，本文的定制都建立在这两个原生开关之上。
@@ -529,3 +531,7 @@ AOSP 的 `debug.sf.enable_hwc_vds` 默认 `false`，因为它假设 HAL 虚拟�
 | 同上 | 916-924 | init 期 HAL VDS 开关 |
 | 同上 | 3519-3528 | MTK 虚拟屏创建分支与 `isWFD` |
 | 同上 | 6978-6989 | transaction 1021 运行时切换 |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

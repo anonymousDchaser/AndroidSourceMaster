@@ -1,5 +1,7 @@
 # Demo 08：系统级录屏 / 投屏定制（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 6「系统级录屏 / 投屏定制（VirtualDisplay）」
 > 落地方式：系统服务 Java 类（MediaProjection 授权 / 系统直连双入口）+ SF 侧 C++ 观测补丁 + 属性开关
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；本文所有行号均来自本基线真实 grep/sed）
@@ -787,3 +789,7 @@ adb reboot
 - 缓解：按 4.2 策略 B，长驻 DVR 两路占 HAL，第三路降 480p15 或分时复用；MTK 分支可用 `SurfaceFlinger.cpp` 行 521 的 `debug.sf.enable_hwc_vds`、行 3520 的 `specificKindDisplay` 与行 6981 的运行时开关把 WFD 单独路由到 HWC。
 
 **加分项**：`mDefaultUseHWCToComposeVirtualDisplay` 默认 1（行 521），但原生 AOSP 没有 `MTK_SF_HWC_VDS_SUPPORT` 这段分支；把厂商补丁行为当成 AOSP 原生结论，是这类问题最常见的高分陷阱。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

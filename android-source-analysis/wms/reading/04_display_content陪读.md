@@ -1,5 +1,7 @@
 # DisplayContent 与多屏管理 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/04_display_content/DisplayContent与多屏管理.md`](../04_display_content/DisplayContent与多屏管理.md)（多屏设计、策略算法、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过专题 03 的层级树（知道 `RootWindowContainer` → `DisplayContent` → `DisplayArea` 的父子关系）；知道 DMS（`DisplayManagerService`）负责显示设备发现；了解 `SurfaceControl.Transaction` 是批量提交图层属性的句柄。
 > **预计时长**：3 小时（Stage 1 约 25 分钟，Stage 2-3 各 35 分钟，Stage 4 约 45 分钟，Stage 5 约 35 分钟，Stage 6 约 30 分钟）。
@@ -203,3 +205,7 @@
 - 第 4 章 Q1/Q3/Q4/Q5/Q9——检验能否说清 DisplayContent 与 DMS 的分工。
 - 第 6 章「边界说明」——确认设备枚举、SF DisplayDevice、InputMonitor 的边界。
 - 第 8 章 8.3「版本差异」——对照本文卡点 5/8/9。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

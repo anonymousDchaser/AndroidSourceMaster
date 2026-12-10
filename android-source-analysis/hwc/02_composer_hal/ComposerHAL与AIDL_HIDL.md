@@ -1,5 +1,7 @@
 # ComposerHAL 与 AIDL HIDL（功能 02）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `sed` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\ComposerHal.h`。
 > 核心文件：`DisplayHardware/ComposerHal.h`、`ComposerHal.cpp`、`AidlComposerHal.h`、`AidlComposerHal.cpp`、`HidlComposerHal.h`、`HidlComposerHal.cpp`、`HWC2.h`、`HWC2.cpp`；接口定义 `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/IComposerClient.aidl` 与 `DisplayCommand.aidl`。
@@ -597,3 +599,7 @@ adb shell dumpsys SurfaceFlinger --timestats
 - 问「命令怎么攒批」→ 答 Writer 队列 + 64KiB + validate/present 触发 execute，并补两轨载体差异。
 - 问「CommandEngine 在哪」→ 直接答「本基线不存在，实际是四组 Writer/Reader 类」，比硬背类名得分高。
 - 专题衔接：启动与三层抽象见 `hwc/01_architecture`；Display 与 Layer 生命周期、热插拔见 `hwc/03_layer_display`；合成协商见 `sf/05_composition`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # Demo 02：按键重映射（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/` 输入子系统总链路 ｜ 相关：`ims/demos/01_global_monitor`、`ims/demos/03_touch_filter`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**按键重映射只有一个真问题——你的覆盖写在第几层**。改 `.kl` 是改「查表结果」，改 `processKey` 是改「一次事件」，改 `EventHub::mapKey` 尾部是改「映射的最终裁决」（但状态查询走 KL 反查，看不见这层覆盖），改 `PhoneWindowManager` 是改「事件要不要投出去」。选错层，症状不是报错，而是「改了没反应」「只对部分 App 生效」「一改全键盘废」。
@@ -747,3 +749,7 @@ adb logcat -s EventHub | grep imsDemo                      # 命中时会打印 
 ---
 
 > **衔接**：映射结果的全局观测见 `ims/demos/01_global_monitor`；触摸侧区域过滤见 `ims/demos/03_touch_filter`；dispatch 之后的焦点归属见 `wms/demos/02_focus_top`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

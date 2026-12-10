@@ -1,5 +1,7 @@
 # Demo 03：分屏与小窗策略（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/` 多窗口与窗口容器
 > 前置阅读：`wms/demos/02_focus_top`（层级与焦点）、`wms/demos/01_global_watermark`（层号基础）
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
@@ -669,3 +671,7 @@ adb shell dumpsys activity activities | grep -E "bounds"   # 应恢复可拖动
 - 旋转：`SplitLayout.initDividerPosition`（行 260）直接用 `getMiddleTarget`。
 - 退出：保留车控或系统的强制退出通道，不能只靠手势。
 - 加分项：三处补丁都要放在 `FixedSplitPolicy.enabled()` 分支内，默认关闭，保证可回退。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

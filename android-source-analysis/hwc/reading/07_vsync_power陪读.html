@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VSync 与电源管理 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">HWC</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# VSync \u4e0e\u7535\u6e90\u7ba1\u7406 \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [HWC](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`hwc/07_vsync_power/VSync\u4e0e\u7535\u6e90\u7ba1\u7406.md`](../07_vsync_power/VSync\u4e0e\u7535\u6e90\u7ba1\u7406.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u8bfb\u8fc7 01/04\uff1b\u77e5\u9053 VSync \u662f\u663e\u793a\u5237\u65b0\u8282\u62cd\uff1b\u4e86\u89e3 DOZE/AOD/\u606f\u5c4f\u7684\u57fa\u672c\u6982\u5ff5\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a60-80 \u5206\u949f\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\uff1b\u884c\u53f7\u5b9e\u6d4b\u3002\u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u6587\u4ef6 | \u884c\u53f7 |\n|---|---|---|\n| `setVsyncEnabled`\uff08HWComposer\uff09 | `.../DisplayHardware/HWComposer.cpp` | 372 |\n| `setPowerMode`\uff08HWComposer\uff09 | \u540c\u4e0a | 555 |\n| `Display::setVsyncEnabled` | `.../DisplayHardware/HWC2.cpp` | 532 |\n| `Display::setPowerMode` | \u540c\u4e0a | 498 |\n| `DisplayDevice::setPowerMode` | `.../DisplayDevice.cpp` | 175 |\n| `VsyncConfiguration` \u6784\u9020 | `Scheduler/VsyncConfiguration.cpp` | 61 |\n| `getCurrentConfigs` | \u540c\u4e0a | 79 / 81 |\n| `MessageQueue::handleMessage` | `Scheduler/MessageQueue.cpp` | 51 |\n| `commit` / `composite` | \u540c\u4e0a | 56 / 60 |\n| `initScheduler` | `SurfaceFlinger.cpp` | 3619 / 4067 |\n\n---\n\n## Stage 1\uff1aVSync \u4ece\u54ea\u91cc\u6765\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55/frameworks/native/services/surfaceflinger/Scheduler/VsyncConfiguration.cpp` \u884c **61-130**\uff1b`SurfaceFlinger.cpp` \u884c **3619**\u3001**4067-4120**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1aVSync \u662f HWC \u4ea7\u751f\u8fd8\u662f SF \u81ea\u5df1\u6a21\u62df\uff1f`VsyncConfiguration` \u7684\u76f8\u4f4d\u504f\u79fb\uff08App/SF \u5404 1ms\uff09\u5728\u54ea\u5b9a\u4e49\uff1f\u5237\u65b0\u7387\u53d8\u5316\u65f6\u76f8\u4f4d\u600e\u4e48\u66f4\u65b0\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. \u7269\u7406\u5c4f\u7684 VSync \u7531 HWC \u63d0\u4f9b\uff1bSF \u901a\u8fc7 EventThread \u5206\u53d1\u7ed9 App/SF \u4e24\u6761\u8fde\u63a5\u3002\n2. `VsyncConfiguration`\uff0861\uff09\u6309\u5f53\u524d\u5237\u65b0\u7387\u751f\u6210\u76f8\u4f4d\u914d\u7f6e\uff1b\u672c\u57fa\u7ebf\u9ed8\u8ba4 App/SF \u5404 1ms\uff08`VsyncConfiguration.cpp:119-121`\uff0c\u4e13\u9898\u5df2\u6821\u6b63\uff09\u3002\n3. \u5237\u65b0\u7387\u53d8\u5316\u65f6\u91cd\u65b0\u8ba1\u7b97 config\uff0c\u518d\u901a\u77e5 EventThread \u66f4\u65b0\u76f8\u4f4d\uff1b`initScheduler` \u5fc5\u987b\u5728 display \u5efa\u597d\u540e\u8c03\u7528\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u4e3a\u4ec0\u4e48 App \u4e0e SF \u7684 VSync \u8981\u9519\u5f00 1ms\uff1f\uff08\u63d0\u793a\uff1a\u907f\u514d\u540c\u4e00\u65f6\u523b\u62a2 CPU/GPU\u3002\uff09\n\n---\n\n## Stage 2\uff1aVSync \u5f00\u5173\u7684\u8c03\u7528\u94fe\n\n**\u6253\u5f00**\uff1a`.../DisplayHardware/HWComposer.cpp` \u884c **372-410**\uff1b`.../DisplayHardware/HWC2.cpp` \u884c **532-545**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u8c01\u4f1a\u8c03 `setVsyncEnabled`\uff1f`ENABLE`/`DISABLE` \u662f\u6bcf\u5e27\u90fd\u8bbe\u5417\uff1f\u5173\u6389 VSync \u540e SF \u600e\u4e48\u7ee7\u7eed\u5de5\u4f5c\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. SF/Scheduler \u5728\u9700\u8981\u65f6\u8c03 `HWComposer::setVsyncEnabled`\uff08372\uff09\uff0c\u6700\u7ec8\u5230 `Display::setVsyncEnabled`\uff08532\uff09\u3002\n2. \u4e0d\u662f\u6bcf\u5e27\u8bbe\u7f6e\uff1a\u53ea\u5728\u72b6\u6001\u5207\u6362\uff08\u5f00\u59cb/\u505c\u6b62\u5408\u6210\u3001doze\uff09\u65f6\u8bbe\uff0c\u907f\u514d\u65e0\u8c13\u8de8\u8fdb\u7a0b\u3002\n3. \u5173\u6389 VSync \u540e\uff0cSF \u53ef\u80fd\u4f9d\u8d56\u5b9a\u65f6\u5668/\u8f6f\u4ef6 VSync \u7ee7\u7eed\uff1b\u5177\u4f53\u53d6\u51b3\u4e8e Scheduler \u6a21\u5f0f\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c VSync \u4e00\u76f4 DISABLE\uff0cApp \u7684 Choreographer \u8fd8\u4f1a\u6536\u5230\u56de\u8c03\u5417\uff1f\uff08\u63d0\u793a\uff1a\u8f6f\u4ef6 VSync/\u5b9a\u65f6\u5668\u515c\u5e95\u3002\uff09\n\n---\n\n## Stage 3\uff1a\u7535\u6e90\u6a21\u5f0f\u4e0e DOZE\n\n**\u6253\u5f00**\uff1a`HWComposer.cpp` \u884c **555-620**\uff1b`HWC2.cpp` \u884c **498-530**\uff1b`DisplayDevice.cpp` \u884c **175-210**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`setPowerMode` \u652f\u6301\u54ea\u4e9b\u6a21\u5f0f\uff1fDOZE \u4e0e OFF \u7684\u533a\u522b\uff1f\u5207\u5230 OFF \u65f6 VSync \u8981\u4e0d\u8981\u5173\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. \u5e38\u89c1\u6a21\u5f0f\uff1aON\u3001DOZE\u3001DOZE_SUSPEND\u3001OFF\uff1bHAL \u53ef\u80fd\u53ea\u652f\u6301\u90e8\u5206\uff0cSF \u8981\u6309\u80fd\u529b\u964d\u7ea7\u3002\n2. DOZE \u4ecd\u53ef\u80fd\u4f4e\u9891\u5237\u65b0\uff08AOD\uff09\uff0cOFF \u5b8c\u5168\u505c\uff1b\u5207 OFF \u524d\u8981\u505c VSync/\u5408\u6210\uff0c\u907f\u514d\u7a7a\u8f6c\u3002\n3. `DisplayDevice::setPowerMode`\uff08175\uff09\u662f SF \u4fa7\u5165\u53e3\uff0c\u6700\u7ec8\u843d\u5230 `HWC2::Display::setPowerMode`\uff08498\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1aDOZE_SUSPEND \u4e0e DOZE \u7684\u5dee\u522b\u5bf9\u5408\u6210\u6709\u4ec0\u4e48\u5f71\u54cd\uff1f\uff08\u63d0\u793a\uff1a\u662f\u5426\u5141\u8bb8 GPU/HWC \u5524\u9192\u3002\uff09\n\n---\n\n## Stage 4\uff1aMessageQueue \u7684 commit/composite \u4e0e VSync\n\n**\u6253\u5f00**\uff1a`Scheduler/MessageQueue.cpp` \u884c **51-70**\uff1b`SurfaceFlinger.cpp` \u7684 `composite`\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`handleMessage` \u6536\u5230\u7684\u662f VSync \u8fd8\u662f\u666e\u901a\u6d88\u606f\uff1fcommit \u4e0e composite \u5404\u5728\u4ec0\u4e48\u9636\u6bb5\uff1f\u6389\u5e27\u65f6\u4e0b\u4e00\u4e2a VSync \u4f1a\u600e\u6837\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `handleMessage`\uff0851\uff09\u7531 VSync \u89e6\u53d1\uff1b\u5148 `commit`\uff0856\uff09\u5e94\u7528\u4e8b\u52a1\uff0c\u518d `composite`\uff0860\uff09\u5408\u6210\u3002\n2. \u5982\u679c composite \u8d85\u8fc7\u4e00\u4e2a VSync \u5468\u671f\uff0c\u4f1a\u4e22\u5e27\uff1bScheduler \u53ef\u80fd\u8c03\u6574\u76f8\u4f4d/\u8df3\u8fc7\u3002\n3. commit \u5fc5\u987b\u5728 composite \u524d\uff0c\u5426\u5219\u65b0\u4e8b\u52a1\u672c\u5e27\u4e0d\u53ef\u89c1\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u4e00\u5e27 composite \u8d85\u65f6\uff0cbuffer \u4f1a\u600e\u6837\uff1f\uff08\u63d0\u793a\uff1arelease fence \u5ef6\u8fdf\uff0c\u751f\u4ea7\u8005\u80cc\u538b\u3002\uff09\n\n---\n\n## Stage 5\uff1a\u7528 dumpsys/perfetto \u9a8c\u8bc1\n\n**\u6253\u5f00**\uff1a\u8bbe\u5907\u4e0a\u7684 `dumpsys SurfaceFlinger`\u3001`perfetto`/`systrace`\uff1b\u6e90\u7801\u4fa7 dump \u6bb5\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1adumpsys \u91cc VSync \u76f8\u4f4d/\u5237\u65b0\u7387\u5728\u54ea\uff1fperfetto \u91cc\u600e\u4e48\u533a\u5206 App/SF VSync\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `dumpsys SurfaceFlinger` \u6253\u5370 display \u5237\u65b0\u7387\u3001VSync \u914d\u7f6e\u3001EventThread \u72b6\u6001\u3002\n2. perfetto \u7684 `vsync`/`scheduler` trace \u70b9\u80fd\u770b App/SF \u4e24\u6761 VSync \u4e0e\u76f8\u4f4d\uff1b\u7ed3\u5408 `commit/composite` \u770b\u6389\u5e27\u3002\n3. \u5bf9\u6bd4 `--latency` \u7684 P90/P99\uff0c\u5224\u65ad\u662f VSync \u76f8\u4f4d\u95ee\u9898\u8fd8\u662f\u5408\u6210\u8d85\u65f6\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1aperfetto \u91cc\u540c\u4e00\u6761 VSync \u4e0a App \u4e0e SF \u7684 callback \u8c01\u5148\uff1f\uff08\u63d0\u793a\uff1a\u76f8\u4f4d\u914d\u7f6e\u3002\uff09\n\n---\n\n## \u8bfb\u7801\u7ec3\u4e60\uff1a\u628a VSync/\u7535\u6e90\u94fe\u8bb2\u6e05\u695a\n\n1. \u7269\u7406\u5c4f VSync \u7531\u8c01\u4ea7\u751f\u3001\u8c01\u5206\u53d1\uff1f\n   - \u53c2\u8003\uff1aHWC \u4ea7\u751f\uff0cEventThread \u5206\u53d1\u7ed9 App/SF\u3002\n2. App/SF \u76f8\u4f4d\u4e3a\u4ec0\u4e48\u9519\u5f00\uff1f\n   - \u53c2\u8003\uff1a\u907f\u514d\u540c\u4e00\u65f6\u523b\u62a2 CPU/GPU\uff1b\u672c\u57fa\u7ebf\u9ed8\u8ba4\u5404 1ms\u3002\n3. DOZE \u4e0e OFF \u7684\u533a\u522b\uff1f\n   - \u53c2\u8003\uff1aDOZE \u53ef\u80fd\u4f4e\u9891\u5237\u65b0\uff0cOFF \u5b8c\u5168\u505c\u3002\n4. VSync DISABLE \u540e Choreographer \u8fd8\u4f1a\u56de\u8c03\u5417\uff1f\n   - \u53c2\u8003\uff1a\u53ef\u80fd\u7531\u8f6f\u4ef6 VSync/\u5b9a\u65f6\u5668\u515c\u5e95\uff0c\u53d6\u51b3\u4e8e Scheduler \u6a21\u5f0f\u3002\n5. composite \u8d85\u65f6\u4f1a\u600e\u6837\uff1f\n   - \u53c2\u8003\uff1a\u4e22\u5e27\u3001release fence \u5ef6\u8fdf\u3001\u751f\u4ea7\u8005\u80cc\u538b\u3002\n\n| \u73b0\u8c61 | \u5148\u770b | \u53ef\u80fd\u6839\u56e0 |\n|---|---|---|\n| \u6389\u5e27 | commit/composite \u65f6\u95f4 | \u5408\u6210\u8d85\u65f6 |\n| \u606f\u5c4f\u8017\u7535 | setPowerMode | DOZE \u672a\u751f\u6548/VSync \u672a\u5173 |\n| \u76f8\u4f4d\u9519 | VsyncConfiguration | \u5237\u65b0\u7387\u53d8\u5316\u672a\u66f4\u65b0 |\n| AOD \u4e0d\u4eae | DOZE \u80fd\u529b | HAL \u4e0d\u652f\u6301\u3001\u7b56\u7565\u964d\u7ea7 |\n\n## \u8bfb\u7801\u65f6\u95f4\u76d2\u4e0e\u4ea7\u51fa\u7269\n\n\u5efa\u8bae\u628a\u6bcf\u4e2a Stage \u63a7\u5236\u5728 15-20 \u5206\u949f\uff0c\u8bfb\u5b8c\u5fc5\u987b\u7559\u4e0b\u300c\u53ef\u590d\u8ff0\u7684\u4e00\u53e5\u8bdd + \u4e00\u4e2a\u884c\u53f7\u300d\uff1a\n\n| Stage | \u65f6\u95f4\u76d2 | \u8bfb\u5b8c\u4ea7\u51fa\u7269 |\n|---|---|---|\n| 1 VSync \u6765\u6e90 | 20 \u5206\u949f | \u4e00\u53e5\u4e3b\u94fe\u6982\u62ec + 1 \u4e2a\u5173\u952e\u884c\u53f7 |\n| 2 \u5f00\u5173\u94fe | 20 \u5206\u949f | \u4e00\u5f20\u5bf9\u8c61\u5173\u7cfb\u56fe + 1 \u4e2a\u5206\u652f\u6761\u4ef6 |\n| 3 \u7535\u6e90\u6a21\u5f0f | 20 \u5206\u949f | \u4e00\u6761\u5931\u8d25\u8def\u5f84 + 1 \u4e2a\u6392\u67e5\u547d\u4ee4 |\n| 4 MessageQueue | 20 \u5206\u949f | \u4e00\u4e2a\u53ef\u9a8c\u8bc1\u7684 dumpsys/log \u5b57\u6bb5 |\n| 5 perfetto | 20 \u5206\u949f | \u4e00\u4e2a\u53ef\u56de\u9000\u7684\u5b9a\u5236\u70b9 |\n\n**\u4ea7\u51fa\u7269\u68c0\u67e5**\uff1a\n\n- \u80fd\u5426\u4e0d\u770b\u6587\u6863\uff0c\u7528 30 \u79d2\u8bb2\u6e05\u672c Stage \u7684\u4e3b\u94fe\uff1f\n- \u80fd\u5426\u5728\u6e90\u7801\u91cc\u6307\u51fa\u300c\u6539\u8fd9\u91cc\u4f1a\u5f71\u54cd\u8c01\u300d\uff1f\n- \u80fd\u5426\u8bf4\u51fa\u4e00\u4e2a\u300c\u5982\u679c\u8fd9\u91cc\u5931\u8d25\uff0c\u73b0\u8c61\u662f\u4ec0\u4e48\u300d\uff1f\n\n## \u5361\u70b9\u6e05\u5355\n\n- **VSync \u4e0d\u4e00\u5b9a\u6bcf\u5e27\u8bbe\u7f6e**\uff1a\u53ea\u5728\u72b6\u6001\u5207\u6362\u65f6\u8bbe\u3002\n- **DOZE \u4e0d\u7b49\u4e8e OFF**\uff1aAOD \u53ef\u80fd\u4ecd\u4f4e\u9891\u5237\u65b0\u3002\n- **\u76f8\u4f4d\u504f\u79fb\u662f\u672c\u57fa\u7ebf\u9ed8\u8ba4\u503c**\uff1aMTK \u53ef\u80fd\u6539\uff1b\u4ee5 `dumpsys` \u4e3a\u51c6\u3002\n- **VSync \u5173\u6389\u4e0d\u7b49\u4e8e\u663e\u793a\u505c**\uff1a\u8f6f\u4ef6/\u5b9a\u65f6\u5668\u53ef\u80fd\u515c\u5e95\u3002\n- **composite \u8d85\u65f6\u4f1a\u4e22\u5e27**\uff1a\u4e0d\u662f VSync \u672c\u8eab\u4e22\u4e86\u3002\n\n## \u901a\u5173\u6807\u51c6\n\n1. \u80fd\u753b\u51fa HWC VSync \u2192 EventThread \u2192 App/SF \u7684\u5206\u53d1\u94fe\u3002\n2. \u80fd\u8bf4\u51fa setVsyncEnabled/setPowerMode \u7684\u8c03\u7528\u70b9\u3002\n3. \u80fd\u89e3\u91ca DOZE/DOZE_SUSPEND/OFF \u7684\u5dee\u5f02\u3002\n4. \u80fd\u56de\u7b54\u672c\u6587 5 \u4e2a\u81ea\u6d4b\u95ee\u9898\u3002\n\n## \u56de\u5230\u4e13\u9898\n\n\u56de\u770b [`hwc/07_vsync_power/VSync\u4e0e\u7535\u6e90\u7ba1\u7406.md`](../07_vsync_power/VSync\u4e0e\u7535\u6e90\u7ba1\u7406.html) \u7684 2.1-2.6\uff1b\u4e0b\u4e00\u7ad9\u8bfb [08 \u5b9a\u5236\u966a\u8bfb](08_customization\u966a\u8bfb.html)\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [HWC \u7248\u672c\u6f14\u8fdb](../10_version_diff/HWC\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

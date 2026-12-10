@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ComposerHAL 与 AIDL/HIDL · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">HWC</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# ComposerHAL \u4e0e AIDL/HIDL \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [HWC](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`hwc/02_composer_hal/ComposerHAL\u4e0eAIDL_HIDL.md`](../02_composer_hal/ComposerHAL\u4e0eAIDL_HIDL.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u77e5\u9053 AIDL \u4e0e HIDL \u7684\u533a\u522b\uff1b\u4e86\u89e3\u300c\u547d\u4ee4\u7f13\u51b2/\u6279\u5904\u7406\u300d\u7684\u6982\u5ff5\uff1b\u8bfb\u8fc7\u4e13\u9898 01 \u7684 `HWComposer` \u5c01\u88c5\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a50-70 \u5206\u949f\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\uff1b\u884c\u53f7\u5b9e\u6d4b\u3002\u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u6587\u4ef6 | \u884c\u53f7 |\n|---|---|---|\n| Composer \u5de5\u5382 | `.../DisplayHardware/ComposerHal.cpp` | 28 |\n| \u7eaf\u865a\u63a5\u53e3 `Composer` | `.../DisplayHardware/ComposerHal.h` | 87 |\n| \u53ef\u9009\u80fd\u529b `OptionalFeature` | \u540c\u4e0a | 93 |\n| `isSupported` | \u540c\u4e0a | 102 |\n| `executeCommands` | \u540c\u4e0a | 115 |\n| `validateDisplay` | \u540c\u4e0a | 170 |\n| `presentDisplay` | \u540c\u4e0a | 149 |\n| AIDL \u5b9e\u73b0\u7c7b | `.../DisplayHardware/AidlComposerHal.h` | 55 |\n| HIDL \u5b9e\u73b0\u7c7b | `.../DisplayHardware/HidlComposerHal.h` | 165 |\n| 64KiB \u5199\u7f13\u51b2 | `AidlComposerHal.h` / `HidlComposerHal.h` | 245 / 368 |\n\n---\n\n## Stage 1\uff1a\u5148\u770b\u552f\u4e00\u9009\u8f68\u70b9\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55/frameworks/native/services/surfaceflinger/DisplayHardware/ComposerHal.cpp` \u884c **21-60**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1aAIDL \u4e0e HIDL \u7684\u5224\u65ad\u6761\u4ef6\u662f\u4ec0\u4e48\uff1f\u5982\u679c\u4e24\u4e2a\u670d\u52a1\u90fd\u58f0\u660e\u4e86\uff0c\u4f1a\u9009\u8c01\uff1f\u5931\u8d25\u65f6\u600e\u4e48\u56de\u9000\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `Composer::create`\uff0828\uff09\u5148\u5c1d\u8bd5 AIDL composer \u670d\u52a1\uff1b`AServiceManager_isDeclared` \u5224\u65ad\u670d\u52a1\u662f\u5426\u5b58\u5728\u3002\n2. \u4e0d\u5b58\u5728\u6216\u521b\u5efa\u5931\u8d25\u65f6\u56de\u9000 HIDL 2.1-2.4\uff1b\u4e24\u6761\u8f68\u9053\u7684 `Composer` \u7eaf\u865a\u63a5\u53e3\u76f8\u540c\uff0c\u6240\u4ee5\u4e0a\u5c42\u65e0\u611f\u3002\n3. \u9009\u8f68\u53ea\u53d1\u751f\u4e00\u6b21\uff0c\u540e\u7eed\u6240\u6709\u547d\u4ee4\u90fd\u8d70\u9009\u4e2d\u7684\u5b9e\u73b0\uff1b\u4e0d\u8981\u5728 `HWComposer` \u91cc\u518d\u505a\u7248\u672c\u5224\u65ad\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c\u8bbe\u5907\u540c\u65f6\u58f0\u660e AIDL \u4e0e HIDL composer\uff0c\u4f46 AIDL \u670d\u52a1\u542f\u52a8\u5931\u8d25\uff0cSF \u4f1a\u600e\u4e48\u529e\uff1f\uff08\u63d0\u793a\uff1a\u770b `create` \u7684\u5f02\u5e38\u5206\u652f\u3002\uff09\n\n---\n\n## Stage 2\uff1aComposer \u7eaf\u865a\u63a5\u53e3\u7684\u300c\u547d\u4ee4\u7f13\u51b2\u300d\u5951\u7ea6\n\n**\u6253\u5f00**\uff1a`.../DisplayHardware/ComposerHal.h` \u884c **87-180**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u4e3a\u4ec0\u4e48 `setLayer*` \u65b9\u6cd5\u5927\u591a\u6ca1\u6709\u8fd4\u56de\u503c\uff1f`executeCommands` \u4ec0\u4e48\u65f6\u5019\u88ab\u8c03\u7528\uff1f`OptionalFeature` \u89e3\u51b3\u4ec0\u4e48\u95ee\u9898\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `Composer` \u628a\u300c\u8bbe\u7f6e\u5c5e\u6027\u300d\u548c\u300c\u63d0\u4ea4\u300d\u5206\u5f00\uff1a`setLayerCompositionType` \u7b49\u53ea\u628a\u547d\u4ee4\u5199\u8fdb writer \u7f13\u51b2\uff0c`executeCommands`\uff08115\uff09\u624d\u771f\u6b63\u8de8\u8fdb\u7a0b\u63d0\u4ea4\u3002\n2. `validateDisplay`\uff08170\uff09\u4e0e `presentDisplay`\uff08149\uff09\u5185\u90e8\u4f1a\u89e6\u53d1 `executeCommands`\uff1b\u6240\u4ee5\u4e00\u5e27\u901a\u5e38\u53ea\u8de8\u8fdb\u7a0b\u4e24\u6b21\uff08validate\u3001present\uff09\uff0c\u800c\u4e0d\u662f\u6bcf\u4e2a\u5c5e\u6027\u4e00\u6b21\u3002\n3. `OptionalFeature`\uff0893\uff09+ `isSupported`\uff08102\uff09\u8ba9 SF \u6309 HAL \u80fd\u529b\u8d70\u4e0d\u540c\u5206\u652f\uff0c\u907f\u514d\u786c\u7f16\u7801\u300c\u67d0\u7248\u672c\u4e00\u5b9a\u652f\u6301\u67d0\u529f\u80fd\u300d\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c\u5728\u4e00\u5e27\u91cc\u8fde\u7eed\u8bbe\u7f6e 100 \u4e2a layer \u5c5e\u6027\uff0c\u4f1a\u8de8\u8fdb\u7a0b 100 \u6b21\u5417\uff1f\uff08\u63d0\u793a\uff1a\u770b writer \u7684\u6279\u91cf\u63d0\u4ea4\u3002\uff09\n\n---\n\n## Stage 3\uff1aAIDL \u4e0e HIDL \u7684\u5b9e\u73b0\u5dee\u5f02\n\n**\u6253\u5f00**\uff1a`.../DisplayHardware/AidlComposerHal.h` \u884c **55-260**\uff1b`.../DisplayHardware/HidlComposerHal.h` \u884c **165-380**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u4e24\u8fb9\u7684\u547d\u4ee4\u7f13\u51b2\u5206\u522b\u662f\u4ec0\u4e48\u7c7b\u578b\uff1f64KiB \u5e38\u91cf\u4e3a\u4ec0\u4e48\u4e00\u6837\uff1fAIDL \u7684\u5f3a\u7c7b\u578b\u547d\u4ee4\u5217\u8868\u6bd4 HIDL \u7684\u4e8c\u8fdb\u5236\u6d41\u591a\u4e86\u4ec0\u4e48\u5f00\u9500/\u597d\u5904\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. AIDL \u7528 `ComposerClientWriter` + `DisplayCommand` \u5f3a\u7c7b\u578b\u5217\u8868\uff1bHIDL \u7528 `CommandWriterBase` + \u4e8c\u8fdb\u5236\u547d\u4ee4\u6d41\u3002\n2. \u4e24\u8fb9\u7684 `kWriterInitialSize` \u90fd\u662f `64 * 1024 / sizeof(uint32_t) - 16`\uff08245/368\uff09\uff0c\u4e3a\u8bfb\u5199\u6307\u9488\u9884\u7559\u7a7a\u95f4\uff1b\u8fd9\u662f\u5386\u53f2\u7ea6\u5b9a\uff0c\u4e0d\u662f\u5de7\u5408\u3002\n3. AIDL \u5f3a\u7c7b\u578b\u66f4\u6613\u8c03\u8bd5\u3001\u8de8\u7248\u672c\u517c\u5bb9\u66f4\u597d\uff1bHIDL \u4e8c\u8fdb\u5236\u66f4\u7d27\u51d1\uff0c\u4f46\u89e3\u6790\u8026\u5408\u5728 `CommandReader` \u91cc\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u4e3a\u4ec0\u4e48 `executeCommands` \u7684\u8fd4\u56de\u9519\u8bef\u4e0d\u80fd\u7b80\u5355\u5ffd\u7565\uff1f\uff08\u63d0\u793a\uff1aHAL \u53ef\u80fd\u62d2\u7edd\u67d0\u4e2a layer \u7684 composition type\uff0c\u9700\u8981\u56de\u9000\u3002\uff09\n\n---\n\n## Stage 4\uff1avalidate \u2192 present \u7684\u4e24\u6b21\u63d0\u4ea4\n\n**\u6253\u5f00**\uff1a`.../DisplayHardware/HWC2.cpp` \u884c **121-190**\u3001**383-470**\u3001**539-570**\uff1b`HWComposer.cpp` \u884c **516-560**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`validateDisplay` \u8fd4\u56de\u7684 change \u5217\u8868\u662f\u4ec0\u4e48\uff1f`acceptChanges` \u4e3a\u4ec0\u4e48\u5fc5\u987b\u5728 present \u4e4b\u524d\uff1frelease fence \u4ece\u54ea\u6765\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `Display::validate`\uff08539\uff09\u89e6\u53d1 HAL \u6821\u9a8c\uff0c`getChangedCompositionTypes`\uff08161\uff09\u62ff\u56de HAL \u6539\u8fc7\u7684 composition type\uff1bSF \u636e\u6b64\u51b3\u5b9a\u54ea\u4e9b\u5c42\u56de\u9000 GPU\u3002\n2. `Display::acceptChanges`\uff08121\uff09\u628a\u6821\u9a8c\u7ed3\u679c\u56fa\u5316\uff1b\u4e0d\u8c03\u7528\u5c31 present\uff0cHAL \u4f1a\u8ba4\u4e3a\u72b6\u6001\u4e0d\u4e00\u81f4\u3002\n3. `Display::present`\uff08414\uff09\u8fd4\u56de present fence\uff1b`getReleaseFences`\uff08383\uff09\u62ff\u6bcf\u4e2a layer \u7684 release fence\uff0c`HWComposer::presentAndGetReleaseFences`\uff08516\uff09\u7edf\u4e00\u6536\u53e3\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a`validateDisplay` \u4e4b\u540e\u3001`presentDisplay` \u4e4b\u524d\uff0cSF \u8fd8\u80fd\u6539 layer \u5c5e\u6027\u5417\uff1f\uff08\u63d0\u793a\uff1achange \u5217\u8868\u5df2\u7ecf\u56fa\u5316\uff0c\u6539\u4e86\u8981\u91cd\u65b0 validate\u3002\uff09\n\n---\n\n## Stage 5\uff1a\u672c\u57fa\u7ebf\u600e\u4e48\u786e\u8ba4\u8d70\u7684\u662f AIDL \u8fd8\u662f HIDL\n\n**\u6253\u5f00**\uff1a\u8bbe\u5907\u4e0a\u7684 `lshal` / `dumpsys SurfaceFlinger`\uff1b\u6e90\u7801\u4fa7 `device/*/manifest.xml` \u4e0e `hardware/interfaces/graphics/composer/`\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1amanifest \u58f0\u660e\u4e86\u54ea\u4e9b composer \u5b9e\u4f8b\uff1f`dumpsys SurfaceFlinger` \u91cc HWC \u7684\u7248\u672c/\u670d\u52a1\u540d\u662f\u4ec0\u4e48\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `hardware/interfaces/graphics/composer/` \u5728\u672c\u57fa\u7ebf\u540c\u65f6\u6709 `2.1`-`2.4` \u4e0e `aidl`\uff1b\u8fd0\u884c\u671f\u53ea\u52a0\u8f7d\u4e00\u6761\u3002\n2. `dumpsys SurfaceFlinger` \u7684 HWC \u6bb5\u4f1a\u6253\u5370 composer \u670d\u52a1\u540d\u4e0e\u7248\u672c\uff1b`lshal | grep composer` \u770b\u670d\u52a1\u5b9e\u4f8b\u3002\n3. \u4e0d\u8981\u51ed\u6e90\u7801\u76ee\u5f55\u5224\u65ad\u8fd0\u884c\u6001\uff1b\u4ee5\u8bbe\u5907 manifest + `lshal` + dumpsys \u4e3a\u51c6\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c `lshal` \u770b\u4e0d\u5230 AIDL composer\uff0c\u4f46\u6e90\u7801\u76ee\u5f55\u5b58\u5728\uff0cSF \u4f1a\u8d70\u54ea\u6761\uff1f\uff08\u63d0\u793a\uff1aHIDL \u56de\u9000\u3002\uff09\n\n---\n\n## \u8bfb\u7801\u7ec3\u4e60\uff1a\u628a\u9009\u8f68\u4e0e\u6279\u5904\u7406\u8bb2\u6e05\u695a\n\n1. \u4e0d\u770b\u6587\u6863\uff0c\u8bf4\u51fa AIDL/HIDL \u7684\u9009\u8f68\u6761\u4ef6\u4e0e\u56de\u9000\u987a\u5e8f\u3002\n   - \u53c2\u8003\uff1a\u5148 AIDL\uff0c`AServiceManager_isDeclared` \u4e0d\u6ee1\u8db3\u5219 HIDL\uff1b\u5931\u8d25\u518d\u56de\u9000\u3002\n2. \u5982\u679c\u4e24\u4e2a composer \u670d\u52a1\u90fd\u58f0\u660e\uff0cSF \u4e00\u5b9a\u9009 AIDL \u5417\uff1f\n   - \u53c2\u8003\uff1a\u5148\u5c1d\u8bd5 AIDL\uff1b\u521b\u5efa\u5931\u8d25\u624d\u56de\u9000\uff0c\u4e0d\u662f\u300c\u65e0\u6761\u4ef6\u4f18\u5148\u300d\u3002\n3. \u5982\u679c\u4e00\u5e27\u8bbe\u7f6e 1000 \u4e2a\u5c5e\u6027\uff0c\u547d\u4ee4\u7f13\u51b2\u4f1a\u6ea2\u51fa\u5417\uff1f\n   - \u53c2\u8003\uff1awriter \u4f1a\u6269\u5bb9/\u5206\u6279\uff1b64KiB \u53ea\u662f\u521d\u59cb\u5927\u5c0f\uff0c\u6ea2\u51fa\u4f1a\u89e6\u53d1\u989d\u5916\u63d0\u4ea4\u3002\n4. \u5982\u679c `executeCommands` \u8fd4\u56de\u9519\u8bef\uff0cSF \u8fd8\u80fd\u7ee7\u7eed present \u5417\uff1f\n   - \u53c2\u8003\uff1a\u4e0d\u80fd\uff0c\u72b6\u6001\u672a\u63d0\u4ea4\uff1bSF \u4f1a\u8bb0\u5f55\u9519\u8bef\u5e76\u8d70\u56de\u9000/\u91cd\u8bd5\u3002\n5. `OptionalFeature` \u4e0e\u7248\u672c\u53f7\u5224\u65ad\u6709\u4ec0\u4e48\u533a\u522b\uff1f\n   - \u53c2\u8003\uff1a\u80fd\u529b\u67e5\u8be2\u4f18\u5148\u4e8e\u7248\u672c\u5047\u8bbe\uff0cHAL \u53ef\u9009\u62e9\u6027\u652f\u6301\u67d0\u529f\u80fd\u3002\n\n| \u73b0\u8c61 | \u5148\u770b | \u53ef\u80fd\u6839\u56e0 |\n|---|---|---|\n| \u82b1\u5c4f/\u9519\u5c42 | `executeCommands` \u8fd4\u56de | \u547d\u4ee4\u672a\u63d0\u4ea4\u3001\u7c7b\u578b\u6620\u5c04\u9519 |\n| \u67d0\u529f\u80fd\u4e0d\u751f\u6548 | `isSupported` | HAL \u4e0d\u652f\u6301\u8be5 OptionalFeature |\n| \u8de8\u8fdb\u7a0b\u9891\u7e41 | writer \u7f13\u51b2 | \u6bcf\u5c5e\u6027\u4e00\u6b21\u63d0\u4ea4\u3001\u672a\u6279\u91cf |\n| \u7248\u672c\u5224\u65ad\u9519 | `Composer::create` | \u670d\u52a1\u58f0\u660e\u4e0e\u5b9e\u9645\u5b9e\u73b0\u4e0d\u4e00\u81f4 |\n\n## \u8bfb\u7801\u65f6\u95f4\u76d2\u4e0e\u4ea7\u51fa\u7269\n\n\u5efa\u8bae\u628a\u6bcf\u4e2a Stage \u63a7\u5236\u5728 15-20 \u5206\u949f\uff0c\u8bfb\u5b8c\u5fc5\u987b\u7559\u4e0b\u300c\u53ef\u590d\u8ff0\u7684\u4e00\u53e5\u8bdd + \u4e00\u4e2a\u884c\u53f7\u300d\uff1a\n\n| Stage | \u65f6\u95f4\u76d2 | \u8bfb\u5b8c\u4ea7\u51fa\u7269 |\n|---|---|---|\n| 1 \u9009\u8f68 | 20 \u5206\u949f | \u4e00\u53e5\u4e3b\u94fe\u6982\u62ec + 1 \u4e2a\u5173\u952e\u884c\u53f7 |\n| 2 \u547d\u4ee4\u7f13\u51b2 | 20 \u5206\u949f | \u4e00\u5f20\u5bf9\u8c61\u5173\u7cfb\u56fe + 1 \u4e2a\u5206\u652f\u6761\u4ef6 |\n| 3 AIDL/HIDL | 20 \u5206\u949f | \u4e00\u6761\u5931\u8d25\u8def\u5f84 + 1 \u4e2a\u6392\u67e5\u547d\u4ee4 |\n| 4 validate/present | 20 \u5206\u949f | \u4e00\u4e2a\u53ef\u9a8c\u8bc1\u7684 dumpsys/log \u5b57\u6bb5 |\n| 5 \u8fd0\u884c\u6001\u786e\u8ba4 | 20 \u5206\u949f | \u4e00\u4e2a\u53ef\u56de\u9000\u7684\u5b9a\u5236\u70b9 |\n\n**\u4ea7\u51fa\u7269\u68c0\u67e5**\uff1a\n\n- \u80fd\u5426\u4e0d\u770b\u6587\u6863\uff0c\u7528 30 \u79d2\u8bb2\u6e05\u672c Stage \u7684\u4e3b\u94fe\uff1f\n- \u80fd\u5426\u5728\u6e90\u7801\u91cc\u6307\u51fa\u300c\u6539\u8fd9\u91cc\u4f1a\u5f71\u54cd\u8c01\u300d\uff1f\n- \u80fd\u5426\u8bf4\u51fa\u4e00\u4e2a\u300c\u5982\u679c\u8fd9\u91cc\u5931\u8d25\uff0c\u73b0\u8c61\u662f\u4ec0\u4e48\u300d\uff1f\n\n## \u5361\u70b9\u6e05\u5355\n\n- **`ComposerHal.h` \u4e0e `ComposerHal.cpp` \u4e0d\u662f\u540c\u4e00\u4e2a\u7c7b**\uff1a\u5934\u6587\u4ef6\u662f\u63a5\u53e3\uff0ccpp \u53ea\u6709\u5de5\u5382\u4e0e\u5c11\u91cf\u516c\u5171\u903b\u8f91\u3002\n- **AIDL/HIDL \u7684 writer \u5e38\u91cf\u76f8\u540c\u4f46\u7c7b\u578b\u4e0d\u540c**\uff1a\u4e0d\u8981\u7167\u6284\u5230\u53e6\u4e00\u6761\u8f68\u9053\u3002\n- **change \u5217\u8868\u662f\u300cHAL \u5efa\u8bae\u300d\u4e0d\u662f\u300cSF \u51b3\u5b9a\u300d**\uff1a\u6700\u7ec8 composition type \u7531 SF \u7684 CompositionEngine \u5b9a\u3002\n- **\u672c\u57fa\u7ebf\u5382\u5546\u53ef\u80fd\u6539 `Composer::create`**\uff1aMTK \u53ef\u80fd\u5728\u9009\u8f68\u524d\u540e\u63d2\u5382\u5546 composer\uff1b\u4ee5\u5b9e\u9645 `dumpsys` \u4e3a\u51c6\u3002\n\n## \u901a\u5173\u6807\u51c6\n\n1. \u80fd\u6307\u51fa\u9009\u8f68\u552f\u4e00\u5165\u53e3\uff08`ComposerHal.cpp:28`\uff09\u3002\n2. \u80fd\u8bb2\u6e05\u300c\u547d\u4ee4\u5199\u5165\u7f13\u51b2\u3001validate/present \u624d\u63d0\u4ea4\u300d\u7684\u4e24\u9636\u6bb5\u6a21\u578b\u3002\n3. \u80fd\u8bf4\u51fa AIDL/HIDL \u5b9e\u73b0\u7c7b\u4e0e 64KiB \u5e38\u91cf\u7684\u4f4d\u7f6e\u3002\n4. \u80fd\u56de\u7b54\u672c\u6587 5 \u4e2a\u81ea\u6d4b\u95ee\u9898\u3002\n\n## \u56de\u5230\u4e13\u9898\n\n\u56de\u770b [`hwc/02_composer_hal/ComposerHAL\u4e0eAIDL_HIDL.md`](../02_composer_hal/ComposerHAL\u4e0eAIDL_HIDL.html) \u7684 2.1-2.5\uff1b\u4e0b\u4e00\u7ad9\u8bfb [03 Layer \u4e0e Display \u966a\u8bfb](03_layer_display\u966a\u8bfb.html)\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [HWC \u7248\u672c\u6f14\u8fdb](../10_version_diff/HWC\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

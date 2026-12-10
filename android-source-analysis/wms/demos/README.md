@@ -1,5 +1,7 @@
 # WMS Demo 库总入口（可照抄落地）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 本目录是 `wms/13_customization/WindowManagerService深度定制实战.md` Top10 案例的可执行配套。
 > 规范依据：`android-source-analysis/_SPEC.md` 一.6（定制专题与 Demo 库规范）。
 > 源码基线：AOSP 源码根目录。本基线带厂商定制痕迹（MTK 扩展、高刷开关等），落地前请在自己的分支上重新核对行号。

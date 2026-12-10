@@ -1,5 +1,7 @@
 # 拖拽手势与无障碍窗口 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/09_drag_accessibility/拖拽手势与无障碍窗口.md`](../09_drag_accessibility/拖拽手势与无障碍窗口.md)（拖拽状态机、无障碍窗口观察原理在专题里；本文给读码路线与自测脚本）
 > **前置知识**：知道 `IWindowSession` 是 App 与 WMS 的窗口会话接口；知道 `InputChannel` + `InputEventReceiver` 的事件接收模型；了解 `View.startDragAndDrop` 会带一个「拖影 Surface」。不需要读过 DragState。
 > **预计时长**：3 小时（Stage 1-2 各 30 分钟，Stage 3-4 各 40 分钟，Stage 5 约 35 分钟，Stage 6 约 20 分钟）。
@@ -196,3 +198,7 @@ adb shell dumpsys accessibility | head -60
 - 第 4 章 Q1-Q10——重点用 Q2（为什么 App 收不到触摸）、Q4（无障碍拖拽差异）、Q6（焦点通知）自测。
 - 第 6 章「边界说明」——确认 InputDispatcher / SurfaceFlinger 的职责边界。
 - 第 8.3 节「版本差异」——对照本文卡点 8（callback 定制）。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

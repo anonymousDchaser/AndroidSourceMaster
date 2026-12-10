@@ -1,5 +1,7 @@
 # Activity 生命周期管理（功能②）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录
 > 核心文件（首次出现给绝对路径，后文用相对路径）：
 > - `源码根目录\frameworks\base\core\java\android\app\Activity.java`
@@ -774,3 +776,7 @@ adb logcat -s ActivityTaskManager ActivityManager
 - `systemReady` 中 Home 启动与 ATMS 依赖：详见 `ams/01_launch`。
 - 后台启动限制对启动路径的影响：详见 `ams/10_fgs_bgstart`。
 - ANR 中 Input 超时与生命周期超时的关系：详见 `ams/08_error_anr`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

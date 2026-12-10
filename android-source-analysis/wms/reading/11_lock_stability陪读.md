@@ -1,5 +1,7 @@
 # 全局锁与窗口稳定性 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/11_lock_stability/全局锁与窗口稳定性.md`](../11_lock_stability/全局锁与窗口稳定性.md)（锁的设计动机、ANR 因果链、面试答案在专题里；本文只给读码路线、诊断脚本与 trace 实操）
 > **前置知识**：知道 `synchronized` 的对象锁语义；知道 `system_server` 里 ATMS / WMS / IMS 三个服务的大致职责；了解 `dumpsys window` 能看窗口树；不要求读过 WindowState。
 > **预计时长**：3-3.5 小时（Stage 1-2 各 25 分钟，Stage 3 约 45 分钟，Stage 4 约 35 分钟，Stage 5 约 30 分钟，Stage 6 约 50 分钟）。
@@ -228,3 +230,7 @@ adb shell atrace wm am input --time=5 > wm_trace.txt
 - 第 3 章「执行流程」——用三张图复核「输入回调 → ANR」「锁竞争 → 卡顿」「切用户持锁区间」。
 - 第 4 章 Q1/Q2/Q4/Q6/Q7——重点检验能否用本文核实行号作答。
 - 第 8 章 8.1 易错点——与本文卡点清单互相印证，尤其是行号偏移与「IMS 不持锁」。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

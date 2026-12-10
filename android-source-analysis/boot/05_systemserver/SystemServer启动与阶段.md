@@ -1,0 +1,519 @@
+# SystemServer 启动与阶段（功能 05）
+
+> 导航：[总目录](../../README.md) · [Boot](../README.md) · [← 返回上一层](../README.md)
+
+> 源码基线：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录，行号由基线源码实测取得。
+> 核心文件：`frameworks/base/services/java/com/android/server/SystemServer.java`、`frameworks/base/services/core/java/com/android/server/SystemServiceManager.java`、`SystemService.java`、`SystemServerInitThreadPool.java`、`Watchdog.java`、`frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`。
+> 一句话摘要：`system_server` 是 Zygote fork 出来的 **Java 系统服务容器**；它按 Bootstrap → Core → Other 三段启动上百个服务，再用六个 `BootPhase` 把「服务可用」逐级通知给所有 `SystemService`，最后在 AMS 的 `systemReady` 里置 `sys.boot_completed=1`。
+
+---
+
+## 1. 功能说明与设计理念
+
+### 1.1 是什么（What）
+
+`system_server` 是一个普通 Java 进程，但它的地位特殊：
+
+- 由 Zygote 通过 `forkSystemServer` 创建（见 `boot/04_zygote`），入口是 `SystemServer.main`（`SystemServer.java:664`）→ `new SystemServer().run()`（`:777`）。
+- 它持有 `ActivityManagerService`、`PackageManagerService`、`WindowManagerService`、`InputManagerService` 等核心服务的实例；这些服务通过 Binder 暴露给 App 和系统进程。
+- 它崩溃会触发运行时重启（runtime restart）：Zygote 重新 fork 一个 `system_server`，但内核与 init 不重启。
+
+### 1.2 为什么（Why）——6 个设计要点
+
+1. **单进程承载系统服务，降低跨进程成本**：AMS/PKMS/WMS 之间大量同步调用，如果各自独立进程，Binder 往返会把开机时间拉长；放在同一个 `system_server` 里可以直接方法调用。
+2. **三段式启动解决依赖环**：Bootstrap 放「没有它后面都起不来」的服务（Watchdog、Installer、ATMS/AMS、PKMS），Core 放基础能力（Battery、UsageStats），Other 放「依赖前面服务」的窗口、网络、SystemUI。
+3. **BootPhase 把「启动完成」拆成可订阅的阶段**：`SystemService` 不需要知道别人什么时候起好，只需实现 `onBootPhase`，由 `SystemServiceManager` 按阶段统一回调（`SystemServiceManager.java:279`）。
+4. **并行初始化缩短关键路径**：`SystemServerInitThreadPool.submit`（`SystemServerInitThreadPool.java:79`）把 SystemConfig 等不阻塞主链的任务丢到线程池，主线程继续往下走。
+5. **Watchdog 尽早启动**：`startBootstrapServices` 第一件事就是 `Watchdog.getInstance().start()`（`SystemServer.java:1097-1099`），保证「早期启动死锁」也能被看门狗抓到。
+6. **AMS 是「启动完成」的最终裁决者**：`PHASE_BOOT_COMPLETED` 由 AMS 的 `systemReady` 触发（`ActivityManagerService.java:5238`），随后才置 `sys.boot_completed=1`（`:5268`），避免服务还没好就通知 App。
+
+### 1.3 怎么做（How）
+
+一句话：**Zygote fork 出 `system_server` → `SystemServer.main` 创建实例并 `run` → `createSystemContext` 建系统 Context → `startBootstrapServices` 起 Watchdog/Installer/ATMS/AMS/PKMS → `startCoreServices` 起基础服务 → `startOtherServices` 起 WMS/网络/SystemUI 并逐阶段 `startBootPhase` → AMS `systemReady` 触发 `PHASE_BOOT_COMPLETED` 并置 `sys.boot_completed=1`**。
+
+### 1.4 启动阶段总图
+
+```mermaid
+graph TD
+    ZYG["Zygote forkSystemServer"]
+    MAIN["SystemServer.main 行664"]
+    RUN["run 行777"]
+    CTX["createSystemContext 行1077"]
+    BOOT["startBootstrapServices 行1092"]
+    CORE["startCoreServices 行1387"]
+    OTHER["startOtherServices 行1455"]
+    PHASE["SystemServiceManager.startBootPhase 行279"]
+    SR["AMS.systemReady 行2883"]
+    DONE["PHASE_BOOT_COMPLETED 与 sys.boot_completed 行5238/5268"]
+    ZYG --> MAIN --> RUN --> CTX --> BOOT --> CORE --> OTHER --> PHASE --> SR --> DONE
+```
+
+**评述**：图中的 `PHASE` 不是一次调用，而是从 `PHASE_WAIT_FOR_DEFAULT_DISPLAY` 到 `PHASE_BOOT_COMPLETED` 的多次回调；每次回调都会遍历所有已注册的 `SystemService`。
+
+---
+
+## 2. 核心代码剖析
+
+### 2.1 知识点一：main 只做两件事，run 才是启动主体
+
+```java
+// frameworks/base/services/java/com/android/server/SystemServer.java 行 664-666（实测）
+public static void main(String[] args) {
+    new SystemServer().run();
+}
+
+// 行 777-788（实测，节选）
+private void run() {
+    TimingsTraceAndSlog t = new TimingsTraceAndSlog();
+    try {
+        t.traceBegin("InitBeforeStartServices");
+        SystemProperties.set(SYSPROP_START_COUNT, String.valueOf(mStartCount));
+        SystemProperties.set(SYSPROP_START_ELAPSED, String.valueOf(mRuntimeStartElapsedTime));
+        SystemProperties.set(SYSPROP_START_UPTIME, String.valueOf(mRuntimeStartUptime));
+        EventLog.writeEvent(EventLogTags.SYSTEM_SERVER_START,
+                mStartCount, mRuntimeStartUptime, mRuntimeStartElapsedTime);
+        // ...
+```
+
+**描述**：`main` 只是创建实例并调 `run`；真正的启动逻辑、计时、系统属性写入都在 `run`。`TimingsTraceAndSlog` 的每个 `traceBegin/traceEnd` 会进入 `system_server` 的 atrace/systrace，是开机耗时分解的第一手数据。
+
+**为什么**：把「进程入口」与「启动编排」分开，便于测试与 runtime restart 复用；`SYSPROP_START_COUNT`、`SYSPROP_START_ELAPSED`、`SYSPROP_START_UPTIME` 是判断「冷启动/运行时重启」和计算开机时长的基础。
+
+**表：启动计时的三个时间源**
+
+| 时间源 | 含义 | 用途 |
+|---|---|---|
+| `elapsedRealtime` | 含休眠的单调时间 | 统计 `system_server` 生命周期 |
+| `uptimeMillis` | 不含休眠 | 统计 CPU 唤醒后的启动耗时 |
+| `EventLog SYSTEM_SERVER_START` | 事件日志 | `logcat -b events` / bootstat 对账 |
+
+### 2.2 知识点二：createSystemContext 是「系统进程的 Context」
+
+```java
+// SystemServer.java 行 1077-1084（实测）
+private void createSystemContext() {
+    ActivityThread activityThread = ActivityThread.systemMain();
+    mSystemContext = activityThread.getSystemContext();
+    mSystemContext.setTheme(DEFAULT_SYSTEM_THEME);
+
+    final Context systemUiContext = activityThread.getSystemUiContext();
+    systemUiContext.setTheme(DEFAULT_SYSTEM_THEME);
+}
+```
+
+**描述**：`ActivityThread.systemMain()` 在 `system_server` 进程里初始化一个「没有 App 的 ActivityThread」，从而拿到 `ContextImpl`、`Resources`、`PackageManager` 等系统 Context。后续所有 `SystemService` 的构造都依赖这个 Context。
+
+**为什么**：系统服务也需要 `Context` 来访问资源、数据库、包信息；但系统进程没有 Activity，不能走普通 App 的 `ActivityThread.main`，因此用 `systemMain` 走一条精简路径。
+
+**易错点**：`createSystemContext` 必须在 `startBootstrapServices` 之前；否则 `SystemService` 构造里拿不到 `Context`。
+
+### 2.3 知识点三：Bootstrap 段决定「系统能不能起来」
+
+```java
+// SystemServer.java 行 1092-1107（实测，节选）
+private void startBootstrapServices(@NonNull TimingsTraceAndSlog t) {
+    t.traceBegin("startBootstrapServices");
+
+    // Start the watchdog as early as possible so we can crash the system server
+    // if we deadlock during early boot
+    t.traceBegin("StartWatchdog");
+    final Watchdog watchdog = Watchdog.getInstance();
+    watchdog.start();
+    mDumper.addDumpable(watchdog);
+    t.traceEnd();
+
+    Slog.i(TAG, "Reading configuration...");
+    final String TAG_SYSTEM_CONFIG = "ReadingSystemConfig";
+    t.traceBegin(TAG_SYSTEM_CONFIG);
+    SystemServerInitThreadPool.submit(SystemConfig::getInstance, TAG_SYSTEM_CONFIG);
+    t.traceEnd();
+    // ...
+```
+
+```java
+// SystemServer.java 行 1160-1168（实测，节选）
+t.traceBegin("StartActivityManager");
+ActivityTaskManagerService atm = mSystemServiceManager.startService(
+        ActivityTaskManagerService.Lifecycle.class).getService();
+mActivityManagerService = ActivityManagerService.Lifecycle.startService(
+        mSystemServiceManager, atm);
+mActivityManagerService.setSystemServiceManager(mSystemServiceManager);
+mActivityManagerService.setInstaller(installer);
+mWindowManagerGlobalLock = atm.getGlobalLock();
+t.traceEnd();
+```
+
+```java
+// SystemServer.java 行 1270-1277（实测，节选）
+t.traceBegin("StartPackageManagerService");
+try {
+    Watchdog.getInstance().pauseWatchingCurrentThread("packagemanagermain");
+    Pair<PackageManagerService, IPackageManager> pmsPair = PackageManagerService.main(
+            mSystemContext, installer, domainVerificationService,
+            mFactoryTestMode != FactoryTest.FACTORY_TEST_OFF, mOnlyCore);
+    mPackageManagerService = pmsPair.first;
+    // ...
+```
+
+**描述**：Bootstrap 段按「Watchdog → SystemConfig（并行）→ ATMS/AMS → DataLoader → Incremental → Power/Thermal → PKMS」推进。ATMS 先于 AMS 创建，因为 AMS 持有 ATMS 的引用；PKMS 在 AMS 之后、WMS 之前，因为 WMS 需要包信息与资源。
+
+**为什么**：这些服务互相依赖，且都是「没有它后面起不来」的强依赖；`SystemServerInitThreadPool` 只用于不阻塞主链的 SystemConfig，不能把 AMS/PKMS 这种有顺序依赖的服务丢进去。
+
+**表：Bootstrap 段关键顺序**
+
+| 顺序 | 服务 | 行号 | 为什么在这个位置 |
+|---|---|---|---|
+| 1 | Watchdog | 1097-1099 | 越早越好，抓早期死锁 |
+| 2 | SystemConfig | 1106 | 并行读配置，不阻塞主链 |
+| 3 | ATMS | 1162-1163 | AMS 依赖它的 global lock |
+| 4 | AMS | 1164-1166 | 进程/组件管理的基础 |
+| 5 | PKMS | 1273 | WMS 与后续服务需要包信息 |
+| 6 | WMS | 1642 | 依赖 AMS/输入/显示 |
+
+### 2.4 知识点四：Core 段是「基础能力」
+
+```java
+// SystemServer.java 行 1387-1398（实测，节选）
+private void startCoreServices(@NonNull TimingsTraceAndSlog t) {
+    t.traceBegin("startCoreServices");
+    t.traceBegin("StartSystemConfigService");
+    mSystemServiceManager.startService(SystemConfigService.class);
+    t.traceEnd();
+
+    t.traceBegin("StartBatteryService");
+    mSystemServiceManager.startService(BatteryService.class);
+    t.traceEnd();
+    // ...
+```
+
+**描述**：Core 段放 Battery、UsageStats、WebViewUpdate 等「不参与启动关键路径，但很多服务要用」的基础能力。它们通常不阻塞开机，但必须在 Other 段之前注册。
+
+**为什么**：把「必须尽早」与「必须存在」分开；Core 段服务可以按需延迟初始化，减少 Bootstrap 段的压力。
+
+### 2.5 知识点五：Other 段起 WMS/SystemUI，并推进 BootPhase
+
+```java
+// SystemServer.java 行 1639-1648（实测，节选）
+t.traceBegin("StartWindowManagerService");
+mSystemServiceManager.startBootPhase(t, SystemService.PHASE_WAIT_FOR_SENSOR_SERVICE);
+wm = WindowManagerService.main(context, inputManager, !mFirstBoot, mOnlyCore,
+        new PhoneWindowManager(), mActivityManagerService.mActivityTaskManager);
+ServiceManager.addService(Context.WINDOW_SERVICE, wm, /* allowIsolated= */ false,
+        DUMP_FLAG_PRIORITY_CRITICAL | DUMP_FLAG_PROTO);
+ServiceManager.addService(Context.INPUT_SERVICE, inputManager,
+        /* allowIsolated= */ false, DUMP_FLAG_PRIORITY_CRITICAL);
+t.traceEnd();
+```
+
+```java
+// SystemServer.java 行 2883 与 3152（实测，节选）
+mActivityManagerService.systemReady(() -> {
+    // ...
+});
+// ...
+startSystemUi(context, windowManagerF);
+```
+
+**描述**：Other 段是启动的「长尾」：WMS、Input、网络、SystemUI 都在这里。`startBootPhase` 在关键节点推进，例如 WMS 前先等 sensor service；`AMS.systemReady` 里再触发 `PHASE_BOOT_COMPLETED`。
+
+**为什么**：这些服务依赖前面所有基础服务，且启动耗时长；把它们放 Other 段可以让 Bootstrap/Core 的关键路径更短。
+
+### 2.6 知识点六：BootPhase 是「启动完成」的订阅机制
+
+```java
+// frameworks/base/services/core/java/com/android/server/SystemService.java 行 77-121（实测，节选）
+public static final int PHASE_WAIT_FOR_DEFAULT_DISPLAY = 100;
+public static final int PHASE_LOCK_SETTINGS_READY = 480;
+public static final int PHASE_SYSTEM_SERVICES_READY = 500;
+public static final int PHASE_ACTIVITY_MANAGER_READY = 550;
+public static final int PHASE_THIRD_PARTY_APPS_CAN_START = 600;
+public static final int PHASE_BOOT_COMPLETED = 1000;
+```
+
+```java
+// frameworks/base/services/core/java/com/android/server/SystemServiceManager.java 行 279-313（实测，节选）
+public void startBootPhase(@NonNull TimingsTraceAndSlog t, int phase) {
+    if (phase <= mCurrentPhase) {
+        throw new IllegalArgumentException("Next phase must be larger than previous");
+    }
+    mCurrentPhase = phase;
+    Slog.i(TAG, "Starting phase " + mCurrentPhase);
+    for (int i = 0; i < serviceLen; i++) {
+        final SystemService service = mServices.get(i);
+        service.onBootPhase(mCurrentPhase);
+    }
+    if (phase == SystemService.PHASE_BOOT_COMPLETED) {
+        final long totalBootTime = SystemClock.uptimeMillis() - mRuntimeStartUptime;
+        t.logDuration("TotalBootTime", totalBootTime);
+        SystemServerInitThreadPool.shutdown();
+    }
+}
+```
+
+**描述**：`SystemServiceManager` 维护 `mServices` 列表与 `mCurrentPhase`；每次 `startBootPhase` 遍历所有服务回调 `onBootPhase`。阶段必须单调递增，重复或回退会抛异常。
+
+**为什么**：服务之间不需要互相持有引用；AMS 在合适时机推进阶段，所有服务按自己的逻辑响应。`PHASE_BOOT_COMPLETED` 后关闭 `SystemServerInitThreadPool`，防止后台任务继续拖慢启动。
+
+**图**：
+
+```mermaid
+stateDiagram-v2
+    [*] --> WAIT_DISPLAY: PHASE_WAIT_FOR_DEFAULT_DISPLAY 100
+    WAIT_DISPLAY --> LOCK_READY: PHASE_LOCK_SETTINGS_READY 480
+    LOCK_READY --> SYS_READY: PHASE_SYSTEM_SERVICES_READY 500
+    SYS_READY --> AMS_READY: PHASE_ACTIVITY_MANAGER_READY 550
+    AMS_READY --> APPS_CAN_START: PHASE_THIRD_PARTY_APPS_CAN_START 600
+    APPS_CAN_START --> BOOT_DONE: PHASE_BOOT_COMPLETED 1000
+```
+
+### 2.7 知识点七：AMS systemReady 才置 boot_completed
+
+```java
+// frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java 行 5238 与 5268（实测，节选）
+mSystemServiceManager.startBootPhase(t, SystemService.PHASE_BOOT_COMPLETED);
+// ...
+SystemProperties.set("sys.boot_completed", "1");
+```
+
+**描述**：`PHASE_BOOT_COMPLETED` 先回调所有服务，再置 `sys.boot_completed=1`；顺序不能反，否则 App 可能在服务未就绪时收到 `BOOT_COMPLETED` 广播。
+
+**为什么**：`sys.boot_completed` 是 init、App、测试框架判断「开机完成」的公共信号；必须等 AMS 把 Home、广播、服务都准备好。
+
+---
+
+## 3. 执行流程（Mermaid 时序图）
+
+```mermaid
+sequenceDiagram
+    participant ZYG as Zygote
+    participant SS as SystemServer
+    participant SSM as SystemServiceManager
+    participant AMS as ActivityManagerService
+    participant PKMS as PackageManagerService
+    participant WMS as WindowManagerService
+    ZYG->>SS: forkSystemServer 后执行 main
+    SS->>SS: run 与 createSystemContext
+    SS->>SSM: startBootstrapServices
+    SSM->>AMS: startService ATMS 与 AMS
+    SS->>PKMS: PackageManagerService.main
+    SS->>SSM: startCoreServices
+    SS->>SSM: startOtherServices
+    SSM->>WMS: WindowManagerService.main
+    SS->>AMS: systemReady
+    AMS->>SSM: startBootPhase PHASE_BOOT_COMPLETED
+    AMS->>AMS: set sys.boot_completed 1
+```
+
+**评述**：图中 Zygote 只负责 fork；`system_server` 内部是「顺序 + 阶段回调」的混合模型，顺序保证依赖，阶段保证解耦。
+
+---
+
+## 4. 大厂面试题 Top 10 与源码级答案
+
+### Q1. system_server 是怎么起来的？
+**常考厂商**：小米 / OPPO / 华为
+**考点**：Zygote fork 与 SystemServer 入口
+**答案**：
+- Zygote 解析到 `--start-system-server` 后，在 `ZygoteInit.main` 里调 `forkSystemServer`（`ZygoteInit.java:987-988`）。
+- 子进程执行 `SystemServer.main`（`SystemServer.java:664`）→ `new SystemServer().run()`（`:777`）。
+- **加分项**：`system_server` 崩溃只触发 runtime restart，不重启内核；`sys.boot_completed` 可用来区分冷启动与运行时重启。
+
+### Q2. SystemServer 为什么分 Bootstrap/Core/Other 三段？
+**常考厂商**：字节 / 阿里
+**考点**：服务依赖排序
+**答案**：
+- Bootstrap：Watchdog、SystemConfig、ATMS/AMS、PKMS 等「没有它后面起不来」的服务（`SystemServer.java:1092`）。
+- Core：Battery、UsageStats 等基础能力（`:1387`）。
+- Other：WMS、Input、网络、SystemUI 等长尾服务（`:1455`）。
+- **加分项**：三段不是按「重要性」分，而是按「依赖顺序 + 是否阻塞关键路径」分。
+
+### Q3. SystemService 的 onBootPhase 是谁调的？
+**常考厂商**：vivo / 荣耀
+**考点**：BootPhase 机制
+**答案**：
+- `SystemServiceManager.startBootPhase`（`SystemServiceManager.java:279`）遍历 `mServices`，逐个调 `service.onBootPhase(phase)`。
+- 阶段常量在 `SystemService.java:77-121`，从 100 到 1000 单调递增。
+- **加分项**：阶段回退会抛 `IllegalArgumentException`；`PHASE_BOOT_COMPLETED` 后关闭 `SystemServerInitThreadPool`。
+
+### Q4. AMS 和 ATMS 谁先启动？
+**常考厂商**：小米 / 比亚迪
+**考点**：AMS/ATMS 关系
+**答案**：
+- ATMS 先：`ActivityTaskManagerService.Lifecycle` 先 `startService`（`SystemServer.java:1162-1163`）。
+- AMS 后：`ActivityManagerService.Lifecycle.startService` 持有 ATMS 引用（`:1164-1165`）。
+- **加分项**：`mWindowManagerGlobalLock = atm.getGlobalLock()`（`:1168`），AMS 与 WMS 共用同一把全局锁。
+
+### Q5. PKMS 在哪个阶段启动？为什么在 AMS 之后？
+**常考厂商**：OPPO / 腾讯
+**考点**：PKMS 启动位置
+**答案**：
+- Bootstrap 段，AMS 之后、WMS 之前：`PackageManagerService.main`（`SystemServer.java:1273`）。
+- AMS 需要包信息来管理进程/组件；WMS 需要包信息解析窗口主题与权限。
+- **加分项**：PKMS 启动时 Watchdog 会 `pauseWatchingCurrentThread("packagemanagermain")`（`:1272`），避免扫描耗时误触发看门狗。
+
+### Q6. SystemServer 启动慢，怎么定位？
+**常考厂商**：字节 / 快手
+**考点**：TimingsTraceAndSlog 与 boot_progress
+**答案**：
+- `SystemServer.run` 用 `TimingsTraceAndSlog` 包住每个阶段（`SystemServer.java:778`），atrace/systrace 可看到 `startBootstrapServices`、`StartPackageManagerService` 等区间。
+- `logcat -b events | grep boot_progress` 看 `boot_progress_system_run`、`boot_progress_pms_*`、`boot_progress_ams_ready`。
+- **加分项**：`adb shell bootstat` 可打印已记录的启动事件；`perfboot.py` 是 init 侧的事件列表。
+
+### Q7. PHASE_BOOT_COMPLETED 与 sys.boot_completed 谁先？
+**常考厂商**：华为 / 传音
+**考点**：开机完成信号
+**答案**：
+- 先 `startBootPhase(PHASE_BOOT_COMPLETED)`（`ActivityManagerService.java:5238`），再 `SystemProperties.set("sys.boot_completed","1")`（`:5268`）。
+- 顺序反了会让 App 在服务未就绪时收到 `BOOT_COMPLETED`。
+- **加分项**：`dev.bootcomplete` 是另一个兼容属性，加密进度场景下可能延后。
+
+### Q8. SystemServer 死锁了会怎样？
+**常考厂商**：小米 / 美团
+**考点**：Watchdog
+**答案**：
+- `Watchdog` 在 Bootstrap 第一件事启动（`SystemServer.java:1097-1099`），周期性检查 monitor。
+- 超时会 dump 线程栈并 kill `system_server`，触发 runtime restart。
+- **加分项**：`/data/anr` 与 `logcat -b crash` 是定位死锁的第一手材料。
+
+### Q9. SystemServerInitThreadPool 能放哪些任务？
+**常考厂商**：阿里 / 大疆
+**考点**：并行初始化
+**答案**：
+- 只放「不阻塞主链、不依赖后续服务」的任务，例如 `SystemConfig::getInstance`（`SystemServer.java:1106`）。
+- 池上限与关闭时机在 `SystemServerInitThreadPool.java:49/79/144`；`PHASE_BOOT_COMPLETED` 后 `shutdown`。
+- **加分项**：把 AMS/PKMS 丢进去会破坏依赖顺序，导致空指针或启动失败。
+
+### Q10. 怎么判断是冷启动还是 system_server 重启？
+**常考厂商**：OPPO / 车厂
+**考点**：启动类型判断
+**答案**：
+- `SystemServer` 构造里读 `sys.boot_completed`：已为 1 说明是 runtime restart（`SystemServer.java:685`）。
+- `SYSPROP_START_COUNT` 递增；`EventLog SYSTEM_SERVER_START` 记录次数。
+- **加分项**：冷启动看 `boot_progress_start`，runtime restart 没有内核/init 阶段事件。
+
+---
+
+## 5. 新手阅读指引
+
+#### 第 1 步：先看入口与三段
+- **读什么**：`SystemServer.java:664-666`、`:777-788`、`:1092`、`:1387`、`:1455`。
+- **为什么读**：建立「main → run → 三段」的骨架。
+- **答案要点**：main 只创建实例；run 负责计时与编排；三段按依赖排序。
+- **自测问题**：为什么 Watchdog 要在 Bootstrap 第一件事启动？
+
+#### 第 2 步：跟一次 ATMS/AMS/PKMS 启动
+- **读什么**：`:1160-1168`、`:1270-1277`、`:1639-1648`。
+- **为什么读**：这是开机关键路径的核心。
+- **答案要点**：ATMS 先于 AMS；PKMS 在 AMS 后；WMS 在 Other 段。
+- **自测问题**：为什么 PKMS 启动时要暂停 Watchdog？
+
+#### 第 3 步：读 BootPhase
+- **读什么**：`SystemService.java:77-121`、`SystemServiceManager.java:279-313`、`ActivityManagerService.java:5238/5268`。
+- **为什么读**：理解「服务如何知道开机到哪一步」。
+- **答案要点**：阶段单调递增；遍历所有服务；BOOT_COMPLETED 后置 `sys.boot_completed`。
+- **自测问题**：阶段回退会发生什么？
+
+#### 动手验证
+```bash
+adb logcat -b events | grep -E "boot_progress|system_server"
+adb shell getprop sys.boot_completed
+adb shell dumpsys activity | head -40
+adb shell bootstat
+```
+
+---
+
+## 6. 边界说明
+
+**深入分析**：
+- SystemServer 三段启动、BootPhase 机制、AMS/PKMS/WMS 的启动顺序、Watchdog 与 SystemServerInitThreadPool。
+
+**简要说明**：
+- 各具体 `SystemService` 的内部实现不在本文展开，分别见 AMS/WMS/PKMS/Camera 专题。
+- Zygote fork 细节见 `boot/04_zygote`；init 细节见 `boot/02_init`。
+
+**明确不做**：
+- 不猜测厂商 `SystemServer` 私有扩展（如 MTK 的 `sMtkSystemServerIns`）的内部实现；只标注调用点。
+- 不把 `system_server` 当成「内核启动」的一部分；它只是用户态服务容器。
+
+---
+
+## 7. 模块关系图与关联模块业务
+
+```mermaid
+graph TD
+    SELF["SystemServer"]
+    SELF --> ZYG["Zygote"]
+    SELF --> INIT["init"]
+    SELF --> SSM["SystemServiceManager"]
+    SELF --> AMS["AMS 与 ATMS"]
+    SELF --> PKMS["PKMS"]
+    SELF --> WMS["WMS 与 Input"]
+    SELF --> WD["Watchdog"]
+```
+
+| 关联模块 | 交互点 | 关键类/文件 | 处理的主要业务 |
+|---|---|---|---|
+| Zygote | fork 出 system_server | `ZygoteInit.forkSystemServer` | 创建进程、继承预加载资源 |
+| init | 启动 zygote 服务、属性触发 | `init.rc`、`init.zygote64_32.rc` | 进程拉起与属性 |
+| SystemServiceManager | 注册与阶段回调 | `SystemServiceManager.java` | 服务生命周期编排 |
+| AMS/ATMS | 进程/组件/Home | `ActivityManagerService.java` | 系统运行与 App 启动 |
+| PKMS | 包信息 | `PackageManagerService.java` | 包扫描/安装/权限 |
+| WMS/Input | 窗口与输入 | `WindowManagerService.java` | 显示与交互 |
+| Watchdog | 死锁检测 | `Watchdog.java` | 超时 dump 与重启 |
+
+**逐模块业务说明**：
+- **Zygote**：只负责 fork，不参与 SystemServer 内部编排；`system_server` 的 Java 代码在子进程里跑。
+- **init**：通过 `init.rc` 的 `start zygote` 拉起 Zygote；`sys.boot_completed` 等属性可触发 init 动作。
+- **SystemServiceManager**：持有所有 `SystemService`，负责 `startService` 与 `startBootPhase`。
+- **AMS/ATMS**：系统运行的核心；`systemReady` 是开机完成的最后一道闸。
+- **PKMS**：包与权限的权威；启动扫描直接影响开机时长。
+- **WMS/Input**：窗口与输入；依赖 AMS/PKMS，启动在 Other 段。
+- **Watchdog**：独立线程，监控 system_server 死锁。
+
+---
+
+## 8. 教学专家补充
+
+### 8.1 易错点
+
+1. **把 system_server 当成 init 的一部分**：它是 Zygote fork 的 Java 进程，init 只负责拉起 Zygote。
+2. **以为所有服务都在 Bootstrap 起**：WMS/Input/SystemUI 在 Other 段，PKMS 在 Bootstrap 后段。
+3. **把 `PHASE_BOOT_COMPLETED` 与 `sys.boot_completed` 混为一谈**：前者是服务回调，后者是全局属性；顺序是先回调再置属性。
+4. **在 SystemServerInitThreadPool 里放有顺序依赖的任务**：会破坏启动顺序。
+5. **忽略 runtime restart**：`sys.boot_completed` 已为 1 时，`system_server` 重启不会重新走内核/init。
+
+### 8.2 调试入口
+
+```bash
+adb logcat -b events | grep -E "boot_progress|system_server"
+adb logcat -s SystemServer Watchdog ActivityManager
+adb shell getprop | grep -E "sys.boot_completed|init.svc.zygote|ro.boottime"
+adb shell dumpsys activity processes | head -60
+adb shell bootstat
+```
+
+### 8.3 版本差异
+
+- Android 13 的 `SystemServer` 已拆出 `SystemServerInitThreadPool`、`TimingsTraceAndSlog`；老版本用 `SystemServerTiming`。
+- `PHASE_*` 常量在本基线为 100/480/500/550/600/1000；不同版本可能增减阶段。
+- MTK 基线有 `sMtkSystemServerIns` 等私有打点，跨项目需复核。
+
+### 8.4 面试陷阱
+
+- **陷阱**：「system_server 崩了会重启手机」——只 runtime restart，不重启内核。
+- **陷阱**：「AMS 先于 ATMS」——ATMS 先，AMS 持有 ATMS 引用。
+- **高分思路**：把「Zygote fork → 三段启动 → BootPhase → AMS systemReady → boot_completed」串成一条线，每段给一个真实行号。
+
+### 8.5 与其他专题的衔接
+
+- Zygote 细节：`boot/04_zygote`。
+- init：`boot/02_init`。
+- AMS 启动：`ams/01_launch`。
+- PKMS 扫描：`pkm/03_scan`。
+- WMS 启动：`wms/01_launch`。
+- 开机优化：`boot/06_boot_optimization`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。

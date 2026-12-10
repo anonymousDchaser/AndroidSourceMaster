@@ -1,5 +1,7 @@
 # Layer 与 Display 生命周期（功能 03）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `sed` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWC2.cpp`。
 > 核心文件：`DisplayHardware/ComposerHal.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`HWC2.h`、`HWC2.cpp`、`HWComposer.cpp`、`HWComposer.h`、`SurfaceFlinger.cpp`、`DisplayDevice.h`、`Layer.h`。
@@ -596,3 +598,7 @@ adb shell dumpsys SurfaceFlinger --list
 - 问「destroyDisplay」→ 先纠正命名，再答虚拟屏与物理屏两条销毁路径。
 - 问「热插拔」→ 答「入队 → onHotplug → 事务 → 两阶段清理」，能引出 `ConditionalLock` 与 `disconnectDisplay` 是加分项。
 - 专题衔接：启动与三层抽象见 `hwc/01_architecture`；HAL 接口与命令序列化见 `hwc/02_composer_hal`；合成协商见 `sf/05_composition`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

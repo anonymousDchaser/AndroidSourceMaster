@@ -1,5 +1,7 @@
 # WMS 深度定制实战 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/13_customization/WindowManagerService深度定制实战.md`](../13_customization/WindowManagerService深度定制实战.md)（十个职责面、Top10 案例、风险清单在专题里；本文只负责「先读哪张表、再跟哪个案例、对照哪份 demo、最后怎么落自己的补丁」）
 > **前置知识**：读完 01-12 任选主链（至少知道 `addWindow`、`relayoutWindow`、`Transacton` 三件事）；会看 `dumpsys window` / `dumpsys input`；知道属性开关 `persist.sys.*` 的用途。
 > **预计时长**：3.5-4 小时（Stage 1 约 50 分钟，Stage 2 约 60 分钟，Stage 3 约 45 分钟，Stage 4 约 50 分钟，Stage 5 约 30 分钟）。
@@ -228,3 +230,7 @@ adb shell setprop persist.sys.wms.demo.secure false        # 回退
 - 第 3 章「执行流程」——用两张图复核「怎么改」与「改在哪」。
 - 第 4 章「实战 Top 10」——案例 1（水印）、案例 10（防截屏）与本文 Stage 2/3 对照；其余案例按 demo 路径跳转。
 - 第 6 章「边界说明」与第 8 章 8.1/8.2——把「锁内不做重活」「WMS 只提交属性」「五大坑」变成自己的检查表。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

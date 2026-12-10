@@ -1,5 +1,7 @@
 # 事件注入与按键映射 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/09_injection_keymap/事件注入与按键映射.md`](../09_injection_keymap/事件注入与按键映射.md)（同步模式语义、鉴权设计、映射原理都在专题里；本文只负责「从 Java API 一路走到 Native 注入点，每一步打开哪个文件、看哪几行、怎么自测」）
 > **前置知识**：知道 `InputManager` 是 App 能拿到的输入门面；知道 Binder 代理与服务端的分工；了解 JNI 的基本调用形态；读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md) 更佳（知道 `enqueueInboundEventLocked`）。
 > **预计时长**：2.5-3 小时（Stage 1-2 各 25 分钟，Stage 3 约 20 分钟，Stage 4 约 40 分钟，Stage 5 约 35 分钟，Stage 6 约 35 分钟）。
@@ -211,3 +213,7 @@
 - 第 4 章 Q1/Q2/Q3/Q5/Q6——重点检验同步模式、鉴权、JNI 差异、30 秒超时、映射两级表。
 - 第 8 章 8.3「版本差异」——看 `targetUid` 三参重载、AIDL 枚举、`TARGET_MISMATCH` TODO。
 - 相邻专题：ANR 见 `ims/08_input_anr`，通道见 `ims/06_input_channel`，延迟过滤见 `ims/10_latency_perf`，定制案例见 `ims/13_customization`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

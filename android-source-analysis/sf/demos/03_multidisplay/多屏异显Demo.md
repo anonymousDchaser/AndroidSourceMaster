@@ -1,5 +1,7 @@
 # Demo 03：多屏异显深度版（DMS 到 HWC 的全链路 + 车机三屏配置）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 补丁）
 > 核心文件：`LogicalDisplayMapper.java`、`LogicalDisplay.java`、`RootWindowContainer.java`、`DisplayAreaPolicy.java`、`SurfaceFlinger.cpp`、`HWComposer.cpp`、`HWC2.cpp`
 > 一句话：多屏异显不是「多开一个窗口」，而是「DisplayManager 分配 displayId 与 layerStack → WMS 为每屏建一棵 DisplayArea 树 → SF 为每屏跑一遍合成 → HWC 逐屏 validate/present」，四段任何一段错位，表现都是黑屏或串屏。
@@ -707,3 +709,7 @@ adb reboot
 ### Q6. 热插拔为什么容易崩？怎么防？
 
 三个竞态：displayId 被复用但旧 DisplayContent 未释放；Input 还在向已移除的 display 派发；SurfaceControl 的 displayToken 已失效但事务仍提交。防法：在 `onDisplayRemoved` 里先停 Input 派发、再销毁 DisplayContent、最后释放 SF DisplayDevice；所有跨进程调用加有效性判断，事务提交前检查 token 是否 valid。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

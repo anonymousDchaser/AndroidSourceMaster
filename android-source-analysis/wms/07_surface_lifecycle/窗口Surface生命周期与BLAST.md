@@ -1,5 +1,7 @@
 # 窗口 Surface 生命周期与 BLAST（功能 07）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 厂商定制）
 > 核心文件：
 > - `frameworks/base/core/java/android/view/ViewRootImpl.java`
@@ -698,3 +700,7 @@ Java 层（行 27）是壳，native 层是真正的 buffer 队列。它一边通
 - 输入焦点与拖拽窗口：`wms/09_drag_accessibility`。
 - 系统窗口与壁纸：`wms/08_system_windows`。
 - BufferQueue 底层机制与三缓冲：`sf/04_buffer_queue`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

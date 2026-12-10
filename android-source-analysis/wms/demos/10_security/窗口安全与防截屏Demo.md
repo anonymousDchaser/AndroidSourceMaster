@@ -1,5 +1,7 @@
 # WMS Demo 10：窗口安全与防截屏（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/12_casting_security` ｜ 机制基础：`wms/02`、`wms/03`，以及 SurfaceFlinger 的 secure 合成
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`源码根目录\frameworks\base\core\java\android\view\WindowManager.java`、`Display.java`、`SurfaceControl.java`，`frameworks/base/services/core/java/com/android/server/wm/WindowState.java`、`WindowStateAnimator.java`、`WindowSurfaceController.java`、`WindowManagerService.java`、`DisplayContent.java`、`WindowContainer.java`、`RootWindowContainer.java`，以及 `frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`、`LogicalDisplay.java`
@@ -745,3 +747,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：SF 侧 secure 合成与 DRM 见 `sf/demos/09`；多屏角色与 display 隔离见 `wms/demos/04_multidisplay`；拖拽影子的隐私问题见 `wms/demos/09_cross_display_drag`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

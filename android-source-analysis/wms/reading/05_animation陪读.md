@@ -1,5 +1,7 @@
 # 窗口动画与转场机制 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/05_animation/窗口动画与转场机制.md`](../05_animation/窗口动画与转场机制.md)（原理、面试答案、模块关系在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `SurfaceControl` / `SurfaceControl.Transaction` 是「图层句柄 + 批量属性提交」；知道 `Choreographer` 按 VSync 回调；理解「窗口」在 WMS 里是 `WindowState`、在 SurfaceFlinger 眼里是 `SurfaceControl`。不需要预先读过动画代码。
 > **预计时长**：3 小时（Stage 1 约 25 分钟，Stage 2-5 各 30-40 分钟，Stage 6 约 20 分钟）。
@@ -195,3 +197,7 @@ adb shell dumpsys SurfaceFlinger --timestats        # 判断是否 SF 侧合成�
 - 第 4 章 Q1-Q10——重点用 Q3（一帧做什么）、Q5（就绪判定）、Q6（逐帧 runner）、Q7（事务关系）自测。
 - 第 6 章「边界说明」——确认 ShellTransition、BLAST Sync、Choreographer 的边界。
 - 第 8.3 节「版本差异」——解释本文卡点 4/6/7 的来源。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

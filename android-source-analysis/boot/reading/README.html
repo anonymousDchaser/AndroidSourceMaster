@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Boot 源码陪读专区 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">boot</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Boot \u6e90\u7801\u966a\u8bfb\u4e13\u533a\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [Boot](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u966a\u8bfb\u6587\u6863\u56de\u7b54\u300c\u4e0b\u4e00\u6b65\u6253\u5f00\u54ea\u4e2a\u6587\u4ef6\u3001\u770b\u54ea\u51e0\u884c\u3001\u5e26\u7740\u4ec0\u4e48\u95ee\u9898\u770b\u3001\u770b\u5b8c\u600e\u4e48\u81ea\u6d4b\u300d\uff0c\u4e0d\u662f\u4e13\u9898\u7684\u7f29\u5199\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\u3002\u5e73\u53f0\u5b9a\u5236\u7edf\u4e00\u79f0\u300cC \u5e73\u53f0\u5b9a\u5236\u300d\u3002\n\n## \u4e00\u3001\u966a\u8bfb\u6e05\u5355\n\n| # | \u966a\u8bfb | \u5bf9\u5e94\u4e13\u9898 | \u9884\u8ba1\u65f6\u957f | \u5165\u53e3 |\n|---|---|---|---|---|\n| 01 | init | 02 init | 45 \u5206\u949f | [init\u966a\u8bfb](01_init/init\u966a\u8bfb.html) |\n| 02 | ServiceManager | 03 ServiceManager | 40 \u5206\u949f | [ServiceManager\u966a\u8bfb](02_servicemanager/ServiceManager\u966a\u8bfb.html) |\n| 03 | Zygote | 04 Zygote | 45 \u5206\u949f | [Zygote\u966a\u8bfb](03_zygote/Zygote\u966a\u8bfb.html) |\n| 04 | SystemServer | 05 SystemServer | 60 \u5206\u949f | [SystemServer\u966a\u8bfb](04_systemserver/SystemServer\u966a\u8bfb.html) |\n| 05 | \u5f00\u673a\u4f18\u5316 | 06 \u5f00\u673a\u4f18\u5316 | 50 \u5206\u949f | [\u5f00\u673a\u4f18\u5316\u966a\u8bfb](05_boot_optimization/\u5f00\u673a\u4f18\u5316\u966a\u8bfb.html) |\n| 06 | Binder | 09 Binder | 60 \u5206\u949f | [Binder\u966a\u8bfb](06_binder/Binder\u966a\u8bfb.html) |\n| 07 | Handler | 10 Handler | 45 \u5206\u949f | [Handler\u966a\u8bfb](07_handler/Handler\u966a\u8bfb.html) |\n\n## \u4e8c\u3001\u5efa\u8bae\u987a\u5e8f\n\n1. **\u5148\u8dd1\u901a\u518d\u8bfb\u7801**\uff1a\u5148 `adb shell bootstat` / `logcat -b events` \u770b\u771f\u5b9e\u5f00\u673a\u4e8b\u4ef6\uff0c\u518d\u8bfb 01\u3002\n2. **\u6309\u542f\u52a8\u94fe\u8bfb**\uff1a01 \u2192 02 \u2192 03 \u2192 04 \u2192 05\uff0c\u628a init \u5230 system_server \u4e32\u8d77\u6765\u3002\n3. **\u57fa\u7840\u8865\u8bfe**\uff1aBinder\uff0806\uff09\u4e0e Handler\uff0807\uff09\u53ef\u4ee5\u5728\u8bfb ServiceManager/SystemServer \u524d\u5148\u770b\u3002\n4. **\u4f18\u5316\u6309\u8bc1\u636e\u8bfb**\uff1a\u5148\u8bfb 05 \u5f00\u673a\u4f18\u5316\u966a\u8bfb\uff0c\u518d\u56de\u5230 02/04/05 \u627e\u74f6\u9888\u3002\n\n## \u4e09\u3001\u8bfb\u7801\u7eaa\u5f8b\n\n- \u884c\u53f7\u53ea\u5bf9\u672c\u57fa\u7ebf\u8d1f\u8d23\uff1b\u793e\u533a AOSP \u4f1a\u6709\u504f\u79fb\u3002\n- \u672c\u57fa\u7ebf\u6e90\u7801\u6811\u672a\u5305\u542b\u5185\u6838 `drivers/android/binder.c`\uff0cBinder \u966a\u8bfb\u53ea\u8bfb\u7528\u6237\u6001\u4e0e servicemanager\uff1b\u5185\u6838\u4fa7\u6309\u673a\u5236\u63cf\u8ff0\uff0c\u4e0d\u7f16\u9020\u884c\u53f7\u3002\n- \u4e0d\u8981\u628a Java Handler/Looper \u4e0e native Looper \u6df7\u4e3a\u4e00\u8c08\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

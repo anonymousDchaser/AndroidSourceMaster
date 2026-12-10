@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Camera 源码陪读专区 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">Camera</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Camera \u6e90\u7801\u966a\u8bfb\u4e13\u533a\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [Camera](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u966a\u8bfb\u6587\u6863\u4e0d\u662f\u4e13\u9898\u7684\u7f29\u5199\uff0c\u800c\u662f\u300c\u4e0b\u4e00\u6b65\u6253\u5f00\u54ea\u4e2a\u6587\u4ef6\u3001\u770b\u54ea\u51e0\u884c\u3001\u5e26\u7740\u4ec0\u4e48\u95ee\u9898\u770b\u3001\u770b\u5b8c\u600e\u4e48\u81ea\u6d4b\u300d\u7684\u8bfb\u7801\u8def\u7ebf\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\u3002\u6240\u6709\u884c\u53f7\u5747\u5728\u57fa\u7ebf\u6e90\u7801\u5b9e\u6d4b\u53d6\u5f97\uff1b\u5e73\u53f0\u5b9a\u5236\u7edf\u4e00\u79f0\u300cC \u5e73\u53f0\u5b9a\u5236\u300d\u3002\n\n## \u4e00\u3001\u966a\u8bfb\u6e05\u5355\n\n| # | \u966a\u8bfb | \u5bf9\u5e94\u4e13\u9898 | \u9884\u8ba1\u65f6\u957f | \u5165\u53e3 |\n|---|---|---|---|---|\n| 01 | \u6253\u5f00\u76f8\u673a | 02 Camera2 \u63a5\u5165 | 40 \u5206\u949f | [\u6253\u5f00\u76f8\u673a\u966a\u8bfb](01_camera2_open/\u6253\u5f00\u76f8\u673a\u966a\u8bfb.html) |\n| 02 | \u521b\u5efa\u4f1a\u8bdd\u4e0e\u8bf7\u6c42 | 02 / 04 | 50 \u5206\u949f | [\u521b\u5efa\u4f1a\u8bdd\u4e0e\u8bf7\u6c42\u966a\u8bfb](02_session/\u521b\u5efa\u4f1a\u8bdd\u4e0e\u8bf7\u6c42\u966a\u8bfb.html) |\n| 03 | CameraService \u8fde\u63a5 | 03 \u76f8\u673a\u670d\u52a1 | 45 \u5206\u949f | [CameraService\u8fde\u63a5\u966a\u8bfb](03_camera_service/CameraService\u8fde\u63a5\u966a\u8bfb.html) |\n| 04 | Camera3Device \u8bf7\u6c42\u4e0b\u53d1 | 03 / 04 | 60 \u5206\u949f | [Camera3Device\u8bf7\u6c42\u4e0b\u53d1\u966a\u8bfb](04_camera3device/Camera3Device\u8bf7\u6c42\u4e0b\u53d1\u966a\u8bfb.html) |\n| 05 | Camera HAL Provider | 04 HAL \u4e0e Provider | 50 \u5206\u949f | [CameraHALProvider\u966a\u8bfb](05_hal_provider/CameraHALProvider\u966a\u8bfb.html) |\n| 06 | CameraNDK | 05 CameraNDK | 40 \u5206\u949f | [CameraNDK\u966a\u8bfb](06_ndk/CameraNDK\u966a\u8bfb.html) |\n| 07 | ImageReader \u4e0e Buffer | 07 \u6570\u636e\u6d41 | 45 \u5206\u949f | [ImageReader\u4e0eBuffer\u966a\u8bfb](07_buffer/ImageReader\u4e0eBuffer\u966a\u8bfb.html) |\n| 08 | AVB \u6444\u50cf\u5934\u63a5\u5165 | 06 AVB \u63a5\u5165 | 30 \u5206\u949f | [AVB\u6444\u50cf\u5934\u63a5\u5165\u966a\u8bfb](08_avb/AVB\u6444\u50cf\u5934\u63a5\u5165\u966a\u8bfb.html) |\n\n## \u4e8c\u3001\u5efa\u8bae\u987a\u5e8f\n\n1. **\u5148\u8dd1\u901a\u518d\u8bfb\u7801**\uff1a\u5148\u8dd1 `demos/01_preview`\uff0c\u786e\u8ba4\u8bbe\u5907\u80fd\u51fa\u56fe\uff0c\u518d\u8fdb\u966a\u8bfb 01\u3002\n2. **\u6309\u8fdb\u7a0b\u5206\u5c42\u8bfb**\uff1aApp \u8fdb\u7a0b\uff0801\u300102\uff09\u2192 cameraserver\uff0803\u300104\uff09\u2192 HAL \u8fdb\u7a0b\uff0805\uff09\u2192 \u6570\u636e\u9762\uff0807\uff09\u3002\n3. **\u4e13\u9879\u6309\u9700**\uff1a\u53ea\u505a NDK \u7684\u8bfb 06\uff1b\u8981\u63a5 AVB \u76f8\u673a\u7684\u8bfb 08\u3002\n4. **\u6bcf\u7bc7\u8bfb\u5b8c\u505a\u81ea\u6d4b\u9898**\uff1a\u7b54\u4e0d\u51fa\u6765\u5c31\u56de\u5230\u5bf9\u5e94 Stage \u91cd\u8bfb\uff0c\u4e0d\u8981\u8df3\u3002\n\n## \u4e09\u3001\u8bfb\u7801\u7eaa\u5f8b\n\n- \u884c\u53f7\u53ea\u5bf9\u672c\u57fa\u7ebf\u8d1f\u8d23\uff1b\u793e\u533a AOSP \u4f1a\u6709\u504f\u79fb\uff0c\u5148\u786e\u8ba4\u7248\u672c\u3002\n- \u9047\u5230 `hidl` \u4e0e `aidl` \u4e24\u5957\u76ee\u5f55\u5e76\u5b58\u65f6\uff0c\u5148\u786e\u8ba4\u8bbe\u5907 manifest \u58f0\u660e\u7684\u662f\u54ea\u4e00\u5957\uff0c\u518d\u51b3\u5b9a\u8bfb\u54ea\u6761\u94fe\u3002\n- AVB \u76f8\u5173\u5185\u5bb9\u6ca1\u6709\u73b0\u6210\u6e90\u7801\u53ef\u8bfb\uff0c\u966a\u8bfb 08 \u8bfb\u7684\u662f\u300c\u6807\u51c6 HAL \u5951\u7ea6\u300d\uff0c\u4e0d\u662f\u300cAVB \u5b9e\u73b0\u300d\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

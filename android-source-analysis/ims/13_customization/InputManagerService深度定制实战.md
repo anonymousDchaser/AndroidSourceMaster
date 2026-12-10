@@ -1,5 +1,7 @@
 # InputManagerService 深度定制实战 Top 10（功能 13）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，含 MTK 定制）
 > 核心文件（首次出现给出绝对路径）：
 > - `源码根目录\frameworks\native\services\inputflinger\InputManager.cpp`（管线装配行 60-67、启停行 73-89）
@@ -689,3 +691,7 @@ adb logcat | grep -i "PerfBoost\|not responding"
 - 分发与焦点：`ims/04`、`ims/05`；通道与应用接收：`ims/06`、`ims/07`。
 - ANR 与注入：`ims/08`、`ims/09`；时延与性能：`ims/10`。
 - 窗口侧焦点与输入区域：`wms/13`；显示侧时延与高刷：`sf/` 系列。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

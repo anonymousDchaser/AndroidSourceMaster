@@ -1,5 +1,7 @@
 # Demo 08：输入延迟优化（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/10_latency_perf` 输入延迟与性能分析 ｜ 相关：`ims/demos/05_input_anr`、`sf/` 合成链路
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`native/services/inputflinger/reader/EventHub.cpp`、`.../dispatcher/InputDispatcher.cpp`、`.../LatencyTracker.cpp`、`.../LatencyAggregator.cpp`、`.../InputEventTimeline.cpp`、`base/core/java/android/view/ViewRootImpl.java`、`.../Choreographer.java`、`.../FrameMetrics.java`、`native/services/surfaceflinger/FrameTimeline/FrameTimeline.cpp`
@@ -748,3 +750,7 @@ adb push <原版>/libinputflinger.so /system/lib64/ && adb shell stop && adb she
 - 先按工况分别采集（录像开/关），比较 `END_TO_END` 的 P95，而不是平均值。
 - 若 ③ 飙升 → App 主线程被 CPU 抢占（编码线程优先级过高），查调度与 cgroup；若 ⑥ 飙升 → GPU/合成被抢占，查 SF 与 HWC；若 ② 飙升 → `iq` 增长，查 dispatcher 锁。
 - **加分项**：input 层能做的只有「不加额外开销」；真正的隔离要靠 CPU 亲和、`setpriority`、cgroup 与 GPU 频率策略，属于系统调优而非输入定制。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # Demo 01：全局窗口水印（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/` 窗口层级与叠加层
 > 协作专题：`sf/demos/01_watermark/全局水印完整Demo.md`（SurfaceFlinger 侧图层方案）
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
@@ -739,3 +741,7 @@ adb shell dumpsys SurfaceFlinger --list | grep -c DemoWatermarkSurface   # 预�
 - 层级上路径二在 `mOverlayLayer`（`Integer.MAX_VALUE`），路径一最高只有 231000。
 - 代价是必须改 framework、重启生效；车机是固定形态，可接受。
 - 加分项：只做「售后演示水印」时，路径一反而更合适，因为不动系统、可独立升级。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

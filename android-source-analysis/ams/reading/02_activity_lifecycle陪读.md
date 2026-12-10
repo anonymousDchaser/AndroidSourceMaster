@@ -1,5 +1,7 @@
 # Activity 生命周期管理 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/02_activity_lifecycle/Activity生命周期管理.md`](../02_activity_lifecycle/Activity生命周期管理.md)（原理、Top10 面试题、模块关系图都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 Activity 的 `onCreate/onStart/onResume/onPause/onStop/onDestroy` 回调；了解 Binder 跨进程调用与 Handler 消息机制。**不需要**预先了解 ClientTransaction。
 > **预计时长**：3-4 小时（Stage 1 约 30 分钟，Stage 2-4 各 45 分钟，Stage 5 约 40 分钟，Stage 6 约 30 分钟）。
@@ -160,3 +162,7 @@ adb logcat -s ActivityTaskManager ActivityManager
 - 第 4 章「大厂面试题 Top 10」——重点看 Q1/Q2/Q3/Q4/Q6/Q9，检验能否用源码行号作答。
 - 第 6 章「边界说明」——确认 Binder 事务大小、WMS 衔接、厂商定制的边界。
 - 第 8 章「教学专家补充」——回看版本差异（8.3）与面试陷阱（8.4），它们解释了为何 ATMS 行号与网文不同。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

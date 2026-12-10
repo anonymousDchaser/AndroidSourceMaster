@@ -1,5 +1,7 @@
 # DisplayContent 与多屏管理（功能④）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java`、`DisplayArea.java`、`DisplayAreaPolicyBuilder.java`、`RootWindowContainer.java`、`frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java`
 > 所有行号来自真实 Grep/Read；未核实处按方法级描述并在第 6 章标注。
@@ -656,3 +658,7 @@ adb shell dumpsys SurfaceFlinger --list         # 与主屏根 Surface 行1147 �
 - **厂商定制字段**：DisplayContent 含 `mDwpcHelper`（行 2749）、`mContentRecorder`（行 315）等，首次阅读可跳过。
 - **PendingArea 双循环保留**：本基线完整保留 Feature × layer 双循环（行 518-583），是理解层级的关键。
 - **DisplayManagerInternal 路径**：`frameworks/base/core/java/android/hardware/display/DisplayManagerInternal.java`（已核实），非 `com/android/server/display/` 下。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

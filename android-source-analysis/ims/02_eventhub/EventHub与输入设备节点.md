@@ -1,5 +1,7 @@
 # EventHub 与输入设备节点（功能 02）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录
 > 核心文件：`frameworks/native/services/inputflinger/reader/EventHub.cpp`、
 > `frameworks/native/services/inputflinger/reader/include/EventHub.h`、
@@ -697,3 +699,7 @@ adb shell getevent -il /dev/input/event0
 
 ### 8.5 与其它专题衔接
 - 启动链路与 EventHub 创建时机：`ims/01_launch`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # BufferQueue 与缓冲管理（功能 04）
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/libs/gui/BufferQueueProducer.cpp`、`BufferQueueConsumer.cpp`、`BufferQueueCore.cpp`、`Surface.cpp`、`Gralloc1/Allocator`（`hardware/interfaces/graphics/allocator/`）
 > 行号来自真实 Grep/Read；未核实的以方法名级描述并标注边界。
@@ -379,3 +381,7 @@ adb shell dumpsys gfxinfo <包名>
 - 三缓冲与帧预算：`sf/03_vsync_sync`。
 - 合成消费 buffer：`sf/05_composition`。
 - 卡顿定位：`sf/06_performance`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

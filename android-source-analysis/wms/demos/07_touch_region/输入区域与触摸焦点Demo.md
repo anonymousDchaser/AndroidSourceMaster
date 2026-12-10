@@ -1,5 +1,7 @@
 # Demo 07：输入区域与触摸焦点（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/07` 输入区域与手势分发
 > 前置阅读：`wms/demos/02_focus_top`（按键焦点）、`wms/demos/01_global_watermark`（trusted overlay）
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 `grep`/`sed`）
@@ -730,3 +732,7 @@ adb shell dumpsys input | grep -c "touchableRegion"   # 与基线对比
 - 系统侧：在 `InputMonitor.populateInputWindowHandle` 末尾改 wrapper（本篇 5.3），适合不能改应用的场景。
 
 **加分项**：Region 是整数矩形集合，圆会被栅格化，半径小于 8px 时视觉与命中明显不一致；多屏下 `getFrame()` 是该窗口所在屏的逻辑坐标，而 region 是 surface 坐标，跨屏拖动必须每帧重算。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

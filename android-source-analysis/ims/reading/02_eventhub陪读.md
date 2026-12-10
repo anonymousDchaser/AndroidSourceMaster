@@ -1,5 +1,7 @@
 # EventHub 与输入设备节点 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/02_eventhub/EventHub与输入设备节点.md`](../02_eventhub/EventHub与输入设备节点.md)（设计动机、面试答案、模块关系在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：会读 C++11 的 `std::unique_ptr`/lambda；知道 `epoll`/`inotify`/`pipe` 是 Linux 的等待与通知接口；知道 evdev 的 `struct input_event` 有 `type/code/value/time` 四个关键字段。**不需要**了解内核 input 子系统内部实现。
 > **预计时长**：2 小时（Stage 1-2 各 20 分钟，Stage 3-5 各 30 分钟，Stage 6 约 15 分钟）。
@@ -203,3 +205,7 @@ adb shell getevent -lt /dev/input/event0                                  # 对�
 - 第 4 章 Q2/Q4/Q5/Q8——重点检验签名、fd 分类、字段转换、热插拔。
 - 第 6 章「边界说明」——确认哪些属内核、哪些属 reader。
 - 第 8.3 节「版本差异」——与本文卡点 2/3/9 对照。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

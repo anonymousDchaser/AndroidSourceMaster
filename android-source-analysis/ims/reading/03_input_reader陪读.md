@@ -1,5 +1,7 @@
 # InputReader 与事件加工 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/03_input_reader/InputReader与事件加工.md`](../03_input_reader/InputReader与事件加工.md)（设计动机、mapper 家族、面试答案在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`02_eventhub陪读.md`](02_eventhub陪读.md)，知道 `RawEvent` 的六个字段与 `FIRST_SYNTHETIC_EVENT` 阈值；知道 `InputMapper` 是「把原始码翻译成语义事件」的插件；了解 C++ 的 lambda 与 `std::vector`。
 > **预计时长**：2.5 小时（Stage 1-2 各 25 分钟，Stage 3-5 各 35 分钟，Stage 6 约 20 分钟）。
@@ -207,3 +209,7 @@ adb shell dumpsys input | grep -i "Generation"                                  
 - 第 4 章 Q1/Q2/Q3/Q6/Q8——重点检验分工、loopOnce 结构、分流、`SYN_DROPPED`、flush 死锁。
 - 第 6 章「边界说明」——确认 JNI 策略回调与 mapper 内部算法的归属。
 - 第 8.3 节「版本差异」——与本文卡点 1/2 对照。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

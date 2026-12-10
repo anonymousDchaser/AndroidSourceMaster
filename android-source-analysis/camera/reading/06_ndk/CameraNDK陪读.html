@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Camera NDK 接入 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">Camera</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# Camera NDK \u63a5\u5165 \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [Camera](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`camera/05_camera_ndk/CameraNDK\u539f\u751f\u63a5\u5165.md`](../../05_camera_ndk/CameraNDK\u539f\u751f\u63a5\u5165.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u4f1a\u5199 C++ \u4e0e JNI\uff1b\u77e5\u9053 `ANativeWindow`\u3001`AImage`\u3001`AImageReader` \u7684\u57fa\u672c\u7528\u6cd5\uff1b\u8bfb\u8fc7\u300c\u6253\u5f00\u76f8\u673a\u966a\u8bfb\u300d\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2 \u5c0f\u65f6\uff08Stage 1 \u7ea6 25 \u5206\u949f\uff0cStage 2-3 \u5404 35 \u5206\u949f\uff0cStage 4 \u7ea6 25 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u884c\u53f7\u5747\u5b9e\u6d4b\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u4f4d\u7f6e | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| \u76f8\u673a\u5217\u8868 | `frameworks/av/camera/ndk/NdkCameraManager.cpp` | 50 |\n| \u53ef\u7528\u6027\u56de\u8c03 | \u540c\u4e0a | 70 |\n| \u9759\u6001\u80fd\u529b | \u540c\u4e0a | 162 |\n| \u6253\u5f00\u76f8\u673a | \u540c\u4e0a | 181 |\n| NDK \u5185\u90e8\u80fd\u529b\u67e5\u8be2 | `frameworks/av/camera/ndk/impl/ACameraManager.cpp` | 686 |\n| \u5185\u90e8\u670d\u52a1\u8c03\u7528 | \u540c\u4e0a | 697 |\n| NDK \u5185\u90e8\u6253\u5f00 | \u540c\u4e0a | 720 |\n| \u5185\u90e8 connectDevice | \u540c\u4e0a | 747 |\n| \u521b\u5efa\u8bf7\u6c42 | `frameworks/av/camera/ndk/NdkCameraDevice.cpp` | 59 |\n| \u5e26\u7269\u7406 ID \u8bf7\u6c42 | \u540c\u4e0a | 85 |\n| \u521b\u5efa\u4f1a\u8bdd | \u540c\u4e0a | 261 |\n| \u4f1a\u8bdd\u5355\u6b21\u6355\u83b7 | `frameworks/av/camera/ndk/NdkCameraCaptureSession.cpp` | 71 |\n| \u91cd\u590d\u8bf7\u6c42 | \u540c\u4e0a | 118 |\n| \u505c\u6b62\u91cd\u590d | \u540c\u4e0a | 149 |\n| \u521b\u5efa ImageReader | `frameworks/av/media/ndk/NdkImageReader.cpp` | 677 |\n| \u5e26 usage \u521b\u5efa | \u540c\u4e0a | 699 |\n| \u62ff\u5230 ANativeWindow | \u540c\u4e0a | 761 |\n| \u53d6\u6700\u65b0\u5e27 | \u540c\u4e0a | 827 |\n| \u56fe\u50cf\u56de\u8c03 | \u540c\u4e0a | 857 |\n\n```mermaid\ngraph LR\n    APP[\"Native App\"]\n    NDK[\"ACameraManager \u4e0e AImageReader\"]\n    IMPL[\"ACameraManager \u5185\u90e8\u5b9e\u73b0\"]\n    SVC[\"ICameraService\"]\n    HAL[\"CameraHAL\"]\n    APP --> NDK --> IMPL --> SVC --> HAL\n    HAL -->|buffer| IMPL -->|AImage| APP\n```\n\n**\u770b\u56fe\u8981\u70b9**\uff1aNDK \u53ea\u662f\u628a Java \u5bf9\u8c61\u6362\u6210 C \u7ed3\u6784\uff0c`ICameraService` \u4e4b\u540e\u7684\u94fe\u8def\u4e0e Camera2 \u5b8c\u5168\u76f8\u540c\uff1b\u4e0d\u8981\u6307\u671b NDK \u80fd\u7ed5\u8fc7\u76f8\u673a\u670d\u52a1\u3002\n\n---\n\n## Stage 1\uff1aNDK \u7ba1\u7406\u5668\u4e0e Java \u7ba1\u7406\u5668\u662f\u540c\u4e00\u5957\u670d\u52a1\n\n**\u6253\u5f00**\uff1a`frameworks/av/camera/ndk/NdkCameraManager.cpp` \u884c **50-200**\uff1b`frameworks/av/camera/ndk/impl/ACameraManager.cpp` \u884c **44-180**\u3001\u884c **686-760**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`ACameraManager_openCamera` \u6700\u7ec8\u8c03\u7528\u4e86\u54ea\u4e2a Binder \u63a5\u53e3\uff1f\u4e3a\u4ec0\u4e48 NDK \u4e5f\u8981\u6ce8\u518c `ICameraServiceListener`\uff1f`getCameraCharacteristics` \u5728 NDK \u91cc\u662f\u540c\u6b65\u8fd8\u662f\u5f02\u6b65\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `ACameraManager_getCameraIdList`\uff08\u884c 50\uff09\u4e0e `ACameraManager_registerAvailabilityCallback`\uff08\u884c 70\uff09\u662f NDK \u7684 C \u5165\u53e3\uff1b\u5b83\u4eec\u8f6c\u8c03 `CameraManagerGlobal`\u3002\n2. `CameraManagerGlobal::getInstance`\uff08`ACameraManager.cpp:44`\uff09\u4e0e `getCameraService`\uff08\u884c 74\uff09\u8bf4\u660e NDK \u4e5f\u901a\u8fc7 `ICameraService` \u4e0e `cameraserver` \u901a\u4fe1\u3002\n3. `ACameraManager::getCameraCharacteristics`\uff08\u884c 686\uff09\u901a\u8fc7 `cs->getCameraCharacteristics`\uff08\u884c 697\uff09\u540c\u6b65\u62ff metadata\u3002\n4. `ACameraManager::openCamera`\uff08\u884c 720\uff09\u5148\u67e5\u80fd\u529b\uff0c\u518d `cs->connectDevice`\uff08\u884c 747\uff09\u6253\u5f00\u8bbe\u5907\u3002\n5. \u6240\u4ee5\u300cCameraNDK \u7ed5\u8fc7 Camera2\u300d\u662f\u8bef\u89e3\uff1aNDK \u53ea\u66ff\u6362\u4e86\u8c03\u7528\u8bed\u8a00\u4e0e\u5bf9\u8c61\u6a21\u578b\uff0c**\u6846\u67b6\u3001\u670d\u52a1\u3001HAL \u4e00\u6761\u6ca1\u5c11**\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- NDK \u4e0e Java Camera2 \u5728 Binder \u8c03\u7528\u4e0a\u6709\u4ec0\u4e48\u672c\u8d28\u533a\u522b\uff1f\n- \u4e3a\u4ec0\u4e48 NDK \u4e5f\u9700\u8981 availability callback\uff1f\n\n---\n\n## Stage 2\uff1a\u8bbe\u5907\u3001\u8bf7\u6c42\u4e0e\u4f1a\u8bdd\n\n**\u6253\u5f00**\uff1a`frameworks/av/camera/ndk/NdkCameraDevice.cpp` \u884c **38-300**\uff1b`frameworks/av/camera/ndk/NdkCameraCaptureSession.cpp` \u884c **71-160**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`ACameraDevice_createCaptureRequest` \u7684\u6a21\u677f\u53c2\u6570\u4e0e Java \u7684 `TEMPLATE_*` \u662f\u5426\u4e00\u81f4\uff1f`ACameraDevice_createCaptureSession` \u7684 output \u53c2\u6570\u662f\u4ec0\u4e48\u7c7b\u578b\uff1f`setRepeatingRequest` \u7684\u56de\u8c03\u5982\u4f55\u7ed1\u5b9a\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `ACameraDevice_createCaptureRequest`\uff08\u884c 59\uff09\u63a5\u6536 `ACameraDevice_request_template`\uff0c\u53d6\u503c\u4e0e Java \u7684 `TEMPLATE_PREVIEW/STILL_CAPTURE/RECORD` \u5bf9\u5e94\u3002\n2. `ACameraDevice_createCaptureRequest_withPhysicalIds`\uff08\u884c 85\uff09\u7528\u4e8e\u903b\u8f91\u591a\u6444\uff0c\u53ef\u6307\u5b9a\u7269\u7406\u76f8\u673a ID\u3002\n3. `ACameraDevice_createCaptureSession`\uff08\u884c 261\uff09\u63a5\u6536 `ACameraWindowType**` \u8f93\u51fa\u5217\u8868\uff1b\u6bcf\u4e2a\u7a97\u53e3\u7531 `AImageReader_getWindow` \u6216 `ANativeWindow_fromSurface` \u5f97\u5230\u3002\n4. `ACameraCaptureSession_capture`\uff08\u884c 71\uff09\u4e0e `setRepeatingRequest`\uff08\u884c 118\uff09\u628a\u8bf7\u6c42\u4e0b\u53d1\uff1b`stopRepeating`\uff08\u884c 149\uff09\u505c\u6b62\u91cd\u590d\u3002\n5. \u56de\u8c03\u901a\u8fc7 `ACameraCaptureSession_captureCallbacks` \u6ce8\u518c\uff1b\u56de\u8c03\u7ebf\u7a0b\u7531 NDK \u5185\u90e8\u7ba1\u7406\uff0c\u4e0d\u662f\u8c03\u7528\u7ebf\u7a0b\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- NDK \u7684 `ACameraCaptureSession` \u4e0e Java \u7684 `CameraCaptureSession` \u662f\u5426\u4e00\u4e00\u5bf9\u5e94\uff1f\n- \u4e3a\u4ec0\u4e48 `createCaptureSession` \u8981\u4f20\u7a97\u53e3\u6570\u7ec4\u800c\u4e0d\u662f `Surface` \u5bf9\u8c61\uff1f\n\n---\n\n## Stage 3\uff1aAImageReader \u53d6\u5e27\n\n**\u6253\u5f00**\uff1a`frameworks/av/media/ndk/NdkImageReader.cpp` \u884c **677-900**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`AImageReader_new` \u4e0e `newWithUsage` \u7684\u533a\u522b\u662f\u4ec0\u4e48\uff1f`AImageReader_getWindow` \u62ff\u5230\u7684\u7a97\u53e3\u7ed9\u8c01\u7528\uff1f`acquireLatestImage` \u4e0e `acquireNextImage` \u7684\u53d6\u820d\u662f\u4ec0\u4e48\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `AImageReader_new`\uff08\u884c 677\uff09\u662f\u7b80\u5316\u5165\u53e3\uff0c\u5185\u90e8\u8f6c\u8c03 `AImageReader_newWithUsage`\uff08\u884c 699\uff09\uff1b\u540e\u8005\u53ef\u6307\u5b9a `AHardwareBuffer_UsageFlags`\uff0c\u7528\u4e8e GPU/\u7f16\u7801\u5668\u96f6\u62f7\u8d1d\u3002\n2. `AImageReader_getWindow`\uff08\u884c 761\uff09\u8fd4\u56de `ANativeWindow*`\uff0c\u628a\u5b83\u4f20\u7ed9 `ACameraDevice_createCaptureSession` \u4f5c\u4e3a\u8f93\u51fa\u3002\n3. `AImageReader_acquireLatestImage`\uff08\u884c 827\uff09\u4e22\u5f03\u65e7\u5e27\u53ea\u53d6\u6700\u65b0\uff0c\u9002\u5408\u9884\u89c8/\u4f4e\u5ef6\u8fdf\uff1b`acquireNextImage` \u6309\u5e8f\u53d6\uff0c\u9002\u5408\u9010\u5e27\u5904\u7406\u3002\n4. `AImageReader_setImageListener`\uff08\u884c 857\uff09\u6ce8\u518c\u56de\u8c03\uff1b\u56de\u8c03\u91cc\u62ff\u5230\u7684 `AImage*` \u5fc5\u987b `AImage_delete`\uff0c\u5426\u5219 buffer \u4e0d\u56de\u6536\u3002\n5. `AImage` \u7684 plane \u6570\u636e\u53ef\u80fd\u662f YUV_420_888\u3001PRIVATE \u6216 JPEG\uff1b\u683c\u5f0f\u5728\u521b\u5efa reader \u65f6\u6307\u5b9a\uff0c\u4e0d\u80fd\u4e34\u65f6\u6539\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 `acquireLatestImage` \u4f1a\u4e22\u5e27\uff1f\u4ec0\u4e48\u573a\u666f\u5e94\u8be5\u7528 `acquireNextImage`\uff1f\n- `AImage_delete` \u4e4b\u524d\u628a buffer \u4ea4\u7ed9\u7f16\u7801\u5668\uff0c\u4f1a\u53d1\u751f\u4ec0\u4e48\uff1f\n\n---\n\n## Stage 4\uff1aJNI \u96c6\u6210\u4e0e\u7ebf\u7a0b/\u751f\u547d\u5468\u671f\n\n**\u6253\u5f00**\uff1a`frameworks/av/camera/ndk/impl/ACameraDevice.cpp` \u884c **150-340**\uff08\u9519\u8bef\u7801\u6620\u5c04\uff09\uff1b`frameworks/av/camera/ndk/impl/ACameraManager.cpp` \u884c **300-340**\uff08\u670d\u52a1\u72b6\u6001\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1aNDK \u9519\u8bef\u7801\u5982\u4f55\u6620\u5c04\u5230 Java \u5f02\u5e38\uff1f`ACameraDevice_close` \u4e4b\u540e\u56de\u8c03\u8fd8\u4f1a\u6765\u5417\uff1fJNI \u5168\u5c40\u5f15\u7528\u5e94\u8be5\u5728\u54ea\u91ca\u653e\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `ACameraDevice.cpp` \u884c 160\u3001258\u3001319-329 \u628a `ICameraService` \u7684\u9519\u8bef\u7801\u6620\u5c04\u4e3a `ACAMERA_ERROR_*`\uff1bApp \u4fa7\u8981\u6309\u8fd9\u4e9b\u7801\u5206\u652f\u3002\n2. `ACameraDevice_close`\uff08`NdkCameraDevice.cpp:38`\uff09\u91ca\u653e\u8bbe\u5907\uff1b\u5173\u95ed\u540e\u4e0d\u5e94\u518d\u4f7f\u7528 session/request \u6307\u9488\u3002\n3. JNI \u4fa7\u901a\u5e38\u628a `ACameraManager`\u3001`ACameraDevice`\u3001`ACameraCaptureSession`\u3001`AImageReader` \u7684\u751f\u547d\u5468\u671f\u7ed1\u5b9a\u5230 Java \u5bf9\u8c61\u7684 native \u53e5\u67c4\uff1b\u5728 `finalize`/`close` \u4e2d\u91ca\u653e\u3002\n4. \u56de\u8c03\u7ebf\u7a0b\u4e0d\u662f Java \u7ebf\u7a0b\uff1b\u5982\u679c\u8981\u56de\u8c03 Java\uff0c\u9700\u8981 `AttachCurrentThread` \u5e76\u9075\u5b88 JNI \u7ebf\u7a0b\u89c4\u5219\u3002\n5. \u6743\u9650\u4e0e Camera2 \u76f8\u540c\uff1a`CAMERA` \u6743\u9650\u3001\u540e\u53f0\u9650\u5236\u3001\u76f8\u673a\u5360\u7528\u4ef2\u88c1\u90fd\u5728\u670d\u52a1\u7aef\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 NDK \u56de\u8c03\u91cc\u4e0d\u80fd\u76f4\u63a5\u8c03\u7528 Java \u7684 `Camera2` \u5bf9\u8c61\uff1f\n- `ACameraDevice_close` \u4e0e `ACameraCaptureSession_close` \u7684\u8c03\u7528\u987a\u5e8f\u5e94\u8be5\u662f\u4ec0\u4e48\uff1f\n\n### NDK \u4e0e Java Camera2 \u5bf9\u7167\n\n| \u7ef4\u5ea6 | Camera2 Java | Camera NDK |\n|---|---|---|\n| \u8c03\u7528\u8bed\u8a00 | Java/Kotlin | C/C++ |\n| \u670d\u52a1\u94fe\u8def | `ICameraService` | \u540c\u6837 `ICameraService` |\n| \u5bf9\u8c61\u6a21\u578b | `CameraDevice`/`CameraCaptureSession` | `ACameraDevice`/`ACameraCaptureSession` |\n| \u5e27\u8f93\u51fa | `Surface`/`ImageReader` | `ANativeWindow`/`AImageReader` |\n| \u56de\u8c03\u7ebf\u7a0b | Handler/Executor | NDK \u5185\u90e8\u7ebf\u7a0b |\n| \u5178\u578b\u6536\u76ca | \u5f00\u53d1\u5feb\u3001\u751f\u6001\u5168 | \u51cf\u5c11 JNI \u4e0e Java \u5bf9\u8c61\u3001\u4fbf\u4e8e native \u7b97\u6cd5 |\n| \u5178\u578b\u4ee3\u4ef7 | \u8de8 JNI \u6709\u5f00\u9500 | \u624b\u52a8\u7ba1\u7406\u751f\u547d\u5468\u671f\u3001\u9519\u8bef\u7801 |\n\n### JNI \u96c6\u6210\u7684\u56db\u4e2a\u5751\n\n1. **\u7ebf\u7a0b\u9644\u7740**\uff1aNDK \u56de\u8c03\u7ebf\u7a0b\u4e0d\u662f JVM \u7ebf\u7a0b\uff0c\u56de\u8c03 Java \u524d\u5fc5\u987b `AttachCurrentThread`\uff0c\u5e76\u5728\u9000\u51fa\u65f6 `DetachCurrentThread`\u3002\n2. **\u5168\u5c40\u5f15\u7528**\uff1a\u628a Java \u5bf9\u8c61\u5b58\u8fdb native \u7ed3\u6784\u65f6\u7528 `NewGlobalRef`\uff0c\u91ca\u653e\u65f6 `DeleteGlobalRef`\uff0c\u5426\u5219 GC \u65e0\u6cd5\u56de\u6536\u3002\n3. **\u5f02\u5e38\u68c0\u67e5**\uff1aJNI \u8c03\u7528\u540e\u8981 `ExceptionCheck`\uff0c\u5426\u5219\u5f02\u5e38\u4f1a\u5ef6\u8fdf\u5230\u4e0b\u4e00\u6b21 JNI \u8c03\u7528\u624d\u7206\u3002\n4. **\u5173\u95ed\u987a\u5e8f**\uff1a\u5148\u505c\u91cd\u590d\u8bf7\u6c42\uff0c\u518d\u5173 session\uff0c\u518d\u5173 device\uff0c\u6700\u540e\u5173 ImageReader\uff1b\u53cd\u5e8f\u4f1a\u89e6\u53d1 use-after-free\u3002\n\n**\u5361\u70b9\u6e05\u5355**\uff1a\n\n- NDK \u4e0d\u662f\u300c\u7ed5\u8fc7 Camera2\u300d\uff1b\u5b83\u4ecd\u8d70 `ICameraService`\u3001`cameraserver`\u3001Camera HAL\uff0c\u53ea\u662f C \u63a5\u53e3\u3002\n- `ACameraManager_openCamera` \u5728 `NdkCameraManager.cpp` \u53ea\u662f\u8584\u5c01\u88c5\uff0c\u771f\u6b63\u5b9e\u73b0\u5728 `impl/ACameraManager.cpp:720`\u3002\n- `AImageReader_new` \u5185\u90e8\u8f6c\u8c03 `newWithUsage`\uff1b\u770b usage \u76f8\u5173\u884c\u4e3a\u8981\u8bfb\u540e\u8005\u3002\n- `AImage_delete` \u662f buffer \u56de\u6536\u7684\u5173\u952e\uff0c\u6f0f\u6389\u4f1a\u5361\u4f4f\u540e\u7eed\u5e27\u3002\n\n**\u901a\u5173\u6807\u51c6**\uff1a\n\n- \u80fd\u753b\u51fa\u300cACameraManager \u2192 ICameraService \u2192 CameraService \u2192 HAL \u2192 AImageReader\u300d\u94fe\u8def\u3002\n- \u80fd\u8bf4\u6e05 NDK \u4e0e Java Camera2 \u7684\u76f8\u540c\u70b9\u4e0e\u5dee\u5f02\u70b9\u3002\n- \u80fd\u56de\u7b54 Stage 1-4 \u7684\u81ea\u6d4b\u95ee\u9898\u3002\n\n**\u56de\u5230\u4e13\u9898**\uff1a\u770b [`camera/05_camera_ndk/CameraNDK\u539f\u751f\u63a5\u5165.md`](../../05_camera_ndk/CameraNDK\u539f\u751f\u63a5\u5165.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\u4e0e\u300c2.5 \u4e0e Camera2 \u7684\u8fb9\u754c\u300d\uff1b\u518d\u770b [`camera/06_avb_hal/\u8f66\u8f7dAVB\u6444\u50cf\u5934\u63a5\u5165.md`](../../06_avb_hal/\u8f66\u8f7dAVB\u6444\u50cf\u5934\u63a5\u5165.html) \u533a\u5206\u300cNDK \u53d6\u6d41\u300d\u4e0e\u300c\u771f\u7ed5\u8fc7\u6846\u67b6\u300d\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [Camera \u7248\u672c\u6f14\u8fdb](../../22_version_diff/Camera\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

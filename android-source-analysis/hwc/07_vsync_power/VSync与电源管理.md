@@ -1,5 +1,7 @@
 # VSync 与电源管理（功能 07）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `nl -ba` 加 `sed` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`DisplayHardware/HWComposer.cpp`、`HWComposer.h`、`HWC2.cpp`、`HWC2.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`PowerAdvisor.h`、`PowerAdvisor.cpp`；SF 侧 `SurfaceFlinger.cpp`、`SurfaceFlinger.h`、`DisplayDevice.cpp`；调度侧 `Scheduler/Scheduler.cpp`、`VSyncTracker.h`、`VSyncDispatch.h`、`DispSyncSource.cpp`。
@@ -648,3 +650,7 @@ adb shell dumpsys SurfaceFlinger | grep -iE "refresh rate|vsync|power mode|HWC"
 - 问「VSync 谁产生」→ 先答 Panel 与 Composer HAL，再用 `SurfaceFlinger.cpp:2159-2191` 证明 SF 是消费者，能引出 `setVsyncEnabled` 这条唯一反向边是加分项。
 - 问「硬件 VSync 为什么不是常开」→ 答 `Scheduler.cpp:408-425` 与 `:492-510` 的开合闭环，补一句「重学相位才开、收敛即关」；问「灭屏做了什么」→ 必须按 `6013 → 6015` 顺序答，并指出 `HWComposer.cpp:559` 的二次保证。
 - 专题衔接：HAL 接口与回调注册见 `hwc/01_architecture` 与 `hwc/02_composer_hal`；Display 与 Layer 生命周期见 `hwc/03_layer_display`；合成与回退见 `hwc/04_validate_present` 与 `hwc/05_composition_decision`；虚拟屏见 `hwc/06_virtual_display`；定制 hook 见 `hwc/08_customization`；SF 侧调度模型见 `sf/03_vsync_sync`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

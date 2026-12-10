@@ -1,5 +1,7 @@
 # BufferQueue 与缓冲管理 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[BufferQueue 与缓冲管理](../04_buffer_queue/BufferQueue与缓冲管理.md)
 > 前置知识：已读完 `02_display_pipeline陪读.md` 的 Stage 3；理解「生产者/消费者」与「槽位」两个词。
 > 预计时长：70–90 分钟（含末尾缓冲槽数演算任务）。
@@ -176,3 +178,7 @@
 - 3.1 五态图 / 3.2 三缓冲并发 → Stage 2–4、演算任务 C
 - 5 新手阅读指引第 1–4 步 → Stage 1、Stage 2、Stage 4、通关标准
 - 6 边界说明 / 7 模块关系图 → Stage 5 与卡点清单第 7 条
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

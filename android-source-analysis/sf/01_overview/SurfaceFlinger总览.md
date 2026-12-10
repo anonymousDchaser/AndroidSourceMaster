@@ -1,5 +1,7 @@
 # SurfaceFlinger 总览与设计理念（功能 01）
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`SurfaceFlinger.h`、`Scheduler/EventThread.cpp`、`DisplayHardware/HWComposer.cpp`、`FrameTimeline/FrameTimeline.cpp`
 > 行号均来自真实 Grep/Read；未核实细节以方法名级描述并标注边界。
@@ -382,3 +384,7 @@ adb logcat -s SurfaceFlinger
 - 合成策略与 HWC 交互：`sf/05_composition`（规划）。
 - 性能与卡顿分析：`sf/06_performance`（规划）。
 - AMS/WMS 侧窗口管理：`ams/02_activity_lifecycle`、`ams/06_process`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

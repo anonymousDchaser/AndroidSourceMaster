@@ -1,5 +1,7 @@
 # HWC 深度定制实战（功能 08）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `nl -ba` 加 `sed` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`DisplayHardware/HWComposer.cpp`、`HWC2.cpp`、`AidlComposerHal.cpp`、`PowerAdvisor.cpp`；SF 侧 `SurfaceFlinger.cpp`；合成侧 `CompositionEngine/src/Output.cpp`、`OutputLayer.cpp`、`Display.cpp`。
@@ -645,3 +647,7 @@ adb shell getprop debug.sf.enable_hwc_vds
 - 讲定制方案按「**归类 → hook 点 → 最小补丁 → 属性开关 → 测量验证 → 回退**」六段讲，比直接说「改了哪行」更有架构感；被问「为什么改 SF/HWC 不改 App」→ 全局性 + 权限 + 杠杆最高。
 - 被问「强制 Client 为什么不加在 present 后」→ `OutputLayer.cpp:662-663` 去重与 `:656` 覆写顺序决定必须改判定函数；被问「风险」→ 黑屏/掉帧/DRM + 默认关开关 + 多屏回归。
 - 专题衔接：机制基础 `hwc/01`~`hwc/07`；SF 侧定制见 `sf/07_customization`；窗口侧定制见 `wms/13_customization`；实战代码见 `hwc/demos/`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

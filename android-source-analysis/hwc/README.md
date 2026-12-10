@@ -1,6 +1,8 @@
 # HWC（Hardware Composer）全功能学习导航总览
 
-> 本目录是 Android 13 / TP1A（MTK 定制分支）HWC 子系统的源码分析。8 篇专题从「HAL 接口长什么样」讲到「怎么在产品上做定制」，所有行号均由远端源码实测取得。
+> 导航：[总目录](../README.md) · [← 返回上一层](../README.md)
+
+> 本目录是 Android 13 / TP1A（MTK 定制分支）HWC 子系统的源码分析。10 篇专题（8 篇机制/定制 + 故障树 + 版本演进）从「HAL 接口长什么样」讲到「怎么在产品上做定制、怎么排障」，所有行号均由远端源码实测取得。
 >
 > 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。
 
@@ -61,6 +63,8 @@ graph TB
 | 06 | [FramebufferSurface 与 VirtualDisplay](06_virtual_display/FramebufferSurface与VirtualDisplay.md) | `FramebufferSurface.cpp`、`DisplaySurface` | 虚拟屏与主屏的 buffer 差异、录屏投屏链路 |
 | 07 | [VSync 与电源管理](07_vsync_power/VSync与电源管理.md) | `HWComposer`、`setPowerMode`、`VsyncConfiguration` | 刷新信号来源、DOZE 模式、低功耗状态迁移 |
 | 08 | [深度定制实战](08_customization/HWC深度定制实战.md) | 多文件 | 七个职责面的 hook 点、属性开关与回退方案 |
+| 09 | [故障树与排障手册](09_troubleshooting/HWC故障树与排障手册.md) | `ComposerHal.cpp`、`HWComposer.cpp`、`HWC2.cpp`、`OutputLayer.cpp` | HWC 起不来/validate 失败/present 超时/fence 泄漏/合成回退/黑屏/虚拟屏/热插拔/VSync/DOZE/crash |
+| 10 | [版本演进与 Android 14-16 差异](10_version_diff/HWC版本演进与Android14-16差异.md) | Composer AIDL 3.x/4、HwcHal、FrameTargeter、ARR、HDR/secure | 14/15/16 变化、迁移影响与新版源码路径 |
 
 ## 四、定制专区（08 的落地指引）
 
@@ -73,6 +77,19 @@ graph TB
 3. 落地时优先用属性开关（`persist.sys.hwc.*`）包一层，保证可回退。
 
 > 配套 Demo 已在 [`hwc/demos/`](demos/README.md) 全部落地：10 篇，每篇固定 10 章（场景需求、原生全景、能力边界、方案选型、完整实现、集成编译、验证方法、排错表、风险回退、延伸问答），含可照抄补丁与属性开关，合计 5093 行。
+
+## 故障树与排障专区
+
+[HWC 故障树与排障手册](09_troubleshooting/HWC故障树与排障手册.md)：按「SF 决策 → HWComposer → HwcHal/Composer → 厂商实现 → DPU/面板」五层定位 HWC 服务起不来、validate 失败、present 超时、fence 不 signal、全量 GPU 回退、黑屏/绿屏/花屏、虚拟屏、热插拔、VSync/帧率、DOZE 与 HWC crash。
+
+## 源码陪读专区（独立读码路线）
+
+| 专题 | 陪读路线 | 专题 | 陪读路线 |
+|---|---|---|---|
+| 01 体系架构与启动 | [陪读](reading/01_architecture陪读.md) | 05 合成决策与回退 | [陪读](reading/05_composition_decision陪读.md) |
+| 02 ComposerHAL | [陪读](reading/02_composer_hal陪读.md) | 06 虚拟屏 | [陪读](reading/06_virtual_display陪读.md) |
+| 03 Layer 与 Display | [陪读](reading/03_layer_display陪读.md) | 07 VSync 与电源 | [陪读](reading/07_vsync_power陪读.md) |
+| 04 validate 与 present | [陪读](reading/04_validate_present陪读.md) | 08 深度定制 | [陪读](reading/08_customization陪读.md) |
 
 ## 五、横切主题（把专题串起来的几条主线）
 
@@ -102,6 +119,8 @@ hwc/
 ├── 06_virtual_display/               FramebufferSurface 与 VirtualDisplay
 ├── 07_vsync_power/                   VSync 与电源管理
 ├── 08_customization/                 深度定制实战
+├── 09_troubleshooting/               故障树与排障
+├── reading/                          8 篇源码陪读
 └── demos/                            10 篇可照抄 Demo（每篇 10 章）
     ├── 01_force_client/              强制 Client 合成开关
     ├── 02_virtual_display_gpu/       虚拟屏强制 GPU 路径

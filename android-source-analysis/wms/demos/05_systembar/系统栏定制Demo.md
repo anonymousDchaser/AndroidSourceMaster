@@ -1,5 +1,7 @@
 # WMS Demo 05：系统栏定制（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/05` ｜ 输入与手势基础：`wms/07`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK + 厂商车机定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`源码根目录\frameworks\base\services\core\java\com\android\server\wm\DisplayPolicy.java`、`InsetsPolicy.java`、`InsetsSourceProvider.java`、`InsetsStateController.java`、`Session.java`、`WindowState.java`、`ImmersiveModeConfirmation.java`、`SystemGesturesPointerEventListener.java`、`源码根目录\frameworks\base\core\java\android\view\InsetsController.java`、`WindowLayout.java`、`源码根目录\frameworks\base\services\core\java\com\vendor\config\VendorConfig.java`
@@ -747,3 +749,7 @@ adb shell stop && adb shell start
 ---
 
 > **与其它文档的衔接**：多屏任务归属见 `wms/demos/04_multidisplay`；转场与 remote animation 见 `wms/demos/06_transition`；输入区域与手势分发见 `wms/demos/07_touch_region`；SystemUI 侧实现不在本篇范围。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

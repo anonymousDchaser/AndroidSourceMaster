@@ -1,5 +1,7 @@
 # 输入 ANR 与超时机制 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/08_input_anr/输入ANR与超时机制.md`](../08_input_anr/输入ANR与超时机制.md)（超时设计、两条分支、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md)，知道三级队列 `mInboundQueue → outboundQueue → waitQueue`；知道 `Connection` 代表一条 InputChannel；了解 Binder/JNI 回调与 AMS 的 ANR 概念即可，不要求读过 `AnrController`。
 > **预计时长**：2.5-3 小时（Stage 1-2 各 25 分钟，Stage 3 约 30 分钟，Stage 4 约 25 分钟，Stage 5 约 35 分钟，Stage 6 约 45 分钟）。
@@ -246,3 +248,7 @@ deadline = deliveryTime + timeout(connection)
 - 第 4 章 Q1/Q2/Q3/Q4/Q10——检验能否不看答案说出常量名、multiset 理由、两条分支、防误报检查。
 - 第 8 章 8.3「版本差异」——重点看 `AnrController`、`InputManagerCallback` 包名、MTK `isAnrDeferrable`。
 - 相邻专题：事件派发见 `ims/04_input_dispatcher`，应用回执见 `ims/07_app_receive`，延迟统计复用本超时基准见 `ims/10_latency_perf`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

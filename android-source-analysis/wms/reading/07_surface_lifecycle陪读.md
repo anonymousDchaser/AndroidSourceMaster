@@ -1,5 +1,7 @@
 # 窗口 Surface 生命周期与 BLAST · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/07_surface_lifecycle/窗口Surface生命周期与BLAST.md`](../07_surface_lifecycle/窗口Surface生命周期与BLAST.md)（Surface 生命周期原理、BLAST 设计动机、面试答案在专题里；本文只给读码路线与自测脚本）
 > **前置知识**：知道 `SurfaceControl` 是「图层句柄」、`Surface` 是「可绘制/可入队缓冲的接口」；知道 App 通过 `ViewRootImpl` 管理窗口；了解 Binder 单向/双向调用与 `SurfaceControl.Transaction` 的批量提交。BLAST 的 native 实现不要求预先掌握。
 > **预计时长**：3.5 小时（Stage 1-2 各 30 分钟，Stage 3-5 各 40 分钟，Stage 6 约 25 分钟）。
@@ -203,3 +205,7 @@ adb shell settings get global use_blast_adapter_vr   # 常量 DEVELOPMENT_USE_BL
 - 第 4 章 Q1-Q10——重点用 Q1（谁创建）、Q2（BLAST 为什么取代 BufferQueue）、Q4（尺寸变化是否重建）、Q8（mUseBLAST 来源）自测。
 - 第 6 章「边界说明」——确认 native BLAST 队列与 SF 的职责边界。
 - 第 8.3 节「版本差异」——对照本文卡点 6/7。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

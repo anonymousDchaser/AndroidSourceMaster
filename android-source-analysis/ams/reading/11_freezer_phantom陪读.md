@@ -1,5 +1,7 @@
 # 进程冻结压缩与 PhantomProcess · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/11_freezer_phantom/进程冻结压缩与PhantomProcess.md`](../11_freezer_phantom/进程冻结压缩与PhantomProcess.md)（原理、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：知道 `oom_adj` 越大越容易被杀、`CACHED_APP_MIN_ADJ` 是 cached 起点；知道 Binder 同步事务会阻塞调用方；知道 cgroup 可以枚举进程。
 > **预计时长**：约 120–150 分钟（5 个 Stage；Stage 4 是面试核心，建议逐行跟一遍）。
@@ -157,3 +159,7 @@
 - 回看时序图：专题 `## 3. 执行流程`（3.1 触发、3.2 冲突状态图）
 - 回看面试答案：专题 `## 4. 大厂面试题 Top 10`（Q1/Q2/Q3/Q6/Q7）
 - 回看易错点：专题 `## 8. 教学专家补充`（8.1 易错点，去抖时长以本文为准）
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # AMS 定制实战 Demo 库（可照抄落地）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 本目录是 `ams/13_customization`（AMS 定制 Top10）的**可执行配套**——每个 demo 给出完整可照抄的代码 + 集成位置 + 验证命令。
 > 源码基线：Android 13 / TP1A。涉及行号已核实；厂商源码按方法名对齐。
 > 规范：与 `sf/demos/` 同一 Demo 库规范（`_SPEC.md` 一.6）——Java 侧给可编译类，C++/原生侧给 diff 样式 + 属性开关。

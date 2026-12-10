@@ -1,5 +1,7 @@
 # 合成策略与 HWC 交互 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[合成策略与 HWC 交互](../05_composition/合成策略与HWC交互.md)
 > 前置知识：知道 Layer / BufferQueue 是什么、VSync 会「叫醒」SF、GPU 与显示硬件是两回事；不需要懂 HWC HAL 内部实现。
 > 预计时长：60–80 分钟（含 5 个 Stage 的自测与一次 `dumpsys` 验证）。
@@ -151,3 +153,7 @@ adb shell dumpsys SurfaceFlinger --frametimeline
 - 5 新手阅读指引第 2–3 步 → Stage 4、Stage 5
 - 6 边界说明 / 7 模块关系图 → 卡点清单第 1、5、8 条
 - 8.3 版本差异 → 卡点清单第 3、5 条
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

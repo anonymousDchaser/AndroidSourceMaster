@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>开机扫描与包解析 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">PKMS</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# \u5f00\u673a\u626b\u63cf\u4e0e\u5305\u89e3\u6790 \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [PKMS](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a\n> - [`pkm/03_scan/\u5f00\u673a\u626b\u63cf\u4e0e\u5305\u76ee\u5f55.md`](../../03_scan/\u5f00\u673a\u626b\u63cf\u4e0e\u5305\u76ee\u5f55.html)\n> - [`pkm/04_parse/\u5305\u89e3\u6790\u4e0eAndroidManifest.md`](../../04_parse/\u5305\u89e3\u6790\u4e0eAndroidManifest.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u77e5\u9053 APK \u662f\u4e00\u4e2a ZIP\uff0c`AndroidManifest.xml` \u662f\u4e8c\u8fdb\u5236 XML\uff1b\u4e86\u89e3 `/system`\u3001`/vendor`\u3001`/product`\u3001`/data/app` \u7684\u57fa\u672c\u6982\u5ff5\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2.5 \u5c0f\u65f6\uff08Stage 1 \u7ea6 35 \u5206\u949f\uff0cStage 2 \u7ea6 30 \u5206\u949f\uff0cStage 3 \u7ea6 45 \u5206\u949f\uff0cStage 4 \u7ea6 30 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u884c\u53f7\u5747\u5b9e\u6d4b\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u4f4d\u7f6e | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| `InitAppsHelper` | `.../pm/InitAppsHelper.java` | 69 |\n| `initSystemApps` | \u540c\u4e0a | 189 |\n| `scanSystemDirs` | \u540c\u4e0a | 315 |\n| `initNonSystemApps` | \u540c\u4e0a | 250 |\n| `scanDirTracedLI` | \u540c\u4e0a | 396 |\n| `ScanPackageUtils` | `.../pm/ScanPackageUtils.java` | 104 |\n| `scanPackageOnlyLI` | \u540c\u4e0a | 117 |\n| `ParsingPackageUtils` | `.../pm/pkg/parsing/ParsingPackageUtils.java` | 159 |\n| `parsePackage` | \u540c\u4e0a | 371 |\n| `parseMonolithicPackage` | \u540c\u4e0a | 480 |\n| `parseBaseApk` | \u540c\u4e0a | 514 / 646 |\n| `parseBaseApkTags` | \u540c\u4e0a | 913 |\n| `PackageSetting` | `.../pm/PackageSetting.java` | 77 |\n\n```mermaid\ngraph TD\n    START[\"initSystemApps \u884c189\"]\n    APEX[\"scanApexPackagesTraced \u884c194\"]\n    SYS[\"scanSystemDirs \u884c315\"]\n    OVL[\"overlay \u76ee\u5f55 \u884c322\"]\n    FW[\"framework \u884c342\"]\n    VFW[\"vendor framework \u884c351\"]\n    PRIV[\"priv-app \u884c367\"]\n    APP[\"app \u884c378\"]\n    DATA[\"initNonSystemApps \u884c250\"]\n    START --> APEX --> SYS\n    SYS --> OVL --> FW --> VFW --> PRIV --> APP\n    START --> DATA\n```\n\n**\u770b\u56fe\u8981\u70b9**\uff1a\u626b\u63cf\u6709\u4e25\u683c\u7684\u5148\u540e\u987a\u5e8f\u2014\u2014overlay \u5148\u4e8e\u5e94\u7528\u3001framework \u5148\u4e8e vendor\u3001priv-app \u5148\u4e8e\u666e\u901a app\u3001\u7cfb\u7edf\u5305\u5148\u4e8e `/data/app`\u3002\u987a\u5e8f\u9519\u4e86\uff0c`sharedUserId`\u3001\u5171\u4eab\u5e93\u3001\u6743\u9650\u5b9a\u4e49\u3001overlay \u76ee\u6807\u90fd\u4f1a\u89e3\u6790\u5931\u8d25\u3002\n\n---\n\n## Stage 1\uff1a\u7cfb\u7edf\u5206\u533a\u7684\u626b\u63cf\u987a\u5e8f\n\n**\u6253\u5f00**\uff1a`InitAppsHelper.java` \u884c **189-222**\uff08`initSystemApps`\uff09\u3001**315-382**\uff08`scanSystemDirs`\uff09\u3001**250-258**\uff08`initNonSystemApps`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u4e3a\u4ec0\u4e48 overlay \u8981\u6700\u5148\u626b\uff1f\u4e3a\u4ec0\u4e48 `framework` \u626b\u5b8c\u8981\u68c0\u67e5 `android` \u5305\u5b58\u5728\uff1fMTK \u7684 `PmsExt` \u63d2\u5728\u54ea\u4e9b\u4f4d\u7f6e\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `initSystemApps`\uff08\u884c 189\uff09\u5148 `scanApexPackagesTraced`\uff08\u884c 194\uff09\u51c6\u5907 APEX \u5185\u7684\u5305\u4fe1\u606f\uff0c\u518d `scanSystemDirs`\uff08\u884c 196\uff09\uff0c\u6700\u540e\u8c03\u5382\u5546\u6269\u5c55 `mPm.sPmsExt.scanMoreDirLi`\uff08\u884c 199\uff09\u3002\n2. `scanSystemDirs`\uff08\u884c 315\uff09\u5148\u5012\u5e8f\u626b overlay \u76ee\u5f55\uff08\u884c 322-335\uff09\uff0c\u56e0\u4e3a overlay \u8981\u8986\u76d6\u76ee\u6807\u5305\uff0c\u5fc5\u987b\u77e5\u9053\u76ee\u6807\u5305\u540d\u4e0e\u8d44\u6e90\u3002\n3. \u7136\u540e\u626b `framework`\uff08\u884c 342\uff09\uff0c\u5b8c\u6210\u540e\u68c0\u67e5 `mPm.mPackages` \u662f\u5426\u5305\u542b `android`\uff08\u884c 346-349\uff09\uff1b\u6ca1\u6709\u5c31\u76f4\u63a5\u629b\u5f02\u5e38\uff0c\u8bf4\u660e\u7cfb\u7edf\u5305\u635f\u574f\u3002\n4. \u63a5\u7740\u626b vendor framework\uff08\u884c 351-358\uff09\u3001\u5404\u5206\u533a\u7684 `priv-app`\uff08\u884c 367-370\uff09\u3001`app`\uff08\u884c 378-380\uff09\uff1b`scanFlags` \u5206\u522b\u5e26 `SCAN_AS_PRIVILEGED`\u3001`SCAN_AS_VENDOR`\u3001`SCAN_NO_DEX` \u7b49\u3002\n5. `initNonSystemApps`\uff08\u884c 250\uff09\u626b `/data/app`\uff0c\u5e26 `SCAN_REQUIRE_KNOWN`\u2014\u2014\u53ea\u63a5\u53d7\u5df2\u77e5\u7cfb\u7edf\u5305\u7684\u66f4\u65b0\uff0c\u9632\u6b62 `/data` \u91cc\u51ed\u7a7a\u591a\u51fa\u5305\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u5982\u679c\u628a overlay \u626b\u63cf\u632a\u5230 app \u4e4b\u540e\uff0c\u54ea\u4e9b\u573a\u666f\u4f1a\u51fa\u95ee\u9898\uff1f\n- `SCAN_REQUIRE_KNOWN` \u4e3a\u4ec0\u4e48\u53ea\u7528\u4e8e `/data/app`\uff1f\n\n---\n\n## Stage 2\uff1a\u76ee\u5f55\u626b\u63cf\u4e0e\u5355\u5305\u626b\u63cf\n\n**\u6253\u5f00**\uff1a`InitAppsHelper.java` \u884c **396-410**\uff08`scanDirTracedLI`\uff09\uff1b`ScanPackageUtils.java` \u884c **104**\uff08\u7c7b\uff09\u3001**117**\uff08`scanPackageOnlyLI`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`scanDirTracedLI` \u81ea\u5df1\u89e3\u6790 APK \u5417\uff1f`scanPackageOnlyLI` \u521b\u5efa\u4e86\u54ea\u4e9b\u6838\u5fc3\u5bf9\u8c61\uff1f\u5931\u8d25\u65f6\u5982\u4f55\u907f\u514d\u6c61\u67d3\u5df2\u6709\u5305\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `scanDirTracedLI`\uff08\u884c 396\uff09\u53ea\u505a trace \u4e0e\u53c2\u6570\u8c03\u6574\uff08\u5982 `SCAN_AS_APK_IN_APEX` \u65f6\u52a0 `PARSE_APK_IN_APEX`\uff09\uff0c\u771f\u6b63\u626b\u63cf\u4ea4\u7ed9 `mInstallPackageHelper.installPackagesFromDir`\uff08\u884c 405\uff09\u3002\n2. `scanPackageOnlyLI`\uff08\u884c 117\uff09\u5bf9\u5355\u4e2a APK \u505a\uff1a\u521b\u5efa/\u590d\u7528 `PackageSetting`\u3001\u89e3\u6790\u3001\u6536\u96c6\u7b7e\u540d\u3001\u68c0\u67e5 ABI\u3001\u5206\u914d appId\u3001\u5199\u5165 `mPackages`\u3002\n3. \u626b\u63cf\u5931\u8d25\u4f1a\u629b `PackageManagerException`\uff0c\u7531\u4e0a\u5c42\u8bb0\u5f55 `ScanResult`\uff1b\u5df2\u7ecf\u5206\u914d\u7684 appId \u9700\u8981\u56de\u6eda\uff0c\u907f\u514d\u6cc4\u6f0f\u3002\n4. `scanFlags` \u51b3\u5b9a\u300c\u662f\u5426\u7cfb\u7edf\u5305\u3001\u662f\u5426 privileged\u3001\u662f\u5426\u8df3\u8fc7 dexopt\u3001\u662f\u5426\u8981\u6c42\u5df2\u77e5\u5305\u300d\uff1b\u5b83\u6bd4 `parseFlags` \u66f4\u504f\u300c\u5b89\u88c5\u7b56\u7565\u300d\u3002\n5. \u626b\u63cf\u662f\u5e76\u53d1\u7684\uff1a`executorService` \u5e76\u884c\u89e3\u6790\uff0c\u4f46\u7ed3\u679c\u5408\u5e76\u4e0e `mPackages` \u5199\u5165\u53d7 `mLock` \u4fdd\u62a4\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- `parseFlags` \u4e0e `scanFlags` \u5206\u522b\u5f71\u54cd\u4ec0\u4e48\uff1f\n- \u5e76\u884c\u626b\u63cf\u65f6\uff0c\u4e3a\u4ec0\u4e48 `PackageSetting` \u7684\u521b\u5efa\u8981\u5c0f\u5fc3\uff1f\n\n---\n\n## Stage 3\uff1a`AndroidManifest` \u662f\u600e\u4e48\u88ab\u89e3\u6790\u7684\n\n**\u6253\u5f00**\uff1a`ParsingPackageUtils.java` \u884c **159**\uff08\u7c7b\uff09\u3001**371**\uff08`parsePackage`\uff09\u3001**480**\uff08`parseMonolithicPackage`\uff09\u3001**514 / 646**\uff08`parseBaseApk`\uff09\u3001**913**\uff08`parseBaseApkTags`\uff09\u3001**1009**\uff08`parseBaseApkTag`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`parsePackage` \u5982\u4f55\u533a\u5206\u76ee\u5f55\u3001\u5355 APK\u3001split APK\uff1f`parseBaseApkTags` \u91cc\u7684\u6807\u7b7e\u987a\u5e8f\u4e3a\u4ec0\u4e48\u91cd\u8981\uff1f\u54ea\u4e9b\u6807\u7b7e\u4f1a\u76f4\u63a5\u5f71\u54cd\u7ec4\u4ef6\u67e5\u8be2\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `parsePackage`\uff08\u884c 371\uff09\u5148\u5224\u65ad\u8f93\u5165\u662f\u76ee\u5f55\u8fd8\u662f\u6587\u4ef6\uff1b\u76ee\u5f55\u8d70 `parseMonolithicPackage`\uff08\u884c 480\uff09\uff0c\u5355 APK \u76f4\u63a5\u89e3\u6790\u3002\n2. `parseMonolithicPackage`\uff08\u884c 480\uff09\u5148 `ApkLiteParseUtils.parseMonolithicPackageLite` \u62ff\u5230\u8f7b\u91cf\u4fe1\u606f\uff0c\u518d `parseBaseApk` \u5b8c\u6574\u89e3\u6790\u3002\n3. `parseBaseApk`\uff08\u884c 514 / 646\uff09\u89e3\u6790 `AndroidManifest.xml` \u7684 `manifest` \u6839\u8282\u70b9\uff0c\u586b\u5145\u5305\u540d\u3001\u7248\u672c\u3001`sharedUserId`\u3001`uses-sdk`\u3001\u6743\u9650\u3001\u7ec4\u4ef6\u7b49\u3002\n4. `parseBaseApkTags`\uff08\u884c 913\uff09\u6309\u6807\u7b7e\u5206\u53d1\u5230 `parseBaseApkTag`\uff08\u884c 1009\uff09\uff1b`application`\u3001`activity`\u3001`service`\u3001`receiver`\u3001`provider`\u3001`uses-permission`\u3001`permission` \u7b49\u90fd\u5728\u8fd9\u91cc\u8fdb\u5165 `ParsingPackage`\u3002\n5. \u7ec4\u4ef6\u89e3\u6790\u7ed3\u679c\u6700\u7ec8\u8fdb\u5165 `ComponentResolver`/`ComputerEngine`\uff0c\u4f9b `queryIntentActivities` \u7b49\u67e5\u8be2\u4f7f\u7528\uff1b\u89e3\u6790\u9636\u6bb5\u4e0d\u6ce8\u518c\u7ec4\u4ef6\uff0c\u6ce8\u518c\u53d1\u751f\u5728\u626b\u63cf\u63d0\u4ea4\u540e\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- split APK \u7684 `base` \u4e0e `split` \u5728\u89e3\u6790\u65f6\u5982\u4f55\u5408\u5e76\uff1f\n- \u4e3a\u4ec0\u4e48 `uses-sdk` \u4e0e `targetSdkVersion` \u4f1a\u5f71\u54cd\u6743\u9650\u4e0e\u7ec4\u4ef6\u884c\u4e3a\uff1f\n\n---\n\n## Stage 4\uff1a\u4e0e `Settings` \u5408\u5e76\u3001\u8c03\u8bd5\n\n**\u6253\u5f00**\uff1a`Settings.java` \u884c **2985**\uff08`readLPw`\uff09\uff1b`PackageSetting.java` \u884c **77**\uff08\u7c7b\uff09\uff1b`ScanPackageUtils.java` \u884c **117**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u626b\u63cf\u51fa\u6765\u7684 `PackageSetting` \u4e0e `packages.xml` \u91cc\u7684\u65e7\u72b6\u6001\u5982\u4f55\u5408\u5e76\uff1fOTA \u540e\u300c\u7cfb\u7edf\u5305\u88ab\u66f4\u65b0\u8fc7\u300d\u662f\u600e\u4e48\u5224\u65ad\u7684\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `Settings.readLPw`\uff08\u884c 2985\uff09\u5148\u628a `packages.xml` \u7684\u5305\u72b6\u6001\u3001\u6743\u9650\u3001\u7b7e\u540d\u3001\u7528\u6237\u6001\u8bfb\u8fdb `mPackages`/`mSettings`\u3002\n2. \u626b\u63cf\u65f6 `scanPackageOnlyLI` \u521b\u5efa/\u590d\u7528 `PackageSetting`\uff08\u884c 77\uff09\uff0c\u628a\u65b0\u89e3\u6790\u7684 `AndroidPackage`\u3001\u7b7e\u540d\u3001codePath \u5199\u8fdb\u53bb\uff0c\u540c\u65f6\u4fdd\u7559\u65e7\u7684\u7528\u6237\u6001\uff08\u662f\u5426\u5b89\u88c5\u3001\u662f\u5426\u505c\u6b62\u3001\u662f\u5426\u9690\u85cf\uff09\u3002\n3. OTA \u540e\uff0c\u7cfb\u7edf\u5206\u533a\u5305\u7684 `versionCode`/\u7b7e\u540d\u53ef\u80fd\u53d8\u5316\uff1b`PackageSetting` \u901a\u8fc7 `isUpdatedSystemApp()`\u3001`codePath` \u5224\u65ad\u300c\u7cfb\u7edf\u5305\u662f\u5426\u88ab `/data/app` \u7684\u66f4\u65b0\u8986\u76d6\u300d\u3002\n4. \u626b\u63cf\u7ed3\u675f\u540e `Settings` \u4f1a\u5199\u56de `packages.xml`\uff1b\u5199\u5165\u662f\u300c\u4e34\u65f6\u6587\u4ef6 + \u5907\u4efd + rename\u300d\u7684\u539f\u5b50\u6d41\u7a0b\uff0c\u9632\u6b62\u6389\u7535\u635f\u574f\u3002\n5. \u8c03\u8bd5\uff1a`adb shell dumpsys package <\u5305\u540d>` \u770b `codePath`\u3001`versionCode`\u3001`flags`\u3001`pkgFlags`\uff1b`adb shell pm path <\u5305\u540d>` \u770b\u5b9e\u9645 APK \u8def\u5f84\uff1b`adb logcat -s PackageManager` \u770b\u626b\u63cf\u8017\u65f6\u4e0e\u544a\u8b66\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u7cfb\u7edf\u5305\u88ab\u66f4\u65b0\u540e\uff0c\u5378\u8f7d\u66f4\u65b0\u4f1a\u56de\u5230\u54ea\u4e2a codePath\uff1f\n- `packages.xml` \u4e22\u5931\u4f46 `/data/app` \u8fd8\u5728\uff0c\u5f00\u673a\u4f1a\u53d1\u751f\u4ec0\u4e48\uff1f\n\n---\n\n### scanFlags \u901f\u67e5\n\n| flag | \u542b\u4e49 | \u5178\u578b\u573a\u666f |\n|---|---|---|\n| `SCAN_AS_SYSTEM` | \u6309\u7cfb\u7edf\u5305\u5904\u7406 | `/system`\u3001`/system_ext` |\n| `SCAN_AS_PRIVILEGED` | \u6309 privileged \u5305\u5904\u7406 | `priv-app` |\n| `SCAN_AS_VENDOR` | \u6309 vendor \u5305\u5904\u7406 | `/vendor` |\n| `SCAN_AS_PRODUCT` | \u6309 product \u5305\u5904\u7406 | `/product` |\n| `SCAN_AS_APEX` | \u6309 APEX \u5185\u5305\u5904\u7406 | APEX \u6a21\u5757 |\n| `SCAN_NO_DEX` | \u8df3\u8fc7 dexopt | framework \u9996\u6b21\u626b\u63cf |\n| `SCAN_REQUIRE_KNOWN` | \u53ea\u63a5\u53d7\u5df2\u77e5\u5305\u7684\u66f4\u65b0 | `/data/app` |\n| `SCAN_AS_INSTANT_APP` | \u6309 Instant App \u5904\u7406 | \u514d\u5b89\u88c5\u5e94\u7528 |\n\n> flag \u540d\u79f0\u4ee5 `PackageManagerService`/`ScanPackageUtils` \u4e2d\u7684\u5e38\u91cf\u4e3a\u51c6\uff1b\u4e0d\u540c\u7248\u672c\u53ef\u80fd\u589e\u5220\u3002\n\n**\u5361\u70b9\u6e05\u5355**\uff1a\n\n- \u626b\u63cf\u5165\u53e3\u5728 `InitAppsHelper`\uff0c\u4e0d\u662f `PackageManagerService`\uff1b\u641c `initSystemApps`/`scanSystemDirs` \u66f4\u51c6\u3002\n- `scanPackageOnlyLI` \u5728 `ScanPackageUtils.java:117`\uff1b`scanPackageTracedLI` \u662f\u53e6\u4e00\u5c42\u5305\u88c5\uff0c\u522b\u6df7\u3002\n- Android 13 \u7684\u89e3\u6790\u5668\u662f `pkg/parsing/ParsingPackageUtils`\uff0c\u4e0d\u662f\u65e7\u7684 `PackageParser`\uff1b\u65e7\u6587\u7ae0\u91cc\u7684 `PackageParser.parsePackage` \u884c\u53f7\u5bf9\u4e0d\u4e0a\u3002\n- `parseFlags` \u4e0e `scanFlags` \u4e0d\u540c\uff1a\u524d\u8005\u5f71\u54cd\u300c\u600e\u4e48\u89e3\u6790\u300d\uff0c\u540e\u8005\u5f71\u54cd\u300c\u6309\u4ec0\u4e48\u7b56\u7565\u5b89\u88c5/\u626b\u63cf\u300d\u3002\n- \u672c\u57fa\u7ebf\u662f MTK \u5b9a\u5236\u5206\u652f\uff0c`PmsExt` \u4f1a\u63d2\u5165\u989d\u5916\u626b\u63cf\u76ee\u5f55\uff1b\u6392\u67e5\u300c\u591a\u51fa\u6765\u7684\u5305\u300d\u65f6\u5148\u770b `scanMoreDirLi`\u3002\n\n**\u901a\u5173\u6807\u51c6**\uff1a\n\n- \u80fd\u753b\u51fa overlay \u2192 framework \u2192 vendor framework \u2192 priv-app \u2192 app \u2192 /data/app \u7684\u626b\u63cf\u987a\u5e8f\uff0c\u5e76\u89e3\u91ca\u6bcf\u4e00\u6b65\u4e3a\u4ec0\u4e48\u5728\u8fd9\u4e2a\u4f4d\u7f6e\u3002\n- \u80fd\u8bf4\u51fa `scanPackageOnlyLI` \u521b\u5efa\u7684 `PackageSetting` \u5305\u542b\u54ea\u4e9b\u5173\u952e\u5b57\u6bb5\u3002\n- \u80fd\u8ddf\u4e00\u904d `parsePackage \u2192 parseMonolithicPackage \u2192 parseBaseApk \u2192 parseBaseApkTags`\uff0c\u5e76\u6307\u51fa\u7ec4\u4ef6\u662f\u5728\u54ea\u4e00\u6b65\u8fdb\u5165\u5185\u5b58\u6a21\u578b\u7684\u3002\n\n**\u56de\u5230\u4e13\u9898**\uff1a\u770b [`pkm/03_scan/\u5f00\u673a\u626b\u63cf\u4e0e\u5305\u76ee\u5f55.md`](../../03_scan/\u5f00\u673a\u626b\u63cf\u4e0e\u5305\u76ee\u5f55.html) \u4e0e [`pkm/04_parse/\u5305\u89e3\u6790\u4e0eAndroidManifest.md`](../../04_parse/\u5305\u89e3\u6790\u4e0eAndroidManifest.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\uff1b\u518d\u8bfb [`pkm/reading/04_settings/Settings\u6301\u4e45\u5316\u966a\u8bfb.md`](../04_settings/Settings\u6301\u4e45\u5316\u966a\u8bfb.html)\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [PKMS \u7248\u672c\u6f14\u8fdb](../../17_version_diff/PKMS\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

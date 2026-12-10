@@ -1,5 +1,7 @@
 # SurfaceFlinger 深度定制实战 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[SurfaceFlinger 深度定制实战](../07_customization/SurfaceFlinger深度定制实战.md)
 > 前置知识：已读完 `01`–`06`（尤其 01 的数据/控制两条链路、03 的 VSync、05 的合成协商、06 的分段）；能看懂 C++/Java 方法签名；不需要真的改过厂商源码。
 > 预计时长：80–100 分钟（5 个 Stage + 对照 2 个 demo + 一轮验证命令）。
@@ -154,3 +156,7 @@ adb shell setprop persist.sys.demo.watermark false
 - 6 边界说明 → 卡点清单第 1、5、7 条
 - 7 模块关系图 / 8 定制前五问 → Stage 0、Stage 5
 - 实战四方案的代码落地 → `08_practice陪读.md` 与 `sf/demos/`
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

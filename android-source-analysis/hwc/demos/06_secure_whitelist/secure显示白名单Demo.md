@@ -1,5 +1,7 @@
 # secure 显示白名单 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 场景 5「secure 白名单」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：secure 层是否必须走 GPU，由 `OutputLayer.cpp:309-311` 的 `(layerFEState->isSecure && !outputState.isSecure)` 决定。改这一处等于改**安全策略**——放宽可能让受保护内容被硬件合成后泄露到不该去的通道，收紧会显著增加 GPU 负载。这是全表最高风险的定制之一，必须配白名单而不是全局开关。
@@ -460,3 +462,7 @@ adb pull /sdcard/s.png
 | 同上 | 351-353 | dataspace 不支持判定（关联） |
 | 同上 | 552 | 其他运行时条件 |
 | 同上 | 764-767 | `isClientCompositionForced`（回退最终落点） |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # 帧率 config 白名单 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 场景 9「帧率 config 白名单」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：限制可选帧率要在 **`HWComposer::getModes`（`HWComposer.cpp:267-293`）组装 config 列表时过滤**，而不是在 `setActiveModeWithConstraints`（`行 605-616`）里拦截。后者会让 SF 拿不到 `VsyncPeriodChangeTimeline`，切频期间可能黑屏或卡顿。前者只是让上层看不到某些档位，`DisplayModeDirector` 会自动选最近的合法值。
@@ -513,3 +515,7 @@ adb shell setprop persist.sys.sf.demo.refresh_whitelist ""
 | `frameworks/native/services/surfaceflinger/DisplayHardware/HWComposer.cpp` | 267-293 | `getModes` 组装 config 列表 |
 | 同上 | 281-289 | `HWCDisplayMode` 各字段赋值 |
 | 同上 | 605-616 | `setActiveModeWithConstraints` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>init 与 init.rc · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">boot</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# init \u4e0e init.rc \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [Boot](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`boot/02_init/init\u4e0einit.rc.md`](../../02_init/init\u4e0einit.rc.html)\uff08\u539f\u7406\u3001\u9762\u8bd5\u7b54\u6848\u3001\u6a21\u5757\u5173\u7cfb\u90fd\u5728\u4e13\u9898\u91cc\uff1b\u672c\u6587\u53ea\u8d1f\u8d23\u300c\u4e0b\u4e00\u6b65\u6253\u5f00\u54ea\u4e2a\u6587\u4ef6\u3001\u770b\u54ea\u51e0\u884c\u3001\u5e26\u7740\u4ec0\u4e48\u95ee\u9898\u770b\u3001\u770b\u5b8c\u600e\u4e48\u81ea\u6d4b\u300d\uff09\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u77e5\u9053 Linux \u7528\u6237\u6001\u7b2c\u4e00\u4e2a\u8fdb\u7a0b\u662f `init`\uff1b\u4e86\u89e3 `init.rc` \u7684\u57fa\u672c\u8bed\u6cd5\uff08`on` / `service` / `class_start` / `trigger`\uff09\uff1b\u77e5\u9053 SELinux \u5728 Android \u4e0a\u4f1a\u9650\u5236\u670d\u52a1\u80fd\u505a\u4ec0\u4e48\u3002\u4e0d\u9700\u8981\u9884\u5148\u8bfb\u8fc7 init \u6e90\u7801\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2 \u5c0f\u65f6\uff08Stage 1 \u7ea6 25 \u5206\u949f\uff0cStage 2-4 \u5404 25-30 \u5206\u949f\uff0cStage 5 \u7ea6 20 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\u3002\u884c\u53f7\u5747\u4e3a\u57fa\u7ebf\u6e90\u7801\u5b9e\u6d4b\uff1b\u4e0e\u4e13\u9898\u6b63\u6587\u5dee 1 \u884c\u65f6\u4ee5\u672c\u6587\u4e3a\u51c6\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u65f6\u95f4\u70b9 | \u8c03\u7528\u65b9 / \u5b9e\u73b0\u65b9 | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| \u8fdb\u7a0b\u5165\u53e3 | `system/core/init/main.cpp` `main` | 53 |\n| \u7b2c\u4e8c\u9636\u6bb5\u5206\u6d41 | \u540c\u4e0a `SecondStageMain` \u8c03\u7528 | 78 |\n| \u7b2c\u4e00\u9636\u6bb5 | `system/core/init/first_stage_init.cpp` `FirstStageMain` | 218 |\n| \u7b2c\u4e8c\u9636\u6bb5 | `system/core/init/init.cpp` `SecondStageMain` | 932 |\n| \u89e3\u6790 rc | \u540c\u4e0a `LoadBootScripts` | 322 |\n| \u5c5e\u6027\u670d\u52a1 | \u540c\u4e0a `StartPropertyService` | 1059 |\n| \u670d\u52a1\u542f\u52a8 | `system/core/init/service.cpp` `Service::Start` | 553 |\n| \u6309\u9700\u542f\u52a8 | \u540c\u4e0a `Service::StartIfNotDisabled` | 738 |\n| \u670d\u52a1\u56de\u6536 | \u540c\u4e0a `Service::Reap` | 261 |\n| \u542f\u52a8 zygote | `system/core/rootdir/init.rc` | 1037 / 1038 |\n| `on boot` | \u540c\u4e0a | 1063 |\n| `class_start core/main` | \u540c\u4e0a | 1174 / 1176 |\n\n---\n\n## Stage 1\uff1amain \u53ea\u505a\u300c\u5206\u6d41\u300d\uff0c\u771f\u6b63\u7684\u521d\u59cb\u5316\u5728\u7b2c\u4e00/\u7b2c\u4e8c\u9636\u6bb5\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55\\system\\core\\init\\main.cpp` \u884c **53-82**\uff1b`first_stage_init.cpp` \u884c **218** \u8d77\uff1b`init.cpp` \u884c **932** \u8d77\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`main` \u91cc\u4e3a\u4ec0\u4e48\u6709 `FirstStageMain` \u548c `SecondStageMain` \u4e24\u4e2a\u8fd4\u56de\u503c\uff1f\u7b2c\u4e00\u9636\u6bb5\u7ed3\u675f\u65f6\uff0c\u54ea\u4e9b\u4e1c\u897f\u5df2\u7ecf\u5c31\u7eea\u3001\u54ea\u4e9b\u8fd8\u6ca1\u6709\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `main`\uff08`main.cpp:53`\uff09\u6309\u53c2\u6570\u5206\u6d41\uff1a\u5e26 `subcontext` \u8fdb\u5b50\u4e0a\u4e0b\u6587\uff0c\u5426\u5219\u8d70\u7b2c\u4e8c\u9636\u6bb5\uff08`:78`\uff09\uff1b\u9ed8\u8ba4\u8d70\u7b2c\u4e00\u9636\u6bb5\uff08`:82`\uff09\u3002\n2. `FirstStageMain`\uff08`first_stage_init.cpp:218`\uff09\u53ea\u505a\u300c\u6302\u8f7d + \u8bbe\u5907 + SELinux \u65e9\u671f\u51c6\u5907\u300d\uff1amount `/proc`\u3001`/sys`\u3001`/dev`\uff0c\u521b\u5efa `/dev/console`\uff0c\u52a0\u8f7d SELinux policy\uff0c\u6700\u540e `execv` \u91cd\u65b0\u8fdb\u5165 init \u7684\u7b2c\u4e8c\u9636\u6bb5\u3002\u5b83**\u4e0d\u89e3\u6790 init.rc**\u3002\n3. `SecondStageMain`\uff08`init.cpp:932`\uff09\u624d\u662f\u6211\u4eec\u5e38\u8bf4\u7684 init\uff1a\u521d\u59cb\u5316\u5c5e\u6027\u3001\u89e3\u6790 rc\u3001\u542f\u52a8\u670d\u52a1\u3001\u8fdb\u5165 `epoll` \u5faa\u73af\u3002\n4. \u6240\u4ee5\u300cinit \u542f\u52a8\u670d\u52a1\u300d\u8fd9\u53e5\u8bdd\u53ea\u5bf9\u7b2c\u4e8c\u9636\u6bb5\u6210\u7acb\uff1b\u7b2c\u4e00\u9636\u6bb5\u5931\u8d25\u4f1a\u76f4\u63a5 panic/\u91cd\u542f\uff0c\u4e0d\u4f1a\u8d70\u5230 rc\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u4e3a\u4ec0\u4e48\u7b2c\u4e00\u9636\u6bb5\u8981 `execv` \u81ea\u5df1\u91cd\u65b0\u8fdb\u7b2c\u4e8c\u9636\u6bb5\uff0c\u800c\u4e0d\u662f\u5728\u540c\u4e00\u4e2a\u8fdb\u7a0b\u91cc\u7ee7\u7eed\u8dd1\uff1f\uff08\u63d0\u793a\uff1aSELinux policy\u3001mount namespace\u3001`/dev` \u90fd\u6362\u4e86\u4e00\u5957\u3002\uff09\n\n---\n\n## Stage 2\uff1a\u7b2c\u4e8c\u9636\u6bb5\u5148\u8d77\u5c5e\u6027\u670d\u52a1\uff0c\u518d\u89e3\u6790 rc\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55\\system\\core\\init\\init.cpp` \u884c **932-1100**\uff0c\u91cd\u70b9\u770b `StartPropertyService`\uff081059\uff09\u4e0e `LoadBootScripts`\uff081092 \u8c03\u7528\uff0c\u5b9a\u4e49\u5728 322\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u5c5e\u6027\u548c rc \u8c01\u5148\uff1f\u4e3a\u4ec0\u4e48 `on property:xxx=yyy` \u80fd\u89e6\u53d1\u52a8\u4f5c\uff1f`LoadBootScripts` \u89e3\u6790\u4e86\u54ea\u4e9b\u6587\u4ef6\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `SecondStageMain` \u5148 `property_init()`\u3001`StartPropertyService(&property_fd)`\uff081059\uff09\uff0c\u628a\u5c5e\u6027\u670d\u52a1 fd \u6ce8\u518c\u8fdb epoll\uff1b\u4e4b\u540e\u624d `LoadBootScripts`\uff081092\uff09\u3002\n2. `LoadBootScripts`\uff08322\uff09\u6309\u987a\u5e8f\u89e3\u6790 `/system/etc/init/hw/init.rc`\u3001`/system/etc/init`\u3001`/vendor/etc/init`\u3001`/odm/etc/init` \u7b49\u76ee\u5f55\uff1b`import` \u8bed\u53e5\u4f1a\u9012\u5f52\u52a0\u8f7d\u3002\n3. `on property:foo=bar` \u4e0d\u662f\u8f6e\u8be2\uff1a\u5c5e\u6027\u5199\u5165\u65f6 property service \u4f1a\u89e6\u53d1\u5bf9\u5e94 trigger\uff0cinit \u5728 epoll \u5faa\u73af\u91cc\u6267\u884c\u5339\u914d\u7684 Action\u3002\n4. `on boot`\uff08`init.rc:1063`\uff09\u662f\u7b2c\u4e8c\u9636\u6bb5\u540e\u671f\u7684\u4e00\u4e2a trigger\uff1b`class_start core/main`\uff081174/1176\uff09\u6309 class \u6279\u91cf\u62c9\u8d77\u670d\u52a1\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c `StartPropertyService` \u5931\u8d25\uff0c`on property` \u52a8\u4f5c\u8fd8\u4f1a\u6267\u884c\u5417\uff1f\u4e3a\u4ec0\u4e48\uff1f\n\n---\n\n## Stage 3\uff1aservice \u4e0d\u662f\u300c\u542f\u52a8\u4e00\u6b21\u300d\uff0c\u800c\u662f\u6709\u72b6\u6001\u673a\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55\\system\\core\\init\\service.cpp` \u884c **553-760**\uff08`Service::Start`\u3001`StartIfNotDisabled`\uff09\uff0c\u4ee5\u53ca `init.rc` \u91cc zygote \u7684 service \u5b9a\u4e49\uff08`system/core/rootdir/init.zygote64_32.rc:1-6`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`Service::Start` \u91cc fork \u4e4b\u524d\u505a\u4e86\u54ea\u4e9b\u68c0\u67e5\uff1f`oneshot`\u3001`disabled`\u3001`onrestart` \u5206\u522b\u5728\u54ea\u751f\u6548\uff1f\u4e3a\u4ec0\u4e48 zygote \u8981 `class main`\u3001`socket zygote`\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `Service::Start`\uff08553\uff09\u5148\u68c0\u67e5 `disabled`\u3001`oneshot` \u5df2\u542f\u52a8\u3001\u4f9d\u8d56\u670d\u52a1\u3001\u53ef\u6267\u884c\u6587\u4ef6\u662f\u5426\u5b58\u5728\uff0c\u518d fork/exec\uff1b`StartIfNotDisabled`\uff08738\uff09\u662f `start` \u547d\u4ee4\u7684\u5165\u53e3\u3002\n2. `oneshot` \u670d\u52a1\u9000\u51fa\u540e\u4e0d\u518d\u91cd\u542f\uff1b\u975e oneshot \u7531 `Service::Reap`\uff08261\uff09\u5728 SIGCHLD \u65f6\u51b3\u5b9a\u662f\u5426\u91cd\u542f\uff0c`onrestart` \u52a8\u4f5c\u5728\u6b64\u89e6\u53d1\u3002\n3. zygote \u7684 rc\uff08`init.zygote64_32.rc:1`\uff09\u58f0\u660e `service zygote /system/bin/app_process64 ... --zygote --start-system-server`\uff0c`class main`\uff08:2\uff09\uff0c`socket zygote stream 660 root system`\uff08:6\uff09\u3002`socket` \u8ba9 init \u521b\u5efa\u5e76\u4f20\u9012 fd\uff0cZygote \u624d\u80fd\u5728\u56fa\u5b9a socket \u4e0a accept\u3002\n4. `init.rc:1037` \u7684 `start zygote` \u662f trigger \u52a8\u4f5c\uff0c\u4e0d\u662f service \u5b9a\u4e49\uff1bservice \u5b9a\u4e49\u5728 zygote \u4e13\u5c5e rc \u91cc\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1azygote \u5d29\u6e83\u540e\u4e3a\u4ec0\u4e48\u4f1a\u81ea\u52a8\u91cd\u542f\uff1f`onrestart` \u91cc\u4e3a\u4ec0\u4e48\u8fd8\u8981 `restart audioserver/cameraserver`\uff1f\uff08\u63d0\u793a\uff1a\u5b83\u4eec\u4f9d\u8d56 zygote \u63d0\u4f9b\u7684\u8fdb\u7a0b\u6a21\u578b/\u670d\u52a1\u3002\uff09\n\n---\n\n## Stage 4\uff1a\u5c5e\u6027\u89e6\u53d1\u4e0e class \u542f\u52a8\u2014\u2014\u5f00\u673a\u987a\u5e8f\u7684\u771f\u6b63\u6765\u6e90\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55\\system\\core\\rootdir\\init.rc` \u884c **1030-1180**\uff1b\u518d\u6253\u5f00 `system/core/init/action.cpp` / `builtins.cpp` \u91cc `class_start` \u7684\u5b9e\u73b0\uff08\u65b9\u6cd5\u7ea7\u5373\u53ef\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`on zygote-start`\u3001`on boot`\u3001`class_start core` \u8c01\u5148\u8c01\u540e\uff1f\u4e3a\u4ec0\u4e48\u6709\u7684\u670d\u52a1\u5728 `on boot` \u4e4b\u524d\u5c31\u8d77\u6765\u4e86\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `on zygote-start`\uff081031/1040/1049 \u4e09\u4e2a\u52a0\u5bc6\u5206\u652f\uff09\u5728 `start zygote` \u4e4b\u524d\u5148 `start statsd/netd`\uff0c\u5e76\u7b49\u5f85 `odsign.verification.done`\u3002\n2. `on boot`\uff081063\uff09\u505a\u7f51\u7edc\u3001hostname\u3001sysctl \u7b49\u57fa\u7840\u914d\u7f6e\uff1b`class_start hal`\uff081174\uff09\u4e0e `class_start core`\uff081176\uff09\u5728 `on boot` \u7684\u540e\u7eed\u52a8\u4f5c\u91cc\u6279\u91cf\u62c9\u8d77 HAL/core \u670d\u52a1\u3002\n3. \u987a\u5e8f\u4e0d\u662f\u300crc \u6587\u4ef6\u4ece\u4e0a\u5230\u4e0b\u300d\u8fd9\u4e48\u7b80\u5355\uff1atrigger\u3001`class_start`\u3001`exec_start`\u3001`wait_for_prop` \u5171\u540c\u51b3\u5b9a\u65f6\u5e8f\uff1b`on early-init/init/early-fs/fs/post-fs-data` \u7b49\u65e9\u671f trigger \u5148\u4e8e `boot`\u3002\n4. \u81ea\u5b9a\u4e49\u670d\u52a1\u8981\u6302\u5bf9 class/trigger\uff0c\u5426\u5219\u4f1a\u51fa\u73b0\u300c\u670d\u52a1\u5b9a\u4e49\u4e86\u4f46\u6ca1\u8d77\u6765\u300d\u2014\u2014\u8fd9\u662f\u6700\u5e38\u89c1\u7684 init.rc \u5b9a\u5236\u9519\u8bef\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u628a\u81ea\u5b9a\u4e49\u670d\u52a1\u5199\u6210 `service mysvc ... class late_start`\uff0c\u5b83\u4f1a\u5728 `on boot` \u91cc\u88ab\u62c9\u8d77\u5417\uff1f\u4e3a\u4ec0\u4e48\uff1f\n\n---\n\n## Stage 5\uff1a\u4ece init \u4ea4\u68d2\u7ed9 Zygote\n\n**\u6253\u5f00**\uff1a`init.rc:1037`\u3001`init.zygote64_32.rc:1-6`\u3001`frameworks/base/cmds/app_process/app_main.cpp:173`\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1ainit \u600e\u4e48\u77e5\u9053 zygote \u8d77\u6765\u4e86\uff1fzygote \u7684 `--start-system-server` \u53c2\u6570\u662f\u8c01\u4f20\u7684\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. init \u901a\u8fc7 `socket zygote` \u521b\u5efa socket \u5e76 fork/exec `app_process64`\uff1bzygote \u542f\u52a8\u540e init \u53ea\u8d1f\u8d23\u76d1\u7763\uff08`Service::Reap`\uff09\uff0c\u4e0d\u518d\u53c2\u4e0e Java \u4e16\u754c\u3002\n2. `--start-system-server` \u6765\u81ea zygote \u7684 rc \u547d\u4ee4\u884c\uff08`init.zygote64_32.rc:1`\uff09\uff1b`app_main`\uff08`app_main.cpp:173`\uff09\u89e3\u6790 `--zygote`\u3001`--start-system-server`\uff0c\u6700\u7ec8 `runtime.start(\"com.android.internal.os.ZygoteInit\", args, zygote)`\uff08\u7ea6 `:336`\uff09\u3002\n3. \u4ece\u8fd9\u4e00\u523b\u8d77\uff0c\u5f00\u673a\u94fe\u8fdb\u5165 Java \u5c42\uff1aZygote \u2192 SystemServer \u2192 AMS/PKMS/SF \u7b49\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1ainit \u80fd\u770b\u5230 system_server \u7684\u65e5\u5fd7\u5417\uff1f\u4e3a\u4ec0\u4e48 `logcat` \u91cc `init` \u548c `system_server` \u7684 tag \u662f\u5206\u5f00\u7684\uff1f\n\n---\n\n## \u5e38\u89c1\u8bef\u8bfb\u5bf9\u7167\n\n| \u5e38\u89c1\u8bf4\u6cd5 | \u672c\u57fa\u7ebf\u4e8b\u5b9e | \u8bc1\u636e |\n|---|---|---|\n| init \u662f\u4e00\u4e2a\u8fdb\u7a0b\uff0c\u4ece\u5934\u8dd1\u5230\u5c3e | \u5206 first/second \u4e24\u4e2a\u9636\u6bb5\uff0c\u7b2c\u4e00\u9636\u6bb5\u4f1a `execv` \u91cd\u8fdb | `main.cpp:78/82`\u3001`first_stage_init.cpp:218` |\n| init.rc \u4ece\u4e0a\u5230\u4e0b\u987a\u5e8f\u6267\u884c | trigger/class/exec \u51b3\u5b9a\u987a\u5e8f\uff0c\u6587\u4ef6\u987a\u5e8f\u53ea\u662f\u89e3\u6790\u987a\u5e8f | `init.rc:1031/1063/1174` |\n| start zygote \u5c31\u662f\u5b9a\u4e49 zygote | \u5b9a\u4e49\u5728 `init.zygote64_32.rc:1`\uff0c`on zygote-start` \u91cc\u624d\u662f\u542f\u52a8\u52a8\u4f5c | `init.rc:1037` |\n| \u670d\u52a1\u9000\u51fa\u4e00\u5b9a\u4f1a\u91cd\u542f | `oneshot` \u4e0d\u91cd\u542f\uff1b\u975e oneshot \u624d\u8d70 `Service::Reap` | `service.cpp:261/553` |\n| \u5c5e\u6027\u670d\u52a1\u5728 rc \u4e4b\u540e\u542f\u52a8 | \u5148 `StartPropertyService`\uff0c\u518d `LoadBootScripts` | `init.cpp:1059/1092` |\n\n## \u8bfb\u7801\u7ec3\u4e60\n\n1. \u5728 `init.rc` \u91cc\u627e\u4e00\u6761 `on property:` \u52a8\u4f5c\uff0c\u8bf4\u660e\u5b83\u7531\u8c01\u89e6\u53d1\u3002\n2. \u627e\u4e00\u6761 `oneshot` \u670d\u52a1\uff0c\u89e3\u91ca\u5b83\u9000\u51fa\u540e\u4e3a\u4ec0\u4e48\u4e0d\u91cd\u542f\u3002\n3. \u628a `class_start core` \u4e0e `class_start main` \u7684\u987a\u5e8f\u8c03\u6362\uff0c\u5217\u51fa\u53ef\u80fd\u53d7\u5f71\u54cd\u7684 3 \u4e2a\u670d\u52a1\u3002\n4. \u7528 `adb shell getprop init.svc.<\u670d\u52a1\u540d>` \u9a8c\u8bc1\u4e00\u4e2a\u670d\u52a1\u7684\u8fd0\u884c\u72b6\u6001\u3002\n\n## \u5ef6\u4f38\u9605\u8bfb\n\n- `system/core/init/README.md`\uff1arc \u8bed\u6cd5\u4e0e trigger \u7684\u5b98\u65b9\u8bf4\u660e\u3002\n- `system/core/init/builtins.cpp`\uff1a`start`\u3001`class_start`\u3001`exec_start` \u7684\u5b9e\u73b0\u3002\n- `system/core/init/property_service.cpp`\uff1a\u5c5e\u6027\u5199\u5165\u4e0e trigger \u7684\u8854\u63a5\u3002\n- `system/core/init/ueventd.cpp`\uff1a\u8bbe\u5907\u8282\u70b9\u4e0e\u6743\u9650\uff0c\u5e38\u4e0e init.rc \u7684 `chown/chmod` \u4e00\u8d77\u770b\u3002\n- `boot/02_init` \u4e13\u9898\uff1ainit.rc \u5b9a\u5236\u7684 hook \u70b9\u4e0e\u56de\u9000\u3002\n\n## \u5361\u70b9\u6e05\u5355\n\n1. **\u4e0d\u8981\u628a `init` \u5f53\u6210\u4e00\u4e2a\u9636\u6bb5**\uff1a\u7b2c\u4e00\u9636\u6bb5\u53ea\u6302\u8f7d/\u52a0\u8f7d SELinux\uff0c\u7b2c\u4e8c\u9636\u6bb5\u624d\u89e3\u6790 rc\u3002\n2. **`start zygote` \u4e0e `service zygote` \u662f\u4e24\u56de\u4e8b**\uff1a\u524d\u8005\u662f trigger \u52a8\u4f5c\uff0c\u540e\u8005\u662f service \u5b9a\u4e49\u3002\n3. **`class_start` \u7684\u987a\u5e8f\u4e0d\u7b49\u4e8e\u6587\u4ef6\u987a\u5e8f**\uff1a\u8981\u770b trigger \u4e0e class\u3002\n4. **`oneshot` \u670d\u52a1\u9000\u51fa\u4e0d\u91cd\u542f**\uff1b\u975e oneshot \u624d\u8d70 `Service::Reap` \u7684\u91cd\u542f\u903b\u8f91\u3002\n5. **SELinux \u5728\u7b2c\u4e8c\u9636\u6bb5\u624d\u5b8c\u6574\u751f\u6548**\uff1a\u7b2c\u4e00\u9636\u6bb5\u5931\u8d25\u901a\u5e38\u662f mount/AVB/\u52a0\u5bc6\u95ee\u9898\uff0c\u4e0d\u662f rc \u5199\u9519\u3002\n6. \u672c\u57fa\u7ebf MTK \u4f1a\u5728 `init.rc` \u524d\u540e\u8ffd\u52a0\u5382\u5546 rc\uff1b\u8bfb\u4e0d\u5230\u67d0\u4e2a\u670d\u52a1\u65f6\u5148 `grep -r` \u5382\u5546\u76ee\u5f55\uff0c\u4e0d\u8981\u65ad\u5b9a AOSP \u6ca1\u5b9a\u4e49\u3002\n\n## \u901a\u5173\u6807\u51c6\n\n- \u80fd\u753b\u51fa `main \u2192 FirstStageMain \u2192 execv \u2192 SecondStageMain \u2192 StartPropertyService \u2192 LoadBootScripts \u2192 trigger/class_start \u2192 zygote` \u7684\u4e3b\u94fe\u3002\n- \u80fd\u5728\u6e90\u7801\u91cc\u6307\u51fa\u300c\u7b2c\u4e00\u9636\u6bb5\u4e0d\u89e3\u6790 rc\u300d\u300c\u5c5e\u6027\u548c rc \u7684\u5148\u540e\u300d\u300coneshot \u4e0e restart\u300d\u4e09\u4e2a\u5173\u952e\u5206\u652f\u3002\n- \u80fd\u89e3\u91ca\u4e00\u6761\u81ea\u5b9a\u4e49 service \u4e3a\u4ec0\u4e48\u6ca1\u8d77\u6765\uff08class/trigger/disabled/SELinux \u56db\u9009\u4e00\uff09\u3002\n- \u80fd\u56de\u7b54\u672c\u6587 5 \u4e2a\u81ea\u6d4b\u95ee\u9898\u3002\n\n## \u56de\u5230\u4e13\u9898\n\n\u56de\u770b [`boot/02_init/init\u4e0einit.rc.md`](../../02_init/init\u4e0einit.rc.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\u4e0e\u300c3. \u6267\u884c\u6d41\u7a0b\u300d\uff1b\u518d\u8bfb [`boot/04_zygote/Zygote\u542f\u52a8\u4e0e\u8fdb\u7a0b\u5b75\u5316.md`](../../04_zygote/Zygote\u542f\u52a8\u4e0e\u8fdb\u7a0b\u5b75\u5316.html) \u7406\u89e3 init \u4ea4\u68d2\u540e\u7684\u4e0b\u4e00\u6bb5\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [Boot \u7248\u672c\u6f14\u8fdb](../../11_version_diff/Boot\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

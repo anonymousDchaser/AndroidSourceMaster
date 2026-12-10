@@ -1,5 +1,7 @@
 # ContentProvider 管理 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/05_contentprovider/ContentProvider管理.md`](../05_contentprovider/ContentProvider管理.md)（原理、面试题、模块关系看专题；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：Binder 基础（`IApplicationThread` 反向 Binder 调用）、AMS 持有 `mService` 全局锁的概念、`ProcessRecord` 大致是什么。
 > **预计时长**：约 60–90 分钟（5 个 Stage，Stage 3 建议单独留出 25 分钟）。
@@ -163,3 +165,7 @@
 | Q1 onCreate 顺序、Q2 三分支、Q6 等待点、Q7 超时、Q10 死亡清理 | `../05_contentprovider/ContentProvider管理.md#4-大厂面试题-top-10-与源码级答案` |
 | 验证命令 `dumpsys activity providers` 等 | `../05_contentprovider/ContentProvider管理.md#5-新手阅读指引` |
 | 跨模块边界 / 版本差异 | `../05_contentprovider/ContentProvider管理.md#6-边界说明`、`#8-教学专家补充核心要点` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

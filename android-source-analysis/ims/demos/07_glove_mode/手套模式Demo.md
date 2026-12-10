@@ -1,5 +1,7 @@
 # Demo 07：手套模式（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/03_input_reader` 触摸解析 ｜ 相关：`ims/demos/03_touch_filter`、`ims/demos/05_input_anr`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`native/services/inputflinger/reader/mapper/TouchInputMapper.cpp`、`.../MultiTouchInputMapper.cpp`、`.../MultiTouchInputMapper.h`、`.../accumulator/TouchButtonAccumulator.h`、`inputflinger/include/InputReaderBase.h`、`reader/EventHub.cpp`、`native/libs/input/InputDevice.cpp`、`inputflinger/UnwantedInteractionBlocker.cpp`
@@ -748,3 +750,7 @@ adb push <原版>/libinputreader.so /system/lib64/ && adb push <原版>/libinput
 - `MultiTouchInputMapper.cpp` / `TouchInputMapper.cpp` 编进 `libinputreader.so`（`reader/Android.bp` 行 86）；`UnwantedInteractionBlocker.cpp` 编进 `libinputflinger.so`（`Android.bp` 行 53-61、97）。两者在 `InputManager` 构造时按 `InputReader → UnwantedInteractionBlocker → InputClassifier → InputDispatcher` 装配（`InputManager.cpp` 行 56-67），是独立 so，只编一个就只生效一半。
 - 与 `ims/demos/03` 的过滤方向相反：过滤是「有事件但不该给」（在 `cookAndDispatch` 之后按坐标丢，复用 `mCurrentMotionAborted`），手套是「该有事件但没给」（在 `syncTouch` 救回）。作用点不同，可以同时开。
 - **加分项**：`libinputreader.so` 与 `libinputflinger.so` 共享 `InputReaderBase.h` 布局，只换一个且头文件改动会 ABI 崩；叠加手套后更多触点进入 `touchingIdBits`，禁区误触概率上升，验收要把 G3 与 03 篇的 T1 一起跑。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

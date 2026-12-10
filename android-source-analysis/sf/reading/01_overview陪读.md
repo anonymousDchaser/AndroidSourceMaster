@@ -1,5 +1,7 @@
 # SurfaceFlinger 总览 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[SurfaceFlinger 总览](../01_overview/SurfaceFlinger总览.md)
 > 前置知识：Binder 基本用法、进程/线程概念、知道「窗口」和「画布」不是一回事；不需要懂 HWC 内部实现。
 > 预计时长：50–70 分钟（含 5 个 Stage 的自测与一次 `dumpsys` 验证）。
@@ -159,3 +161,7 @@ adb logcat -s SurfaceFlinger
 - 2.3 与 Choreographer 呼应 / 3.1 总时序 → Stage 3（详见 `03_vsync_sync陪读.md`）
 - 5 新手阅读指引第 2–3 步 → Stage 1、Stage 2
 - 6 边界说明 / 7 模块关系图 → Stage 5 与卡点清单第 1、4 条
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # validate 与 present 合成流程（功能 04）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `awk` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`DisplayHardware/HWComposer.cpp`、`HWComposer.h`、`HWC2.cpp`、`HWC2.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`Hal.h`；合成主链 `CompositionEngine/src/Output.cpp`、`CompositionEngine/src/Display.cpp`、`CompositionEngine/src/CompositionEngine.cpp`、`SurfaceFlinger.cpp`；契约 `hardware/interfaces/graphics/composer/2.1/IComposerClient.hal`。
@@ -597,3 +599,7 @@ adb shell dumpsys SurfaceFlinger --timestats
 - 问「二次 validate」→ 答「SF 只调一次，第二次藏在 acceptDisplayChanges 里」，能引出 `hasChangesError`（`Hal.h:75`）是加分项。
 - 问「命令什么时候刷」→ 答「validate 前不刷、validate 一次、present 一次、skipValidate 快路径补一次」，并给 `AidlComposerHal.cpp:620`、`:522`、`HWComposer.cpp:528`。
 - 专题衔接：抽象层与命令序列化见 `hwc/02_composer_hal`；Display 与 Layer 生命周期见 `hwc/03_layer_display`；合成类型与 GPU 回退见 `hwc/05_composition_decision`；client target 与虚拟屏 buffer 流转见 `hwc/06_virtual_display`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

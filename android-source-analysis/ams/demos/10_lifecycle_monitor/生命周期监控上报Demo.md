@@ -1,5 +1,7 @@
 # Demo 10：生命周期监控上报（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 10
 > 机制基础：`ams/12` AppExitInfo、`ams/01` 启动链路
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号全部来自本基线真实 grep/sed）
@@ -798,3 +800,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：AppExitInfo 的完整机制见 `ams/12`；启动链路与 `ActivityStarter` 的分流见 `ams/02`；打点的锁约束与探针见 `demos/09_perf`；进程保活与被杀后的恢复见 `demos/05_process_keepalive`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

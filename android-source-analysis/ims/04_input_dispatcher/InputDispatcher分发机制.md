@@ -1,5 +1,7 @@
 # InputDispatcher 分发机制（功能 04）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录
 > 核心文件：`frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp`、
 > `frameworks/native/services/inputflinger/dispatcher/include/InputDispatcher.h`、
@@ -698,3 +700,7 @@ adb shell getprop ro.hw_timeout_multiplier
 - 问「dispatchOnce 顺序」→ 命令优先于派发（行 638-640），ANR 检查并入循环（行 650）。
 
 ### 8.5 与其它专题衔接
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

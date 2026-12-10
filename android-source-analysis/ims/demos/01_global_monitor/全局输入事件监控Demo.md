@@ -1,5 +1,7 @@
 # Demo 01：全局输入事件监控（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/` 输入子系统总链路 ｜ 前置：`ims/demos/02_key_remap`、`ims/demos/03_touch_filter`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**全局监控的难点是「选层」而不是「打点」**——InputReader 旁路看得最早（evdev 原始码）、InputDispatcher 打点看得最准（带 `dropReason`，能区分「没来」与「来了被丢」）、官方 monitor 通道最安全但只看得到「已判定要投递」的事件。选错层，代价不是慢一点，而是关键时刻没有证据或直接掉帧。
@@ -748,3 +750,7 @@ adb shell dumpsys input | grep -c "Ims Key Recorder"             # 0 或 enabled
 ---
 
 > **衔接**：按键映射与 `.kl` 加载见 `ims/demos/02_key_remap`；触摸命中与区域过滤见 `ims/demos/03_touch_filter`；`drop=STALE` 之后的 ANR 流程见 `ams/08_error_anr` 与 `ams/demos/03_anr`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

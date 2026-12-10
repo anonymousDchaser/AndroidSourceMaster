@@ -1,5 +1,7 @@
 # 合成决策与 GPU 回退（功能 05）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `awk` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\CompositionEngine\src\OutputLayer.cpp`。
 > 核心文件：`CompositionEngine/src/Output.cpp`、`OutputLayer.cpp`、`Display.cpp`、`DisplayColorProfile.cpp`、`RenderSurface.cpp`；枚举 `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/Composition.aidl` 与 `2.1/IComposerClient.hal`；HWC 侧 `DisplayHardware/HWC2.cpp`、`AidlComposerHal.cpp`、`HWComposer.cpp`、`HWComposer.h`。
@@ -581,3 +583,7 @@ adb shell dumpsys SurfaceFlinger --displays
 - 问「GPU 回退触发条件」→ 先分「SF 侧 6 类显式」与「HAL 侧经 changedTypes」，并明确 plane 数与 pixel format 不在 SF 侧。
 - 问「presentFence 与 releaseFences 区别」→ 回到 `hwc/04_validate_present`，前者整帧后者逐层，别把 clientTargetAcquireFence 混成 releaseFences。
 
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

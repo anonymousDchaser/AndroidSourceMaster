@@ -1,5 +1,7 @@
 # 异常处理：ANR 与 Crash · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/08_error_anr/异常处理ANR与Crash.md`](../08_error_anr/异常处理ANR与Crash.md)（设计动机、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：Binder `DeathRecipient`、AMS 主锁概念、`ProcessRecord.mErrorState` 是 ANR/Crash 状态载体；知道「Crash 是应用上报，ANR 是 AMS 判定」。
 > **预计时长**：约 100–130 分钟（6 个 Stage；Stage 4/5 是 ANR 核心，建议连读）。
@@ -179,3 +181,7 @@
 | Q1 超时值、Q3 traces、Q4 不弹框、Q5 Watchdog 区别、Q10 定位线上 ANR | `../08_error_anr/异常处理ANR与Crash.md#4-大厂面试题-top-10-与源码级答案` |
 | `dumpsys activity lastanr` / `/data/anr` / `logcat -b events` | `../08_error_anr/异常处理ANR与Crash.md#5-新手阅读指引`、`#8-教学专家补充核心要点` |
 | debuggerd / InputDispatcher / tombstoned 边界 | `../08_error_anr/异常处理ANR与Crash.md#6-边界说明` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # AMS Demo 04：多用户定制（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13` 案例 4 ｜ 机制基础：`ams/09`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/am/UserController.java`、`UserState.java`、`ActivityManagerService.java`、`ProcessList.java`、`services/core/java/com/android/server/wm/RootWindowContainer.java`、`Task.java`、`core/java/android/os/UserManager.java`、`services/core/java/com/android/server/pm/UserManagerService.java`
@@ -795,3 +797,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：进程保活与 persistent 机制见 `demos/05_process_keepalive`；用户停止后的内存回收与 minfree 见 `demos/06_minfree`；任务栈与 Display 的关系见 WMS 专题。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

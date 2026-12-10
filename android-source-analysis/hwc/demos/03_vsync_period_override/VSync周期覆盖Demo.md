@@ -1,5 +1,7 @@
 # VSync 周期覆盖 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 案例三「VSync period 覆盖」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：`HWComposer::getDisplayVsyncPeriod`（`HWComposer.cpp:333-347`）是**查询**接口，覆盖它的返回值只会让 SF 拿到错的数字，不会让硬件真的换周期。真正想改刷新节奏，应该走 `setActiveModeWithConstraints`（`行 605-616`）切 config；只在调试「SF 以某周期计算会怎样」时才去伪造返回值。本文把这两件事分开讲。
@@ -513,3 +515,7 @@ adb shell dumpsys SurfaceFlinger | grep -i "missed\|jank"
 | 同上 | 337 | 能力闸门 |
 | 同上 | 345 | 周期出参赋值 |
 | 同上 | 605-616 | `setActiveModeWithConstraints` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

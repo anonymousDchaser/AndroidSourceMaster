@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>validate 与 present 合成流程 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">HWC</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# validate \u4e0e present \u5408\u6210\u6d41\u7a0b \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [HWC](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`hwc/04_validate_present/validate\u4e0epresent\u5408\u6210\u6d41\u7a0b.md`](../04_validate_present/validate\u4e0epresent\u5408\u6210\u6d41\u7a0b.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u8bfb\u8fc7 02/03\uff1b\u77e5\u9053 composition type\uff08DEVICE/CLIENT/SOLID_COLOR/CURSOR/SIDEBAND\uff09\uff1b\u7406\u89e3 present/release fence \u7684\u4f5c\u7528\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a70-90 \u5206\u949f\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\uff1b\u884c\u53f7\u5b9e\u6d4b\u3002\u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u6587\u4ef6 | \u884c\u53f7 |\n|---|---|---|\n| `Display::validate` | `.../DisplayHardware/HWC2.cpp` | 539 |\n| `Display::presentOrValidate` | \u540c\u4e0a | 554 |\n| `Display::present` | \u540c\u4e0a | 414 |\n| `Display::acceptChanges` | \u540c\u4e0a | 121 |\n| `getChangedCompositionTypes` | \u540c\u4e0a | 161 |\n| `getReleaseFences` | \u540c\u4e0a | 383 |\n| `setClientTarget` | \u540c\u4e0a | 460 |\n| `HWComposer::presentAndGetReleaseFences` | `.../DisplayHardware/HWComposer.cpp` | 516 |\n| `OutputLayer::writeStateToHWC` | `CompositionEngine/src/OutputLayer.cpp` | 357 |\n\n---\n\n## Stage 1\uff1a\u4e00\u5e27\u5728 HWC \u4fa7\u7684\u4e24\u9636\u6bb5\n\n**\u6253\u5f00**\uff1a`\u6e90\u7801\u6839\u76ee\u5f55/frameworks/native/services/surfaceflinger/DisplayHardware/HWC2.cpp` \u884c **539-570**\uff1b`HWComposer.cpp` \u884c **516-560**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`validate` \u548c `present` \u5206\u522b\u6539\u4e0d\u6539\u786c\u4ef6\u72b6\u6001\uff1f`presentOrValidate` \u662f\u505a\u4ec0\u4e48\u7684\uff1f\u4ec0\u4e48\u65f6\u5019\u53ef\u4ee5\u8df3\u8fc7 validate\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `validate`\uff08539\uff09\u53ea\u9884\u6f14\uff1aHAL \u68c0\u67e5 plane \u5bb9\u91cf/\u683c\u5f0f/\u7f29\u653e/secure\uff0c\u8fd4\u56de\u80fd\u5426\u63a5\u53d7\u4ee5\u53ca\u8981\u6539\u7684 composition type\uff1b\u4e0d\u6539\u786c\u4ef6\u3002\n2. `present`\uff08414\uff09\u624d\u771f\u6b63\u7ffb\u8f6c\uff1a\u63d0\u4ea4 buffer \u5730\u5740\u3001\u663e\u793a\u65f6\u5e8f\uff0c\u8fd4\u56de present fence\u3002\n3. `presentOrValidate`\uff08554\uff09\u662f\u300c\u5982\u679c\u72b6\u6001\u6ca1\u53d8\u5c31\u8df3\u8fc7 validate \u76f4\u63a5 present\u300d\u7684\u5408\u5e76\u5165\u53e3\uff1bSF \u5728\u786e\u5b9a\u65e0\u53d8\u5316\u65f6\u8d70\u5b83\u7701\u4e00\u6b21\u8de8\u8fdb\u7a0b\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u4e3a\u4ec0\u4e48 validate \u5931\u8d25\u4e0d\u7b49\u4e8e\u8fd9\u4e00\u5e27\u4e22\u5e27\uff1f\uff08\u63d0\u793a\uff1a\u5931\u8d25\u7684 layer \u53ef\u4ee5\u56de\u9000 CLIENT\u3002\uff09\n\n---\n\n## Stage 2\uff1achange \u5217\u8868\u4e0e GPU \u56de\u9000\n\n**\u6253\u5f00**\uff1a`HWC2.cpp` \u884c **161-190**\uff1b`CompositionEngine/src/OutputLayer.cpp` \u884c **284-410**\uff1b`Output.cpp` \u884c **142**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`getChangedCompositionTypes` \u8fd4\u56de\u7684 map \u91cc key \u662f\u4ec0\u4e48\uff1fHAL \u628a DEVICE \u6539\u6210 CLIENT \u7684\u539f\u56e0\u6709\u54ea\u4e9b\uff1fSF \u600e\u4e48\u628a client target \u4ea4\u7ed9 HWC\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. key \u662f `HWC2::Layer*`\uff0cvalue \u662f\u65b0\u7684 `Composition`\uff1bHAL \u53ea\u80fd\u300c\u5efa\u8bae\u300d\u4e0d\u80fd\u5f3a\u5236\uff0cSF \u4ecd\u6709\u6700\u7ec8\u51b3\u5b9a\u6743\u3002\n2. \u5e38\u89c1\u539f\u56e0\uff1aplane \u4e0d\u591f\u3001\u683c\u5f0f\u4e0d\u652f\u6301\u3001\u7f29\u653e\u8d85\u9650\u3001secure \u51b2\u7a81\u3001blend \u4e0d\u652f\u6301\u3002\n3. `setClientTarget`\uff08460\uff09\u628a GPU \u5408\u6210\u540e\u7684 buffer \u8bbe\u4e3a HWC \u7684\u4e00\u4e2a\u8f93\u5165\uff1b`Output::setCompositionEnabled`\uff08142\uff09\u63a7\u5236 client \u5408\u6210\u5f00\u5173\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c HAL \u628a\u67d0\u5c42\u6539\u6210 CLIENT\uff0c\u4f46 SF \u6ca1\u6709 GPU \u5408\u6210\u80fd\u529b\uff0c\u4f1a\u600e\u6837\uff1f\uff08\u63d0\u793a\uff1aSF \u4f1a\u56de\u9000\u66f4\u4fdd\u5b88\u7684\u5408\u6210\u7b56\u7565\u6216\u62a5\u9519\u3002\uff09\n\n---\n\n## Stage 3\uff1aacceptChanges \u7684\u65f6\u673a\n\n**\u6253\u5f00**\uff1a`HWC2.cpp` \u884c **121-160**\uff1b`HWComposer.cpp` \u884c **516-560**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`acceptChanges` \u4e3a\u4ec0\u4e48\u5fc5\u987b\u5728 present \u4e4b\u524d\uff1f\u5982\u679c\u4e0d\u8c03\u7528\uff0c\u4e0b\u4e00\u6b21 validate \u4f1a\u770b\u5230\u4ec0\u4e48\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `acceptChanges`\uff08121\uff09\u628a validate \u9636\u6bb5 HAL \u8fd4\u56de\u7684\u72b6\u6001\u56fa\u5316\u4e3a\u300c\u5df2\u63a5\u53d7\u300d\uff1bpresent \u8bfb\u53d6\u7684\u662f\u8fd9\u4efd\u72b6\u6001\u3002\n2. \u4e0d\u8c03\u7528\u5c31 present\uff0cHAL \u8ba4\u4e3a SF \u8fd8\u6ca1\u786e\u8ba4 change \u5217\u8868\uff0c\u53ef\u80fd\u8fd4\u56de `BAD_DISPLAY` \u6216\u91cd\u590d\u8981\u6c42 validate\u3002\n3. \u8c03\u7528\u987a\u5e8f\uff1avalidate \u2192 \u5904\u7406 change \u5217\u8868 \u2192 acceptChanges \u2192 present\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a`acceptChanges` \u4e4b\u540e\u8fd8\u80fd\u6539 layer \u7684 composition type \u5417\uff1f\uff08\u63d0\u793a\uff1a\u8981\u91cd\u65b0 validate\u3002\uff09\n\n---\n\n## Stage 4\uff1apresent fence \u4e0e release fence\n\n**\u6253\u5f00**\uff1a`HWC2.cpp` \u884c **383-470**\u3001**414-460**\uff1b`HWComposer.cpp` \u884c **516-560**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1apresent fence \u548c release fence \u5206\u522b\u662f\u8c01\u7b49\u8c01\uff1f`presentAndGetReleaseFences` \u4e3a\u4ec0\u4e48\u628a\u4e24\u8005\u4e00\u8d77\u8fd4\u56de\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. present fence\uff1aHAL \u5b8c\u6210\u672c\u6b21 present \u65f6 signal\uff0cSF/SurfaceFlinger \u7528\u5b83\u5224\u65ad\u300c\u8fd9\u4e00\u5e27\u4e0a\u5c4f\u4e86\u300d\u3002\n2. release fence\uff1a\u6bcf\u4e2a layer \u7684 buffer \u4e0d\u518d\u88ab HWC \u8bfb\u53d6\u65f6 signal\uff0c\u751f\u4ea7\u8005\u636e\u6b64\u56de\u6536 buffer\u3002\n3. `presentAndGetReleaseFences`\uff08516\uff09\u4e00\u6b21\u62ff\u56de\u4e24\u8005\uff0c\u907f\u514d\u4e24\u6b21\u8de8\u8fdb\u7a0b\uff1bSF \u5728 present \u540e\u7edf\u4e00\u5206\u53d1\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u5982\u679c release fence \u63d0\u524d signal\uff0c\u4f1a\u53d1\u751f\u4ec0\u4e48\uff1f\uff08\u63d0\u793a\uff1a\u751f\u4ea7\u8005\u8986\u76d6\u6b63\u5728\u88ab HWC \u8bfb\u53d6\u7684 buffer\uff0c\u82b1\u5c4f/\u6495\u88c2\u3002\uff09\n\n---\n\n## Stage 5\uff1a\u4e00\u6b21\u5b8c\u6574 composite \u7684\u8bfb\u7801\u987a\u5e8f\n\n**\u6253\u5f00**\uff1a`Scheduler/MessageQueue.cpp` \u884c **51-61**\uff1b`SurfaceFlinger.cpp` \u7684 `composite` \u8def\u5f84\uff1b`HWComposer.cpp` \u884c **516-560**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`MessageQueue::handleMessage` \u91cc commit \u4e0e composite \u7684\u5148\u540e\uff1fcomposite \u91cc validate/present \u5404\u5728\u54ea\u4e00\u6b65\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n1. `handleMessage`\uff0851\uff09\u5148 `compositor.commit`\uff0856\uff09\u5e94\u7528\u4e8b\u52a1\uff0c\u518d `compositor.composite`\uff0860\uff09\u3002\n2. `composite` \u5185\u5148\u8ba9 CompositionEngine \u51c6\u5907\u8f93\u51fa/\u5c42\u72b6\u6001\uff0c\u518d `HWComposer::validateDisplay`\uff0c\u5904\u7406 change \u5217\u8868\uff0c\u518d `presentAndGetReleaseFences`\u3002\n3. \u8bfb\u7801\u987a\u5e8f\u5efa\u8bae\uff1a`MessageQueue` \u2192 `SurfaceFlinger::composite` \u2192 `HWComposer::validateDisplay` \u2192 `HWC2::Display::validate` \u2192 `present`\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\u4e3a\u4ec0\u4e48 commit \u5fc5\u987b\u5728 composite \u4e4b\u524d\uff1f\uff08\u63d0\u793a\uff1a\u4e8b\u52a1\u91cc\u7684 layer \u5c5e\u6027/buffer \u8981\u5148\u53ef\u89c1\u3002\uff09\n\n---\n\n## \u8bfb\u7801\u7ec3\u4e60\uff1a\u628a\u4e24\u9636\u6bb5\u63d0\u4ea4\u8bb2\u6e05\u695a\n\n1. \u4e0d\u770b\u6587\u6863\uff0c\u6309\u987a\u5e8f\u8bf4\u51fa validate \u2192 change \u5217\u8868 \u2192 acceptChanges \u2192 present\u3002\n   - \u53c2\u8003\uff1avalidate \u9884\u6f14\uff0cchange \u5217\u8868\u56de\u9000 CLIENT\uff0cacceptChanges \u56fa\u5316\uff0cpresent \u7ffb\u8f6c\u3002\n2. \u5982\u679c\u6f0f\u6389 acceptChanges\uff0c\u4e0b\u4e00\u6b21 validate \u4f1a\u770b\u5230\u4ec0\u4e48\uff1f\n   - \u53c2\u8003\uff1aHAL \u8ba4\u4e3a\u72b6\u6001\u672a\u786e\u8ba4\uff0c\u53ef\u80fd\u91cd\u590d\u8981\u6c42 validate \u6216\u8fd4\u56de\u9519\u8bef\u3002\n3. present fence \u4e0e release fence \u5206\u522b\u8c01\u7b49\u8c01\uff1f\n   - \u53c2\u8003\uff1apresent \u662f\u300c\u4e0a\u5c4f\u5b8c\u6210\u300d\uff0crelease \u662f\u300cbuffer \u53ef\u56de\u6536\u300d\u3002\n4. release fence \u63d0\u524d signal \u4f1a\u600e\u6837\uff1f\n   - \u53c2\u8003\uff1a\u751f\u4ea7\u8005\u8986\u76d6\u6b63\u5728\u88ab\u8bfb\u7684 buffer\uff0c\u82b1\u5c4f/\u6495\u88c2\u3002\n5. validate \u5931\u8d25\u4e00\u5b9a\u4e22\u5e27\u5417\uff1f\n   - \u53c2\u8003\uff1a\u4e0d\u4e00\u5b9a\uff0c\u56de\u9000 CLIENT \u540e\u4ecd\u53ef present\u3002\n\n| \u73b0\u8c61 | \u5148\u770b | \u53ef\u80fd\u6839\u56e0 |\n|---|---|---|\n| \u82b1\u5c4f/\u6495\u88c2 | release fence | fence \u63d0\u524d signal/\u672a\u7b49 |\n| \u6389\u5e27 | present \u65f6\u95f4 | composite \u8d85\u65f6\u3001validate \u91cd\u8bd5 |\n| \u9ed1\u5c4f | acceptChanges | \u72b6\u6001\u672a\u56fa\u5316\u3001present \u88ab\u62d2 |\n| GPU \u56de\u9000\u8fc7\u591a | change \u5217\u8868 | plane/\u683c\u5f0f/\u7f29\u653e\u7ea6\u675f |\n\n## \u8bfb\u7801\u65f6\u95f4\u76d2\u4e0e\u4ea7\u51fa\u7269\n\n\u5efa\u8bae\u628a\u6bcf\u4e2a Stage \u63a7\u5236\u5728 15-20 \u5206\u949f\uff0c\u8bfb\u5b8c\u5fc5\u987b\u7559\u4e0b\u300c\u53ef\u590d\u8ff0\u7684\u4e00\u53e5\u8bdd + \u4e00\u4e2a\u884c\u53f7\u300d\uff1a\n\n| Stage | \u65f6\u95f4\u76d2 | \u8bfb\u5b8c\u4ea7\u51fa\u7269 |\n|---|---|---|\n| 1 \u4e24\u9636\u6bb5 | 20 \u5206\u949f | \u4e00\u53e5\u4e3b\u94fe\u6982\u62ec + 1 \u4e2a\u5173\u952e\u884c\u53f7 |\n| 2 change \u5217\u8868 | 20 \u5206\u949f | \u4e00\u5f20\u5bf9\u8c61\u5173\u7cfb\u56fe + 1 \u4e2a\u5206\u652f\u6761\u4ef6 |\n| 3 acceptChanges | 20 \u5206\u949f | \u4e00\u6761\u5931\u8d25\u8def\u5f84 + 1 \u4e2a\u6392\u67e5\u547d\u4ee4 |\n| 4 fence | 20 \u5206\u949f | \u4e00\u4e2a\u53ef\u9a8c\u8bc1\u7684 dumpsys/log \u5b57\u6bb5 |\n| 5 composite \u987a\u5e8f | 20 \u5206\u949f | \u4e00\u4e2a\u53ef\u56de\u9000\u7684\u5b9a\u5236\u70b9 |\n\n**\u4ea7\u51fa\u7269\u68c0\u67e5**\uff1a\n\n- \u80fd\u5426\u4e0d\u770b\u6587\u6863\uff0c\u7528 30 \u79d2\u8bb2\u6e05\u672c Stage \u7684\u4e3b\u94fe\uff1f\n- \u80fd\u5426\u5728\u6e90\u7801\u91cc\u6307\u51fa\u300c\u6539\u8fd9\u91cc\u4f1a\u5f71\u54cd\u8c01\u300d\uff1f\n- \u80fd\u5426\u8bf4\u51fa\u4e00\u4e2a\u300c\u5982\u679c\u8fd9\u91cc\u5931\u8d25\uff0c\u73b0\u8c61\u662f\u4ec0\u4e48\u300d\uff1f\n\n## \u5361\u70b9\u6e05\u5355\n\n- **validate \u4e0d\u6539\u786c\u4ef6**\uff1a\u5b83\u53ea\u662f\u300c\u9884\u6f14 + \u8fd4\u56de change \u5217\u8868\u300d\u3002\n- **change \u5217\u8868\u662f\u5efa\u8bae**\uff1aSF \u53ef\u4ee5\u62d2\u7edd\u5e76\u8d70\u81ea\u5df1\u7684\u56de\u9000\u7b56\u7565\u3002\n- **acceptChanges \u4e0d\u662f\u53ef\u9009\u4f18\u5316**\uff1a\u6f0f\u6389\u4f1a\u5bfc\u81f4\u72b6\u6001\u4e0d\u4e00\u81f4\u3002\n- **present/release fence \u65b9\u5411\u76f8\u53cd**\uff1apresent \u662f\u300c\u4e0a\u5c4f\u5b8c\u6210\u300d\uff0crelease \u662f\u300cbuffer \u53ef\u56de\u6536\u300d\u3002\n- **\u672c\u57fa\u7ebf\u5382\u5546\u53ef\u80fd\u5728 validate \u524d\u63d2\u81ea\u5b9a\u4e49\u7b56\u7565**\uff1a\u4ee5 `dumpsys SurfaceFlinger` \u4e0e HWC \u65e5\u5fd7\u4e3a\u51c6\u3002\n\n## \u901a\u5173\u6807\u51c6\n\n1. \u80fd\u6309\u987a\u5e8f\u8bf4\u51fa validate \u2192 change \u5217\u8868 \u2192 acceptChanges \u2192 present \u56db\u6b65\u3002\n2. \u80fd\u89e3\u91ca HAL \u4e3a\u4ec0\u4e48\u628a DEVICE \u6539\u6210 CLIENT\u3002\n3. \u80fd\u533a\u5206 present fence \u4e0e release fence\u3002\n4. \u80fd\u56de\u7b54\u672c\u6587 5 \u4e2a\u81ea\u6d4b\u95ee\u9898\u3002\n\n## \u56de\u5230\u4e13\u9898\n\n\u56de\u770b [`hwc/04_validate_present/validate\u4e0epresent\u5408\u6210\u6d41\u7a0b.md`](../04_validate_present/validate\u4e0epresent\u5408\u6210\u6d41\u7a0b.html) \u7684 2.1-2.5\uff1b\u4e0b\u4e00\u7ad9\u8bfb [05 \u5408\u6210\u51b3\u7b56\u966a\u8bfb](05_composition_decision\u966a\u8bfb.html)\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [HWC \u7248\u672c\u6f14\u8fdb](../10_version_diff/HWC\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

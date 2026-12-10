@@ -1,5 +1,7 @@
 # 从 startActivity 到首帧上屏（功能 01）
 
+> 导航：[总目录](../../README.md) · [← 返回上一层](../../README.md)
+
 > 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 源码根目录。
 > 核心文件清单（路径均相对 AOSP 源码根目录）：
 > - `frameworks/base/core/java/android/app/Activity.java`、`Instrumentation.java`、`ActivityThread.java`

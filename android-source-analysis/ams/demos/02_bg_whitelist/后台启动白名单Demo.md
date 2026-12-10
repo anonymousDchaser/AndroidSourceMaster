@@ -1,5 +1,7 @@
 # Demo 02：后台启动白名单（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 2
 > 机制基础：`ams/03` Service 启动、`ams/10` 后台限制
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 Read/grep）
@@ -794,3 +796,7 @@ adb push <原版>/services.jar /system/framework/ && adb reboot
 ---
 
 > **与其它文档的衔接**：Service 启动与 `APP_START_MODE` 的完整语义见 `ams/03`；后台限制的分级与 `AppRestrictionController` 见 `ams/10`；白名单放行后的保活见 `05_process_keepalive`；开机阶段白名单窗口见 `01_boot_opt`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # 输入延迟与性能分析 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/10_latency_perf/输入延迟与性能分析.md`](../10_latency_perf/输入延迟与性能分析.md)（七段公式、KLL 草图、观测出口都在专题里；本文负责「按什么顺序打开文件、每段数据从哪来、怎么用一条 trace 亲手算一遍」）
 > **前置知识**：读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md)；知道 `InputEvent` 有 `eventTime`、应用侧有 `finishInputEvent`；了解 systrace/Perfetto 能把多个进程的 slice 画在同一时间轴；不要求懂 KLL 算法内部。
 > **预计时长**：3-3.5 小时（Stage 1-2 各 30 分钟，Stage 3 约 30 分钟，Stage 4 约 45 分钟，Stage 5 约 35 分钟，Stage 6 约 30 分钟）。
@@ -264,3 +266,7 @@ presentTime      = 1016.0
 - 第 4 章 Q1/Q2/Q3/Q4/Q7/Q8——重点检验七段公式、成熟判定、排除项、慢事件、图形时间线、systrace 标签。
 - 第 8 章 8.3「版本差异」——看 `LatencyTracker`/`LatencyAggregator` 的引入版本与统计口径演进。
 - 相邻专题：ANR 见 `ims/08_input_anr`（共用 5000ms 基准），注入过滤见 `ims/09_injection_keymap`，帧预算与合成见 `sf/06_performance`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

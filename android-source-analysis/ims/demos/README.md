@@ -1,5 +1,7 @@
 # IMS Demo 库总入口（可照抄落地）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > 本目录是 `ims/13_customization/InputManagerService深度定制实战.md` Top10 案例的可执行配套。
 > 规范依据：`android-source-analysis/_SPEC.md` 一.6。源码基线：AOSP 源码根目录（含 MTK 厂商定制，落地前请重新核对行号）。
 

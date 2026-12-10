@@ -1,5 +1,7 @@
 # Demo 07：AOD 息屏显示定制（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`sf/07_customization/SurfaceFlinger深度定制实战.md` 案例 2
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`SystemUI/doze/DozeService.java`、`SystemUI/doze/DozeMachine.java`、`server/display/DisplayPowerController.java`、`server/display/LocalDisplayAdapter.java`、`surfaceflinger/SurfaceFlinger.cpp`、`surfaceflinger/DisplayHardware/HWComposer.cpp`、`surfaceflinger/Scheduler/Scheduler.cpp`
@@ -1017,3 +1019,7 @@ adb shell input tap 540 1200
 - 发现方法：对比 `dumpsys display` 的屏幕状态与 `dumpsys SurfaceFlinger` 的电源模式；打开 5.5 的 `[AOD]` 日志看实际下发的 mode。
 
 **加分项**：`DisplayCapability.DOZE` 在 `DisplayCapability.aidl` 行 54，厂商必须在 HWC 初始化时声明，否则 SF 一定降级。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

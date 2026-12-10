@@ -1,5 +1,7 @@
 # 内存与 OOM 管理 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/07_memory_oom/内存与OOM管理.md`](../07_memory_oom/内存与OOM管理.md)（设计权衡、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：`ProcessRecord.mState` 是 oom_adj / procState 的载体；了解 lmkd 是用户态守护进程；知道「数值越大越容易被杀」。
 > **预计时长**：约 90–120 分钟（5 个 Stage；Stage 3、Stage 4 各有一次手工演算，务必拿纸笔算完再往下走）。
@@ -183,3 +185,7 @@
 | Q1 两套值、Q2 档位、Q3 计算、Q4 环、Q5 下发、Q8 Ranker | `../07_memory_oom/内存与OOM管理.md#4-大厂面试题-top-10-与源码级答案` |
 | `dumpsys activity oom` / `cat /proc/<pid>/oom_score_adj` | `../07_memory_oom/内存与OOM管理.md#5-新手阅读指引`、`#8-教学专家补充核心要点` |
 | lmkd / PSI / 内核边界 | `../07_memory_oom/内存与OOM管理.md#6-边界说明` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

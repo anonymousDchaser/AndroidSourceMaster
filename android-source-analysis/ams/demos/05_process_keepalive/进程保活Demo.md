@@ -1,5 +1,7 @@
 # AMS Demo 05：进程保活（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13` 案例 5 ｜ 机制基础：`ams/07`、`ams/09`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`services/core/java/com/android/server/am/ProcessList.java`、`CachedAppOptimizer.java`、`OomAdjuster.java`、`ActiveServices.java`、`ActivityManagerService.java`、`services/core/java/com/android/server/wm/BackgroundLaunchProcessController.java`、`apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java`、`system/memory/lmkd/lmkd.cpp`
@@ -798,3 +800,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：minfree 与 lmkd 决策链见 `demos/06_minfree`；多用户切换与进程归属见 `demos/04_multiuser`；OOM 计算与 `OomAdjuster` 细节见 `ams/07`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

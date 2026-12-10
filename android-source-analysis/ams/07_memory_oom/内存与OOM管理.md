@@ -1,5 +1,7 @@
 # 内存与 OOM 管理（功能 7）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / SDK 33 / TP1A
 > 核心文件：
 > - `源码根目录\frameworks\base\services\core\java\com\android\server\am\OomAdjuster.java`
@@ -658,3 +660,7 @@ graph TD
 - 详见 `ams/11_freezer_phantom`：`mCachedAppOptimizer` 在 adj 变化时冻结/压缩。
 - 详见 `ams/12_exitinfo`：`LMK_PROCKILL` / 进程被杀原因记录。
 - 详见 `ams/08_error_anr`：AMS 主动杀进程（ANR 等）与内存回收是两条不同路径。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

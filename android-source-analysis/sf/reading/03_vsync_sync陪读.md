@@ -1,5 +1,7 @@
 # 同步时钟与 VSync 刷新机制 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[同步时钟与 VSync 刷新机制](../03_vsync_sync/同步时钟与VSync刷新机制.md)
 > 前置知识：已读完 `01_overview陪读.md`；会用除法算帧间隔；理解「同一时钟、两条连接」的意思。
 > 预计时长：80–100 分钟（含末尾三组数值演算任务）。
@@ -184,3 +186,7 @@
 - 3.1/3.2/3.3 时序图 → Stage 2–4
 - 5 新手阅读指引第 1–4 步 → Stage 1、Stage 3、演算任务、通关标准
 - 6 边界说明 / 7 模块关系图 → Stage 1 的厂商覆盖项、Stage 2 的分发边界
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

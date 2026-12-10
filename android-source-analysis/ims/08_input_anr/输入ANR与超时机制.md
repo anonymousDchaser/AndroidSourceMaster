@@ -1,5 +1,7 @@
 # 输入ANR与超时机制（功能 08）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **源码基线**：`源码根目录`（本机真实 Android 源码树，含 MTK 平台定制）
 >
 > **核心文件清单**
@@ -841,3 +843,7 @@ adb shell ls -l /data/anr                    # ANR 文件列表
 ### 8.5 与其它专题衔接
 
 ANR 统一处置见 `ams/08_error_anr`；事件读取派发见 `ims/03_read_dispatch`；焦点与目标见 `ims/05_focus_target`；输入通道见 `ims/06_input_channel`；应用接收见 `ims/07_app_receive`；注入与按键映射见 `09_injection_keymap`；延迟统计见 `10_latency_perf`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

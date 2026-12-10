@@ -1,5 +1,7 @@
 # SurfaceFlinger 深度定制与实战 Top 10（功能 07）
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 面向对象：Android 系统开发工程师（车机、DVR、广告机、平板等做显示定制的场景）
 > 说明：定制专题的「修改内容」以**思路与关键点**为主（避免贴大段平台私有代码），涉及具体行号处均已核实；不同版本/厂商源码行号有偏移，请以方法名为检索锚点。
@@ -416,3 +418,7 @@ adb shell getprop sys.sf.xxx
 
 - 机制基础：`sf/01`~`sf/06`。
 - 实战方案：`sf/08_practice`（全局水印 / 专属 Surface / 多屏异显 / 一屏多显）。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

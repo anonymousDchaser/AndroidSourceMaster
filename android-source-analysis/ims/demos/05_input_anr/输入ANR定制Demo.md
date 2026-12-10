@@ -1,5 +1,7 @@
 # Demo 05：输入 ANR 定制（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/08_input_anr` ｜ 机制基础：`ams/08` ANR 与 Watchdog ｜ 分工对照：`ams/demos/03_anr`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`.../AnrTracker.cpp`、`.../Connection.h`、`services/core/java/com/android/server/input/InputManagerService.java`、`.../wm/AnrController.java`、`.../wm/ActivityRecord.java`、`.../am/ActivityManagerService.java`、`native/libs/input/android/os/IInputConstants.aidl`
@@ -748,3 +750,7 @@ adb push <原版>/libinputflinger.so /system/lib64/ && adb shell stop && adb she
 - 输入超时最终会走到 `AMS.inputDispatchingTimedOut`（行 18001-18036），再进入 `AnrHelper` 的统一流程；组装 `firstPids` 时会加入 `MY_PID`，细节与行号见 `ams/demos/03_anr`。
 - 所以「想确认是不是 system_server 卡住」不需要额外埋点：直接看 traces 里 `Cmd line: system_server` 段的 `main` 是否 `BLOCKED` 在 AMS/WMS 同步方法上。
 - 输入侧的额外线索是 `mLastAnrState`（行 5876、行 6222）：`dumpsys input` 的 `Input Dispatcher State at time of last ANR` 保留超时瞬间的 `DispatchFrozen`、焦点与窗口表。**加分项**：reason 为 `does not have a focused window` 时先怀疑窗口没画出来，而不是主线程死锁。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

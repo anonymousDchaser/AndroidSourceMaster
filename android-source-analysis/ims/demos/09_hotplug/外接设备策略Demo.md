@@ -1,5 +1,7 @@
 # Demo 09：外接设备策略（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/02_eventhub`、`ims/03_input_reader` ｜ 相关：`ims/demos/02_key_remap`、`ims/demos/10_security`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**外接设备策略不是「拦不拦」，而是「在哪一层拦、拦完还剩什么」。** 官方有两条现成通道：`excluded-input-devices.xml` 按名字在 `openDeviceLocked` 静默丢弃，`InputManager.disableInputDevice` 按 deviceId 把设备从 epoll 摘掉。前者设备根本不出现，后者设备出现但不产事件。VID/PID 白名单、强制语言布局、外接触摸降权，必须分别落在 EventHub、KeyMap/IDC、Mapper 三层。
@@ -745,3 +747,7 @@ H1 看 `dumpsys input` 是否还有黑名单设备；H2 用策略前后内置键
 ---
 
 > **衔接**：按键映射与 `.kl` 的细节见 `ims/demos/02_key_remap`；注入与行车安全见 `ims/demos/10_security`；设备事件进入分发后的焦点归属见 `ims/demos/04_focus_policy`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

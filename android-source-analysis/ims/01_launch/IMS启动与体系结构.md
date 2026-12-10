@@ -1,5 +1,7 @@
 # IMS 启动与体系结构（功能 01）
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：AOSP 源码根目录（品牌定制的 Android 13 分支）
 > 核心文件：`SystemServer.java`、`InputManagerService.java`、`NativeInputManagerService.java`、
 > `com_android_server_input_InputManagerService.cpp`、`InputManager.cpp`。
@@ -698,3 +700,7 @@ adb shell ps -T -A | grep -iE "InputReader|InputDispatcher"
 
 ### 8.5 与其它专题衔接
 - EventHub 与设备节点：`ims/02_eventhub`；reader 加工：`ims/03_input_reader`；dispatcher 队列：`ims/04_input_dispatcher`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

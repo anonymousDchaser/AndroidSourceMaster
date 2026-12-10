@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>APK 安装流程 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">PKMS</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# APK \u5b89\u88c5\u6d41\u7a0b \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [PKMS](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`pkm/02_install/APK\u5b89\u88c5\u6d41\u7a0b.md`](../../02_install/APK\u5b89\u88c5\u6d41\u7a0b.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u77e5\u9053 `PackageInstaller`\u3001`pm install`\u3001`PackageInstaller.Session` \u7684\u57fa\u672c\u7528\u6cd5\uff1b\u4e86\u89e3 APK \u662f ZIP\u3001`AndroidManifest.xml` \u5728\u5305\u5185\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2.5 \u5c0f\u65f6\uff08Stage 1 \u7ea6 30 \u5206\u949f\uff0cStage 2 \u7ea6 40 \u5206\u949f\uff0cStage 3 \u7ea6 45 \u5206\u949f\uff0cStage 4 \u7ea6 25 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u884c\u53f7\u5747\u5b9e\u6d4b\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u4f4d\u7f6e | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| `PackageInstallerService` | `.../pm/PackageInstallerService.java` | 130 |\n| `createSession` | \u540c\u4e0a | 598 |\n| `openSession` | \u540c\u4e0a | 948 |\n| `abandonSession` | \u540c\u4e0a | 937 |\n| `PackageInstallerSession` | `.../pm/PackageInstallerSession.java` | 187 |\n| `commit` | \u540c\u4e0a | 1639 |\n| `streamValidateAndCommit` | \u540c\u4e0a | 1829 |\n| `InstallPackageHelper` | `.../pm/InstallPackageHelper.java` | 202 |\n| `installPackagesLI` | \u540c\u4e0a | 935 |\n| `preparePackageLI` | \u540c\u4e0a | 1094 |\n| `scanPackageTracedLI` \u8c03\u7528 | \u540c\u4e0a | 971 |\n| `commitPackagesLocked` | \u540c\u4e0a | 1925 |\n| `scanPackageOnlyLI` | `.../pm/ScanPackageUtils.java` | 117 |\n\n```mermaid\nsequenceDiagram\n    participant APP as \u5b89\u88c5\u5668 App\n    participant PIS as PackageInstallerService\n    participant SESS as PackageInstallerSession\n    participant IPH as InstallPackageHelper\n    participant ST as Settings\n    APP->>PIS: createSession \u884c598\n    PIS-->>APP: sessionId\n    APP->>SESS: openSession \u884c948 \u5199 APK\n    APP->>SESS: commit \u884c1639\n    SESS->>SESS: markAsSealed \u4e0e streamValidateAndCommit \u884c1829\n    SESS->>IPH: installPackagesLI \u884c935\n    IPH->>IPH: prepare \u884c1094 \u4e0e scan \u884c971\n    IPH->>IPH: reconcile \u884c1010\n    IPH->>ST: commitPackagesLocked \u884c1925\n```\n\n**\u770b\u56fe\u8981\u70b9**\uff1a\u5b89\u88c5\u4e0d\u662f\u300c\u4e00\u6b21 binder \u8c03\u7528\u88c5\u5b8c\u300d\uff0c\u800c\u662f\u300c\u4f1a\u8bdd\u521b\u5efa \u2192 \u5199\u5165 \u2192 \u5c01\u5b58 \u2192 \u6821\u9a8c \u2192 \u626b\u63cf \u2192 \u5bf9\u8d26 \u2192 \u63d0\u4ea4 \u2192 \u540e\u5904\u7406\u300d\u516b\u6bb5\u3002\u4efb\u4f55\u4e00\u6bb5\u5931\u8d25\u90fd\u4f1a\u8d70\u56de\u6eda/\u6e05\u7406\uff0c\u7406\u89e3\u8fd9\u4e00\u70b9\u624d\u80fd\u5b9a\u4f4d `INSTALL_FAILED_*`\u3002\n\n---\n\n## Stage 1\uff1a\u4f1a\u8bdd\u662f\u5b89\u88c5\u7684\u300c\u4e8b\u52a1\u5bb9\u5668\u300d\n\n**\u6253\u5f00**\uff1a`PackageInstallerService.java` \u884c **130**\uff08\u7c7b\uff09\u3001**598**\uff08`createSession`\uff09\u3001**948**\uff08`openSession`\uff09\u3001**937**\uff08`abandonSession`\uff09\uff1b`PackageInstallerSession.java` \u884c **187**\uff08\u7c7b\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u4e3a\u4ec0\u4e48\u5b89\u88c5\u8981\u5148 `createSession` \u518d `openSession`\uff1f`SessionParams` \u91cc\u54ea\u4e9b\u5b57\u6bb5\u51b3\u5b9a\u300c\u88c5\u5230\u54ea\u4e2a\u7528\u6237\u3001\u662f\u4e0d\u662f staged\u3001\u8981\u4e0d\u8981\u6821\u9a8c\u300d\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `createSession`\uff08\u884c 598\uff09\u53ea\u521b\u5efa\u4f1a\u8bdd\u5143\u6570\u636e\uff08\u5305\u540d\u3001\u5b89\u88c5\u5668\u3001\u7528\u6237\u3001\u5b89\u88c5\u6807\u5fd7\u3001\u6821\u9a8c\u7b56\u7565\uff09\uff0c\u4e0d\u5199 APK\uff1b\u8fd4\u56de `sessionId`\u3002\n2. `openSession`\uff08\u884c 948\uff09\u8fd4\u56de `IPackageInstallerSession`\uff0c\u5b89\u88c5\u5668\u901a\u8fc7\u5b83 `openWrite` \u628a APK \u6d41\u5f0f\u5199\u8fdb\u4f1a\u8bdd\u76ee\u5f55\u3002\n3. `abandonSession`\uff08\u884c 937\uff09\u653e\u5f03\u4f1a\u8bdd\u5e76\u6e05\u7406\u4e34\u65f6\u6587\u4ef6\uff1b\u5b89\u88c5\u5668\u5d29\u6e83/\u7528\u6237\u53d6\u6d88\u65f6\u8d70\u8fd9\u91cc\u3002\n4. `SessionParams` \u51b3\u5b9a `installFlags`\u3001`userId`\u3001`installerPackageName`\u3001`requireUserAction`\u3001`staged` \u7b49\uff1b\u8fd9\u4e9b\u5b57\u6bb5\u4e00\u8def\u4f20\u5230 `InstallArgs`\u3002\n5. \u4f1a\u8bdd\u76ee\u5f55\u5728 `/data/app-staging` \u6216 `/data/app/vmdl<sessionId>.tmp` \u4e00\u7c7b\u8def\u5f84\uff1b\u6700\u7ec8\u63d0\u4ea4\u524d\u4e0d\u4f1a\u52a8\u6b63\u5f0f `/data/app`\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u591a APK\uff08split\uff09\u5b89\u88c5\u4e3a\u4ec0\u4e48\u8981\u7528 multi-package session\uff1f\n- `abandonSession` \u4e0e `commit` \u5931\u8d25\u540e\u7684\u6e05\u7406\u6709\u4ec0\u4e48\u533a\u522b\uff1f\n\n---\n\n## Stage 2\uff1acommit \u53ea\u662f\u300c\u5c01\u5b58 + \u89e6\u53d1\u300d\n\n**\u6253\u5f00**\uff1a`PackageInstallerSession.java` \u884c **1639-1705**\uff08`commit`/`dispatchSessionSealed`/`handleStreamValidateAndCommit`\uff09\u3001\u884c **1829**\uff08`streamValidateAndCommit`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`commit` \u4e3a\u4ec0\u4e48\u5148 `markAsSealed`\uff1f\u5b50\u4f1a\u8bdd\u4e3a\u4ec0\u4e48\u8981\u4e00\u8d77 seal\uff1f`MSG_STREAM_VALIDATE_AND_COMMIT` \u5230 `MSG_INSTALL` \u4e4b\u95f4\u505a\u4e86\u4ec0\u4e48\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `commit`\uff08\u884c 1639\uff09\u5148\u62d2\u7edd\u5b50\u4f1a\u8bdd\u76f4\u63a5\u63d0\u4ea4\uff08`hasParentSessionId`\uff09\uff0c\u518d `markAsSealed`\uff08\u884c 1646\uff09\u628a\u4f1a\u8bdd\u6807\u8bb0\u4e3a\u4e0d\u53ef\u4fee\u6539\uff0c\u9632\u6b62\u540e\u7eed\u786c\u94fe\u63a5\u88ab\u6539\u3002\n2. \u591a\u5305\u4f1a\u8bdd\u4f1a\u9010\u4e2a seal \u5b50\u4f1a\u8bdd\uff08\u884c 1652-1658\uff09\uff1b\u4efb\u4e00\u5931\u8d25\u5c31\u6574\u4f53\u5931\u8d25\u3002\n3. `dispatchSessionSealed`\uff08\u884c 1672\uff09\u53d1 `MSG_ON_SESSION_SEALED`\uff1b`handleSessionSealed`\uff08\u884c 1676\uff09\u6301\u4e45\u5316 sealed \u72b6\u6001\u540e\uff0c\u53d1 `MSG_STREAM_VALIDATE_AND_COMMIT`\u3002\n4. `handleStreamValidateAndCommit`\uff08\u884c 1689\uff09\u5148\u5bf9\u5b50\u4f1a\u8bdd\u9010\u4e2a `streamValidateAndCommit`\uff0c\u5168\u90e8\u901a\u8fc7\u540e\u518d\u5bf9\u81ea\u5df1\u8c03\u7528\uff1b\u6210\u529f\u624d\u53d1 `MSG_INSTALL`\u3002\n5. `streamValidateAndCommit`\uff08\u884c 1829\uff09\u505a\u6d41\u5f0f\u6821\u9a8c\uff08\u7b7e\u540d/\u5b8c\u6574\u6027\uff09\u5e76\u628a\u4f1a\u8bdd\u6570\u636e\u843d\u5230\u5b89\u88c5\u6682\u5b58\u533a\uff1b\u5931\u8d25\u4f1a `destroy()` \u5e76\u56de\u8c03\u9519\u8bef\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 commit \u4e0d\u76f4\u63a5\u8c03\u7528 `installPackagesLI`\uff0c\u800c\u8981\u7ecf\u8fc7 Handler \u6d88\u606f\uff1f\n- staged install \u4e0e\u666e\u901a install \u5728 commit \u9636\u6bb5\u7684\u5206\u53c9\u70b9\u5728\u54ea\uff1f\n\n---\n\n## Stage 3\uff1a`installPackagesLI` \u7684\u4e94\u6bb5\u5f0f\n\n**\u6253\u5f00**\uff1a`InstallPackageHelper.java` \u884c **935-1031**\uff1b\u91cd\u70b9\u770b **952**\uff08`preparePackageLI`\uff09\u3001**971**\uff08`scanPackageTracedLI`\uff09\u3001**1010**\uff08`ReconcilePackageUtils.reconcilePackages`\uff09\u3001**1025**\uff08`commitPackagesLocked`\uff09\u3001**1031**\uff08`executePostCommitSteps`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u4e3a\u4ec0\u4e48\u5b89\u88c5\u8981\u5206 prepare / scan / reconcile / commit / post-commit \u4e94\u6bb5\uff1f\u54ea\u4e00\u6bb5\u5931\u8d25\u4f1a\u7559\u4e0b\u300c\u534a\u88c5\u300d\u72b6\u6001\uff1f`commitPackagesLocked` \u5230\u5e95\u63d0\u4ea4\u4e86\u4ec0\u4e48\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. **prepare**\uff08`preparePackageLI`\uff0c\u884c 1094\uff09\uff1a\u89e3\u6790 APK\u3001\u6536\u96c6\u7b7e\u540d\u3001\u6821\u9a8c\u5305\u540d/\u7248\u672c/\u7b7e\u540d\u3001\u51b3\u5b9a `scanFlags`\u3001\u51c6\u5907 `InstallArgs`\uff1b\u5931\u8d25\u629b `PrepareFailure`\u3002\n2. **scan**\uff08`scanPackageTracedLI`\uff0c\u884c 971\uff09\uff1a\u8c03 `ScanPackageUtils.scanPackageOnlyLI`\uff08\u884c 117\uff09\u521b\u5efa `PackageSetting`\u3001\u68c0\u67e5 ABI\u3001\u5206\u914d appId\uff1b\u5931\u8d25\u56de\u6eda\u5df2\u521b\u5efa\u7684 appId\u3002\n3. **reconcile**\uff08\u884c 1010\uff09\uff1a\u628a\u65b0\u5305\u4e0e\u73b0\u6709\u5305\u3001\u5171\u4eab\u5e93\u3001\u6743\u9650\u3001`sharedUserId` \u5bf9\u8d26\uff1b\u51b2\u7a81\u629b `ReconcileFailure`\u3002\n4. **commit**\uff08`commitPackagesLocked`\uff0c\u884c 1925\uff09\uff1a\u5728 `mPm.mLock` \u5185\u66f4\u65b0 `Settings`\u3001`mPackages`\u3001\u7ec4\u4ef6\u89e3\u6790\u5668\u3001\u6743\u9650\u72b6\u6001\uff1b\u8fd9\u662f\u300c\u539f\u5b50\u63d0\u4ea4\u70b9\u300d\u3002\n5. **post-commit**\uff08\u884c 1031\uff09\uff1a\u521b\u5efa/\u79fb\u52a8 `/data/app` \u76ee\u5f55\u3001\u901a\u77e5 `installd`\u3001\u89e6\u53d1 dexopt\u3001\u53d1\u9001\u5e7f\u64ad\uff1b\u8fd9\u4e00\u6b65\u5931\u8d25\u901a\u5e38\u4e0d\u56de\u6eda\u5df2\u63d0\u4ea4\u7684\u5143\u6570\u636e\uff0c\u800c\u662f\u8bb0\u5f55\u9519\u8bef\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 `commitPackagesLocked` \u5fc5\u987b\u5728 `mPm.mLock` \u5185\u6267\u884c\uff1f\n- \u5b89\u88c5\u5931\u8d25\u540e\uff0c`/data/app` \u91cc\u7684\u4e34\u65f6\u76ee\u5f55\u7531\u8c01\u6e05\u7406\uff1f\n\n---\n\n## Stage 4\uff1a\u5931\u8d25\u7801\u3001\u56de\u6eda\u4e0e\u9a8c\u8bc1\n\n**\u6253\u5f00**\uff1a`InstallPackageHelper.java` \u884c **953-958**\uff08`PrepareFailure`\uff09\u3001**1013-1017**\uff08`ReconcileFailure`\uff09\u3001**1032-1045**\uff08`finally` \u4e2d\u7684\u6e05\u7406\uff09\uff1b`PackageInstallerSession.java` \u884c **1700-1704**\uff08\u9519\u8bef\u56de\u8c03\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`INSTALL_FAILED_UPDATE_INCOMPATIBLE`\u3001`INSTALL_FAILED_INVALID_APK`\u3001`INSTALL_FAILED_VERSION_DOWNGRADE` \u5206\u522b\u5728\u54ea\u4e00\u6bb5\u4ea7\u751f\uff1f\u5931\u8d25\u540e\u5982\u4f55\u9a8c\u8bc1\u6ca1\u6709\u6b8b\u7559\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `PrepareFailure` \u4ea7\u751f\u89e3\u6790/\u7b7e\u540d/\u7248\u672c\u7c7b\u9519\u8bef\uff0c\u4f8b\u5982 `INSTALL_FAILED_INVALID_APK`\u3001`INSTALL_FAILED_UPDATE_INCOMPATIBLE`\u3002\n2. `ReconcileFailure` \u4ea7\u751f\u5171\u4eab\u5e93/\u6743\u9650/`sharedUserId` \u51b2\u7a81\u7c7b\u9519\u8bef\u3002\n3. `INSTALL_FAILED_VERSION_DOWNGRADE` \u5728\u7248\u672c\u6bd4\u8f83\u9636\u6bb5\u4ea7\u751f\uff1b`-d` \u53ea\u80fd\u7ed5\u8fc7\u90e8\u5206\u964d\u7ea7\u9650\u5236\uff0c\u4e0d\u80fd\u7ed5\u8fc7\u7b7e\u540d\u4e0d\u5339\u914d\u3002\n4. \u5931\u8d25\u65f6 `installPackagesLI` \u7684 `finally` \u4f1a\u6e05\u7406\u672a\u63d0\u4ea4\u7684 appId/\u4e34\u65f6\u76ee\u5f55\uff1b\u4f1a\u8bdd\u4fa7 `destroy()` \u6e05\u7406 staging\u3002\n5. \u9a8c\u8bc1\uff1a`adb shell pm install -r <apk>`\u3001`adb shell dumpsys package <\u5305\u540d>` \u770b `versionCode`/`codePath`/`installerPackageName`\uff1b`adb logcat -s PackageManager installPackage` \u770b\u9636\u6bb5\u65e5\u5fd7\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u7b7e\u540d\u4e0d\u5339\u914d\u65f6\uff0c\u9519\u8bef\u53d1\u751f\u5728 prepare \u8fd8\u662f reconcile\uff1f\u4e3a\u4ec0\u4e48\uff1f\n- \u4e3a\u4ec0\u4e48\u300c\u5b89\u88c5\u6210\u529f\u4f46\u684c\u9762\u6ca1\u6709\u56fe\u6807\u300d\u901a\u5e38\u4e0d\u662f\u5b89\u88c5\u9636\u6bb5\u7684\u95ee\u9898\uff1f\n\n---\n\n### \u5b89\u88c5\u9519\u8bef\u7801\u901f\u67e5\n\n| \u9519\u8bef\u7801 | \u5e38\u89c1\u9636\u6bb5 | \u5178\u578b\u539f\u56e0 |\n|---|---|---|\n| `INSTALL_FAILED_INVALID_APK` | prepare / parse | APK \u635f\u574f\u3001\u6e05\u5355\u975e\u6cd5\u3001split \u7f3a\u5931 |\n| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | \u7b7e\u540d\u6821\u9a8c | \u65b0\u65e7\u7b7e\u540d\u4e0d\u5339\u914d\u3001sharedUserId \u51b2\u7a81 |\n| `INSTALL_FAILED_VERSION_DOWNGRADE` | prepare | \u7248\u672c\u53f7\u66f4\u4f4e\u4e14\u672a\u5141\u8bb8\u964d\u7ea7 |\n| `INSTALL_FAILED_DUPLICATE_PACKAGE` | scan | \u591a\u5305\u5b89\u88c5\u91cc\u5305\u540d\u91cd\u590d |\n| `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE` | reconcile | sharedUserId \u7b7e\u540d/\u6743\u9650\u51b2\u7a81 |\n| `INSTALL_FAILED_NO_MATCHING_ABIS` | scan | \u8bbe\u5907 ABI \u4e0e APK \u4e0d\u5339\u914d |\n| `INSTALL_FAILED_INSUFFICIENT_STORAGE` | commit / post-commit | \u6570\u636e\u5206\u533a\u4e0d\u8db3 |\n| `INSTALL_FAILED_ABORTED` | session | \u5b89\u88c5\u5668\u4e3b\u52a8\u653e\u5f03/\u4f1a\u8bdd\u88ab\u6e05\u7406 |\n\n**\u5361\u70b9\u6e05\u5355**\uff1a\n\n- `PackageInstallerService` \u4e0d\u8d1f\u8d23\u771f\u6b63\u5b89\u88c5\uff0c\u771f\u6b63\u7684\u5b89\u88c5\u5728 `InstallPackageHelper`\uff1b\u641c `installPackagesLI` \u6bd4\u641c `installPackage` \u66f4\u51c6\u3002\n- `commit` \u53ea\u662f\u5c01\u5b58\u4e0e\u89e6\u53d1\uff0c\u4e0d\u662f\u540c\u6b65\u88c5\u5b8c\uff1b\u8981\u770b `MSG_INSTALL` \u4e4b\u540e\u7684\u56de\u8c03\u3002\n- `scanPackageOnlyLI` \u5728 `ScanPackageUtils.java:117`\uff0c\u4e0d\u5728 `PackageManagerService.java`\u3002\n- `commitPackagesLocked` \u662f\u5143\u6570\u636e\u63d0\u4ea4\u70b9\uff1b`executePostCommitSteps` \u662f\u6587\u4ef6/installd/\u5e7f\u64ad\u7b49\u540e\u5904\u7406\uff0c\u4e24\u8005\u5931\u8d25\u8bed\u4e49\u4e0d\u540c\u3002\n- \u672c\u57fa\u7ebf\u662f MTK \u5b9a\u5236\u5206\u652f\uff0c`InstallPackageHelper` \u91cc\u53ef\u80fd\u6709\u5382\u5546 hook\uff1b\u4ee5\u5b9e\u9645\u6e90\u7801\u4e3a\u51c6\u3002\n\n**\u901a\u5173\u6807\u51c6**\uff1a\n\n- \u80fd\u753b\u51fa\u300ccreateSession \u2192 openSession \u2192 commit \u2192 seal \u2192 streamValidateAndCommit \u2192 installPackagesLI \u4e94\u6bb5\u300d\u7684\u5b8c\u6574\u94fe\u3002\n- \u80fd\u8bf4\u51fa `PrepareFailure`\u3001`ReconcileFailure`\u3001`commit` \u5931\u8d25\u5206\u522b\u5bf9\u5e94\u54ea\u4e9b\u9519\u8bef\u7801\u4e0e\u6e05\u7406\u52a8\u4f5c\u3002\n- \u80fd\u7528 `pm install` + `dumpsys package` + logcat \u590d\u73b0\u5e76\u5b9a\u4f4d\u4e00\u4e2a\u5b89\u88c5\u5931\u8d25\u3002\n\n**\u56de\u5230\u4e13\u9898**\uff1a\u770b [`pkm/02_install/APK\u5b89\u88c5\u6d41\u7a0b.md`](../../02_install/APK\u5b89\u88c5\u6d41\u7a0b.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\u4e0e\u300c3. \u6267\u884c\u6d41\u7a0b\u300d\uff1b\u518d\u8bfb [`pkm/05_settings/Settings\u4e0epackages.xml.md`](../../05_settings/Settings\u4e0epackages.xml.html) \u7406\u89e3\u63d0\u4ea4\u540e\u7684\u6301\u4e45\u5316\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [PKMS \u7248\u672c\u6f14\u8fdb](../../17_version_diff/PKMS\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

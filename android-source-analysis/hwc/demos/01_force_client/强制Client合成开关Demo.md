@@ -1,5 +1,7 @@
 # 强制 Client 合成开关 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 案例一「强制 Client 合成开关」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支；路径均相对 AOSP 根目录。
 > **一句话结论**：全局强制 GPU 合成最安全的落点是 `OutputLayer::isClientCompositionForced`（`OutputLayer.cpp:764-767`）。在此处读属性开关并返回 `true`，可以复用原生去重逻辑、不触碰 HWC 的三段式握手，并且天然支持逐层排除。
@@ -594,3 +596,7 @@ pidof surfaceflinger
 | 同上 | 357 | `writeStateToHWC` 入口 |
 | `frameworks/native/services/surfaceflinger/CompositionEngine/src/Output.cpp` | 793 | `writeCompositionState` |
 | 同上 | 851 | 逐层调用 `writeStateToHWC` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

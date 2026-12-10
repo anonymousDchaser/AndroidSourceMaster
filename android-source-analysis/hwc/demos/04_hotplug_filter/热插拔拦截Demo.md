@@ -1,5 +1,7 @@
 # 热插拔拦截 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 案例四「热插拔拦截」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：拦截点选在 `HWComposer::shouldIgnoreHotplugConnect`（`HWComposer.cpp:885-900`），因为它在 `onHotplugConnect` 内部、**早于** `mPhysicalDisplayIdMap` 写入与 `allocatePhysicalDisplay`。在这里丢弃事件不留任何残留状态；拦在 SF 之后再补救，则要清理句柄映射与 DisplayDeviceState，极易留悬空引用。
@@ -530,3 +532,7 @@ adb shell dumpsys SurfaceFlinger | grep -c "DisplayDevice"
 | 同上 | 372-393 | `setVsyncEnabled`（对照参考） |
 | `frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp` | 3316 | `processDisplayHotplugEventsLocked` |
 | 同上 | 3382-3383 | `Scheduler::onHotplugReceived` |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

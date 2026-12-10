@@ -1,5 +1,7 @@
 # 输入焦点与 InputMonitor（功能⑥）
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A
 > 核心文件：`frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java`、`WindowManagerService.java`、`RootWindowContainer.java`、`frameworks/base/services/core/java/com/android/server/input/InputManagerService.java`
 > 所有行号来自真实 Grep/Read；IMS native / InputDispatcher 内部只描述调用点，并在第 6 章标注边界。
@@ -681,3 +683,7 @@ adb logcat -d | grep -i "Focus request"         # 对应 EventLog 行465
 - **`mPerDisplayFocusEnabled`**（行 269）：本基线支持 per-display focus 开关，影响 focusable 判定。
 - **三种 InputConsumer 并存**：PIP/wallpaper/recents（行 522-524），recents 与 shell transition 关联（注释行 105-111）。
 - **厂商定制**：`InputMonitor.java` 无显著 MTK 标记，但 `WindowManagerService` 侧焦点与输入逻辑可能被整机厂扩展，排查时注意行号漂移。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

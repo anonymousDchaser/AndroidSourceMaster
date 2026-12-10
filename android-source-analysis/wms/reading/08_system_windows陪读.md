@@ -1,5 +1,7 @@
 # 系统窗口、壁纸与窗口策略 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/08_system_windows/系统窗口壁纸与窗口策略.md`](../08_system_windows/系统窗口壁纸与窗口策略.md)（策略接口、权限模型、层级演算在专题里；本文给读码路线与核对脚本）
 > **前置知识**：知道 `WindowManager.LayoutParams.type` 决定窗口类别；知道 `WindowToken` 是「同一应用/同一类窗口的令牌」；了解 `PhoneWindowManager` 是 `WindowManagerPolicy` 的手机实现。不需要读过 DisplayPolicy。
 > **预计时长**：3 小时（Stage 1-2 各 30 分钟，Stage 3-4 各 40 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
@@ -198,3 +200,7 @@ adb shell dumpsys SurfaceFlinger --list | grep -iE "StatusBar|NavigationBar|Wall
 - 第 4 章 Q1/Q3/Q4/Q6/Q7——重点检验 type 区间、权限、层乘数、壁纸 token、壁纸可见性。
 - 第 6 章「边界说明」——确认 policy 与 WMS 的职责分界。
 - 第 8.3 节「版本差异」——对照本基线 NotificationShade 与冻结层。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

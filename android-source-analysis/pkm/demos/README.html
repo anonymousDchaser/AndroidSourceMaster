@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PKMS 实战 Demo 库（可照抄落地） — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../README.html">总目录</a> <span class="sep">›</span> <a href="../README.html">PKMS</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# PKMS \u5b9e\u6218 Demo \u5e93\uff08\u53ef\u7167\u6284\u843d\u5730\uff09\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../README.html) \u00b7 [PKMS](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> \u672c\u76ee\u5f55\u662f `pkm/` \u4f53\u7cfb\u7684**\u53ef\u6267\u884c\u914d\u5957**\uff1a10 \u7bc7\u5b89\u88c5\u3001\u9884\u7f6e\u3001\u6743\u9650\u3001Intent\u3001\u66f4\u65b0\u3001\u591a\u7528\u6237\u3001dexopt\u3001\u76d1\u63a7 Demo\u3002\u6bcf\u7bc7\u56fa\u5b9a 10 \u7ae0\u2014\u2014\u573a\u666f\u4e0e\u9700\u6c42\u3001AOSP \u539f\u751f\u5b9e\u73b0\u5168\u666f\u3001\u539f\u751f\u80fd\u529b\u8fb9\u754c\u3001\u65b9\u6848\u9009\u578b\u3001\u5b8c\u6574\u5b9e\u73b0\u3001\u96c6\u6210\u7f16\u8bd1\u3001\u9a8c\u8bc1\u65b9\u6cd5\u3001\u6392\u9519\u8868\u3001\u98ce\u9669\u56de\u9000\u3001\u5ef6\u4f38\u95ee\u7b54\u3002\n>\n> \u6e90\u7801\u57fa\u7ebf\uff1aAndroid 13 / TP1A\uff08MTK \u5b9a\u5236\u5206\u652f\uff09\u3002\u5e73\u53f0\u5b9a\u5236\u7edf\u4e00\u79f0\u300cC \u5e73\u53f0\u5b9a\u5236\u300d\u3002\n> \u8054\u7cfb\u90ae\u7bb1\uff1a`lzxDchaser@126.com`\u3002\n\n## \u4e00\u3001Demo \u6e05\u5355\n\n| # | Demo | \u6838\u5fc3\u843d\u70b9 | \u6280\u672f\u8def\u7ebf | \u98ce\u9669 | \u5165\u53e3 |\n|---|---|---|---|---|---|\n| 01 | \u9759\u9ed8\u5b89\u88c5\u7cfb\u7edf App | `PackageInstallerService.createSession` / `pm install` | root/\u7cfb\u7edf\u7b7e\u540d | \u4e2d | [\u9759\u9ed8\u5b89\u88c5\u7cfb\u7edfAppDemo](01_silent_install/\u9759\u9ed8\u5b89\u88c5\u7cfb\u7edfAppDemo.html) |\n| 02 | \u5f00\u673a\u9884\u7f6e\u5e94\u7528 | `PRODUCT_PACKAGES` / `InitAppsHelper` | \u5206\u533a + priv-app | \u4e2d | [\u5f00\u673a\u9884\u7f6e\u5e94\u7528Demo](02_preinstall/\u5f00\u673a\u9884\u7f6e\u5e94\u7528Demo.html) |\n| 03 | packages.xml \u635f\u574f\u6062\u590d | `Settings.readLPw` / backup | \u5907\u4efd + \u6062\u590d | **\u9ad8** | [packages.xml\u635f\u574f\u6062\u590dDemo](03_settings_recovery/packages.xml\u635f\u574f\u6062\u590dDemo.html) |\n| 04 | \u81ea\u5b9a\u4e49\u7b7e\u540d\u6743\u9650 | `PermissionManagerServiceImpl` | signature \u6743\u9650 | \u4e2d | [\u81ea\u5b9a\u4e49\u7b7e\u540d\u6743\u9650Demo](04_custom_permission/\u81ea\u5b9a\u4e49\u7b7e\u540d\u6743\u9650Demo.html) |\n| 05 | Intent \u4f18\u5148\u7ea7\u4e0e\u7ec4\u4ef6\u8fc7\u6ee4 | `ComputerEngine` / `IntentResolver` | priority/exported | \u4f4e | [Intent\u4f18\u5148\u7ea7\u4e0e\u7ec4\u4ef6\u8fc7\u6ee4Demo](05_intent_priority/Intent\u4f18\u5148\u7ea7\u4e0e\u7ec4\u4ef6\u8fc7\u6ee4Demo.html) |\n| 06 | \u5e94\u7528\u66f4\u65b0\u4e0e\u964d\u7ea7 | `InstallPackageHelper` / `-d` | \u7b7e\u540d + versionCode | \u4e2d | [\u5e94\u7528\u66f4\u65b0\u4e0e\u964d\u7ea7Demo](06_update_downgrade/\u5e94\u7528\u66f4\u65b0\u4e0e\u964d\u7ea7Demo.html) |\n| 07 | \u591a\u7528\u6237\u5b89\u88c5\u5378\u8f7d | `PackageUserState` / `--user` | UserManager | \u4e2d | [\u591a\u7528\u6237\u5b89\u88c5\u5378\u8f7dDemo](07_multiuser/\u591a\u7528\u6237\u5b89\u88c5\u5378\u8f7dDemo.html) |\n| 08 | dexopt \u89e6\u53d1\u4e0e\u9a8c\u8bc1 | `DexOptHelper` / `Installer.dexopt` | compile \u8fc7\u6ee4\u5668 | \u4e2d | [dexopt\u89e6\u53d1\u4e0e\u9a8c\u8bc1Demo](08_dexopt/dexopt\u89e6\u53d1\u4e0e\u9a8c\u8bc1Demo.html) |\n| 09 | \u5f00\u673a\u626b\u63cf\u8017\u65f6\u4f18\u5316 | `InitAppsHelper.scanDirTracedLI` | \u65e5\u5fd7 + perfetto | \u4e2d | [\u5f00\u673a\u626b\u63cf\u8017\u65f6\u4f18\u5316Demo](09_scan_perf/\u5f00\u673a\u626b\u63cf\u8017\u65f6\u4f18\u5316Demo.html) |\n| 10 | PKMS \u76d1\u63a7\u4e0e dumpsys | `dumpsys package` | \u73b0\u573a\u6392\u969c | \u4f4e | [PKMS\u76d1\u63a7\u4e0edumpsys\u5b9e\u6218Demo](10_monitor/PKMS\u76d1\u63a7\u4e0edumpsys\u5b9e\u6218Demo.html) |\n\n> **\u98ce\u9669\u6392\u5e8f\u4f7f\u7528\u5efa\u8bae**\uff1a05\u300110 \u53ef\u4ee5\u76f4\u63a5\u7167\u6284\uff1b01\u300102\u300104\u300106\u300107\u300108\u300109 \u9700\u7ed3\u5408\u4ea7\u54c1\u5f62\u6001\u4e0e\u6743\u9650\u6a21\u578b\u8c03\u6574\uff1b03 \u6d89\u53ca packages.xml\uff0c\u5fc5\u987b\u5148\u5728\u53f0\u67b6\u5907\u4efd\u5e76\u51c6\u5907\u6551\u7816\u65b9\u6848\u3002\n\n## \u4e8c\u3001\u5341\u4e2a Demo \u7684\u5171\u540c\u7ed3\u6784\n\n\u6bcf\u7bc7\u90fd\u56de\u7b54\u4e03\u4e2a\u95ee\u9898\uff1a\n\n1. **\u573a\u666f\u4e0e\u9700\u6c42**\uff1a\u5b9a\u5236/\u6392\u969c\u76ee\u6807\u3001\u5931\u8d25\u540e\u679c\u3002\n2. **\u539f\u751f\u600e\u4e48\u505a**\uff1a\u5b8c\u6574\u8c03\u7528\u94fe\u4e0e\u65f6\u5e8f\u56fe\u3002\n3. **\u539f\u751f\u8fb9\u754c**\uff1a\u54ea\u4e9b\u80fd\u6539\u3001\u54ea\u4e9b\u4e0d\u80fd\u6539\u3001\u4e3a\u4ec0\u4e48\u3002\n4. **\u65b9\u6848\u9009\u578b**\uff1a\u81f3\u5c11\u4e24\u4e2a\u65b9\u6848\u5bf9\u6bd4\uff0c\u542b\u88ab\u5426\u51b3\u65b9\u6848\u7f3a\u9677\u3002\n5. **\u5b8c\u6574\u5b9e\u73b0**\uff1a\u811a\u672c/Java/\u914d\u7f6e\u53ef\u76f4\u63a5\u7167\u6284\u3002\n6. **\u600e\u4e48\u9a8c\u8bc1**\uff1a`adb`/`pm`/`dumpsys` \u547d\u4ee4 + \u9884\u671f\u73b0\u8c61\u3002\n7. **\u600e\u4e48\u56de\u9000**\uff1a\u5907\u4efd\u3001\u5f00\u5173\u3001\u6062\u590d\u6b65\u9aa4\u3002\n\n## \u4e09\u3001\u73af\u5883\u51c6\u5907\n\n```bash\nadb root\nadb remount\n# \u5b89\u88c5\nadb install -r -d <apk>\n# \u5305\u4fe1\u606f\nadb shell dumpsys package <\u5305\u540d>\nadb shell pm path <\u5305\u540d>\n# \u53cd\u7f16\u8bd1/\u770b\u6e05\u5355\uff08\u4e3b\u673a\u4fa7\uff09\naapt dump badging <apk>\n```\n\n**\u7cfb\u7edf\u7b7e\u540d**\uff1a\u9759\u9ed8\u5b89\u88c5/\u9884\u7f6e\u5e94\u7528\u9700\u8981\u5e73\u53f0\u7b7e\u540d\u6216 root\uff1b\u666e\u901a App \u53ea\u80fd\u8d70\u7528\u6237\u786e\u8ba4\u5b89\u88c5\u3002\n\n## \u56db\u3001\u9a8c\u8bc1\u547d\u4ee4\u901f\u67e5\n\n```bash\nadb shell pm list packages -f\nadb shell dumpsys package packages | head -100\nadb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER\nadb shell cmd package compile -m speed -f <\u5305\u540d>\nadb logcat -s PackageManager PackageManagerService InstallPackageHelper\n```\n\n## \u4e94\u3001\u6309\u95ee\u9898\u7c7b\u578b\u7d22\u5f15\n\n| \u4f60\u9047\u5230\u7684\u95ee\u9898 | \u5148\u770b |\n|---|---|\n| \u88c5\u4e0d\u4e0a / \u5931\u8d25\u7801\u770b\u4e0d\u61c2 | 01\u300106 |\n| \u9884\u7f6e\u5e94\u7528\u4e0d\u751f\u6548 | 02 |\n| \u5f00\u673a\u5361\u4f4f / packages.xml \u5f02\u5e38 | 03\u300109 |\n| \u6743\u9650\u6388\u4e88\u5931\u8d25 | 04 |\n| \u7ec4\u4ef6\u627e\u4e0d\u5230 / \u4f18\u5148\u7ea7\u4e0d\u5bf9 | 05 |\n| \u8986\u76d6\u5b89\u88c5\u5931\u8d25 / \u4e0d\u80fd\u964d\u7ea7 | 06 |\n| \u591a\u7528\u6237\u4e0b App \u4e0d\u89c1\u4e86 | 07 |\n| \u9996\u6b21\u542f\u52a8\u6162 / dexopt | 08\u300109 |\n| \u73b0\u573a\u6392\u969c | 10 |\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

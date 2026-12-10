@@ -1,5 +1,7 @@
 # Demo 09：安全显示与防截屏（DRM / Secure Layer / 受保护合成）
 
+> 导航：[总目录](../../../README.md) · [SurfaceFlinger](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应：`sf/07` 案例 7「安全显示（DRM / Secure layer / 防截屏）」
 > 落地方式：WMS 策略注入（Java 补丁）+ SF 采集审计（C++ 补丁）+ 应用侧 API
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 平台分支）
@@ -797,3 +799,7 @@ adb reboot
 ---
 
 > **与其它文档的衔接**：图层属性如何传到 SF 见 `sf/02` 全链路；多屏与 VirtualDisplay 合成见 `demos/04`；DRM 编解码链路见 `sf/07` 案例 7 的边界说明。本文只负责"安全标志如何生效"这一段。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

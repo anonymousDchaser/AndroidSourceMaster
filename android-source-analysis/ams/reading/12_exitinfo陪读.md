@@ -1,5 +1,7 @@
 # 应用退出追踪 AppExitInfo · 源码陪读
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ams/12_exitinfo/应用退出追踪AppExitInfo.md`](../12_exitinfo/应用退出追踪AppExitInfo.md)（原理、Top10 面试题、模块关系看专题；本文只负责读码路线与提问脚本）
 > **前置知识**：知道 `ProcessRecord` 代表一个应用进程；知道 `ApplicationExitInfo` 是应用可查询的退出记录载体；知道 `Handler` 可以把工作切到后台线程。
 > **预计时长**：约 90–120 分钟（5 个 Stage；Stage 2、Stage 3 是全链路核心）。
@@ -155,3 +157,7 @@
 - 回看时序图：专题 `## 3. 执行流程`（3.1 死亡到落盘）
 - 回看面试答案：专题 `## 4. 大厂面试题 Top 10`（Q1/Q2/Q5/Q10）
 - 回看跨模块衔接：专题 `## 7. 模块关系图与关联模块业务`（7.3 逐模块业务说明）
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

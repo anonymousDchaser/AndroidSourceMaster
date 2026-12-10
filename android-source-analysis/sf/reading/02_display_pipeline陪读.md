@@ -1,5 +1,7 @@
 # 一帧显示的完整旅程 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[一帧显示的完整旅程](../02_display_pipeline/一帧显示的完整旅程.md)
 > 前置知识：已读完 `01_overview陪读.md`，知道「数据链路 vs 控制链路」；了解 Binder 与 native 方法的基本形态。
 > 预计时长：70–90 分钟（五个阶段各一次「打开源码 → 对答案 → 自测」）。
@@ -168,3 +170,7 @@ adb shell atrace gfx view sched freq idle --time=5
 - 2.5 HWC 上屏 → Stage 5
 - 5 新手阅读指引第 1–4 步 → Stage 0、Stage 2、Stage 4、Stage 6
 - 6 边界说明 / 7 模块关系图 → Stage 5 与卡点清单第 3、5 条
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

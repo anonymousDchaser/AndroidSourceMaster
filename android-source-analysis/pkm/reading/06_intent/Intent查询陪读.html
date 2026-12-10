@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>组件查询与 Intent 解析 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">PKMS</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# \u7ec4\u4ef6\u67e5\u8be2\u4e0e Intent \u89e3\u6790 \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [PKMS](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`pkm/07_intent/\u7ec4\u4ef6\u67e5\u8be2\u4e0eIntent\u89e3\u6790.md`](../../07_intent/\u7ec4\u4ef6\u67e5\u8be2\u4e0eIntent\u89e3\u6790.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u77e5\u9053 `Intent`\u3001`IntentFilter`\u3001`ResolveInfo`\uff1b\u7406\u89e3 `exported`\u3001`priority`\u3001`category`\uff1b\u7528\u8fc7 `adb shell cmd package resolve-activity`\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2 \u5c0f\u65f6\uff08Stage 1 \u7ea6 25 \u5206\u949f\uff0cStage 2 \u7ea6 45 \u5206\u949f\uff0cStage 3 \u7ea6 30 \u5206\u949f\uff0cStage 4 \u7ea6 20 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u884c\u53f7\u5747\u5b9e\u6d4b\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u4f4d\u7f6e | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| `ComputerEngine` | `.../pm/ComputerEngine.java` | 182 |\n| `queryIntentActivitiesInternal` | \u540c\u4e0a | 513 |\n| `queryIntentServicesInternal` | \u540c\u4e0a | 641 |\n| `queryIntentActivitiesInternalBody` | \u540c\u4e0a | 746 |\n| `IntentResolver` | `frameworks/base/services/core/java/com/android/server/IntentResolver.java` | 53 |\n| `buildResolveList` | \u540c\u4e0a | 440 |\n| `queryIntent` | \u540c\u4e0a | 453 |\n| `filterResults` / `sortResults` | \u540c\u4e0a | 543 / 544 |\n| `AppsFilterBase.shouldFilterApplication` | `.../pm/AppsFilterBase.java` | 313 |\n\n```mermaid\ngraph TD\n    Q[\"queryIntentActivitiesInternal \u884c513\"]\n    BODY[\"queryIntentActivitiesInternalBody \u884c746\"]\n    CR[\"ComponentResolver.queryActivities\"]\n    IR[\"IntentResolver.queryIntent \u884c453\"]\n    BRL[\"buildResolveList \u884c440\"]\n    FIL[\"filterResults \u4e0e sortResults \u884c543-544\"]\n    AF[\"AppsFilter \u884c313\"]\n    Q --> BODY --> CR --> IR --> BRL --> FIL\n    FIL --> AF\n```\n\n**\u770b\u56fe\u8981\u70b9**\uff1a\u67e5\u8be2\u4e0d\u662f\u7ebf\u6027\u626b\u6240\u6709\u7ec4\u4ef6\uff0c\u800c\u662f\u5148\u7528 `IntentResolver` \u7684\u7d22\u5f15\u505a\u300c\u7c7b\u578b/action/scheme \u5207\u7247\u300d\uff0c\u518d\u9010\u6761 `buildResolveList` \u5339\u914d\uff0c\u6700\u540e\u8fc7\u6ee4\u4e0e\u6392\u5e8f\u3002\n\n---\n\n## Stage 1\uff1a`ComputerEngine` \u7684\u4e24\u4e2a\u5165\u53e3\n\n**\u6253\u5f00**\uff1a`ComputerEngine.java` \u884c **182**\uff08\u7c7b\uff09\u3001**513**\uff08`queryIntentActivitiesInternal`\uff09\u3001**641**\uff08`queryIntentServicesInternal`\uff09\u3001**746**\uff08`queryIntentActivitiesInternalBody`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`queryIntentActivitiesInternal` \u4e3a\u4ec0\u4e48\u6709\u591a\u4e2a\u91cd\u8f7d\uff1f\u5e26 `pkgName` \u4e0e\u4e0d\u5e26 `pkgName` \u7684\u5206\u652f\u6709\u4ec0\u4e48\u533a\u522b\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `ComputerEngine`\uff08\u884c 182\uff09\u662f PKMS \u7684\u300c\u53ea\u8bfb\u67e5\u8be2\u5f15\u64ce\u300d\uff0c\u57fa\u4e8e `PackageDataSnapshot` \u505a\u4e00\u81f4\u6027\u67e5\u8be2\uff0c\u4e0d\u76f4\u63a5\u6539\u72b6\u6001\u3002\n2. `queryIntentActivitiesInternal`\uff08\u884c 513\uff09\u662f Activity \u67e5\u8be2\u5165\u53e3\uff0c\u6700\u7ec8\u8c03\u5230 `queryIntentActivitiesInternalBody`\uff08\u884c 746\uff09\u3002\n3. `queryIntentServicesInternal`\uff08\u884c 641\uff09\u662f Service \u67e5\u8be2\u5165\u53e3\uff0c\u7ed3\u6784\u7c7b\u4f3c\u3002\n4. `queryIntentActivitiesInternalBody` \u5728 `pkgName == null` \u65f6\u8d70\u5168\u5c40\u67e5\u8be2\uff08\u884c 754\uff09\uff0c\u5426\u5219\u53ea\u67e5\u6307\u5b9a\u5305\uff08\u884c 827-830\uff09\uff1b\u540e\u8005\u5e38\u7528\u4e8e\u300c\u8fd9\u4e2a\u5305\u6709\u6ca1\u6709\u8fd9\u4e2a\u7ec4\u4ef6\u300d\u3002\n5. \u5168\u5c40\u67e5\u8be2\u8fd8\u4f1a\u5904\u7406\u8de8\u7528\u6237/\u8de8 profile \u7684 Intent\uff08\u884c 755-826\uff09\u3001Instant App\uff08\u884c 773\uff09\u3001Web URI \u7684 domain preferred\uff08\u884c 780-818\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48\u67e5\u8be2\u8981\u57fa\u4e8e `PackageDataSnapshot`\uff0c\u800c\u4e0d\u662f\u76f4\u63a5\u8bfb `mPackages`\uff1f\n- `resolveForStart` \u4e0e\u666e\u901a\u67e5\u8be2\u6709\u4ec0\u4e48\u533a\u522b\uff1f\n\n---\n\n## Stage 2\uff1a`IntentResolver` \u7684\u7d22\u5f15\u4e0e\u5207\u7247\n\n**\u6253\u5f00**\uff1a`IntentResolver.java` \u884c **53**\uff08\u7c7b\uff09\u3001**453-545**\uff08`queryIntent`\uff09\u3001**440**\uff08`buildResolveList`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`queryIntent` \u91cc\u7684 `firstTypeCut`\u3001`secondTypeCut`\u3001`thirdTypeCut`\u3001`schemeCut` \u5206\u522b\u662f\u4ec0\u4e48\uff1f\u4e3a\u4ec0\u4e48 MIME \u7c7b\u578b\u8981\u5206\u300c\u7cbe\u786e/\u901a\u914d/`*/*`\u300d\u4e09\u6863\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `IntentResolver`\uff08\u884c 53\uff09\u4e3a\u6bcf\u79cd filter \u5efa\u7d22\u5f15\uff1a`mTypeToFilter`\u3001`mWildTypeToFilter`\u3001`mBaseTypeToFilter`\u3001`mSchemeToFilter`\u3001`mActionToFilter`\u3001`mTypedActionToFilter`\u3002\n2. `queryIntent`\uff08\u884c 453\uff09\u5148\u6309 `resolvedType` \u5207\u7247\uff1a\u7cbe\u786e\u7c7b\u578b\uff08\u884c 482\uff09\u3001\u901a\u914d\u5b50\u7c7b\u578b\uff08\u884c 484\uff09\u3001\u57fa\u7840\u7c7b\u578b\uff08\u884c 489\uff09\u3001`*/*`\uff08\u884c 497\uff09\u3002\n3. \u6709 scheme \u65f6\u53d6 `mSchemeToFilter`\uff08\u884c 513\uff09\uff1b\u6ca1\u6709 MIME/scheme \u4f46\u6709 action \u65f6\u53d6 `mActionToFilter`\uff08\u884c 521\uff09\u3002\n4. \u6bcf\u4e2a\u5207\u7247\u8c03 `buildResolveList`\uff08\u884c 440\uff09\u9010\u6761\u5339\u914d action\u3001category\u3001data\uff08scheme/authority/path\uff09\u3001type\u3002\n5. \u6700\u540e `filterResults`\uff08\u884c 543\uff09\u505a\u53ef\u89c1\u6027/\u6743\u9650\u8fc7\u6ee4\uff0c`sortResults`\uff08\u884c 544\uff09\u6309 priority\u3001preferred\u3001direct boot \u7b49\u6392\u5e8f\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 `*/*` \u7c7b\u578b\u8981\u5355\u72ec\u8d70 `mTypedActionToFilter`\uff1f\n- `category` \u4e0d\u5339\u914d\u65f6\uff0cfilter \u4f1a\u88ab\u76f4\u63a5\u6dd8\u6c70\u5417\uff1f\n\n---\n\n## Stage 3\uff1a\u53ef\u89c1\u6027\u3001\u8de8 profile \u4e0e\u4f18\u5148\u7ea7\n\n**\u6253\u5f00**\uff1a`ComputerEngine.java` \u884c **746-830**\uff1b`AppsFilterBase.java` \u884c **313**\uff08`shouldFilterApplication`\uff09\uff1b`IntentResolver.java` \u884c **543-544**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u4e3a\u4ec0\u4e48\u540c\u4e00\u4e2a Intent\uff0c\u4e0d\u540c App \u67e5\u5230\u7684\u7ed3\u679c\u53ef\u80fd\u4e0d\u540c\uff1f`exported=false` \u7684\u7ec4\u4ef6\u4f1a\u4e0d\u4f1a\u51fa\u73b0\u5728\u7ed3\u679c\u91cc\uff1f\u8de8 profile \u7684\u7ed3\u679c\u600e\u4e48\u6392\u5e8f\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `AppsFilterBase.shouldFilterApplication`\uff08\u884c 313\uff09\u6309 callingUid \u5224\u65ad\u300c\u8c03\u7528\u8005\u80fd\u5426\u770b\u89c1\u76ee\u6807\u5305\u300d\uff1b\u88ab\u8fc7\u6ee4\u7684\u5305\u4e0d\u4f1a\u51fa\u73b0\u5728\u7ed3\u679c\u91cc\u3002\n2. `exported=false` \u7684\u7ec4\u4ef6\u9ed8\u8ba4\u4e0d\u53c2\u4e0e\u8de8\u5305\u89e3\u6790\uff1b\u540c\u5305/\u540c uid \u67e5\u8be2\u624d\u53ef\u80fd\u770b\u5230\u3002\n3. \u8de8 profile \u67e5\u8be2\u7531 `getMatchingCrossProfileIntentFilters`\uff08\u884c 755\uff09\u4e0e `queryCrossProfileIntents`\uff08\u884c 777\uff09\u5904\u7406\uff1bWeb URI \u8fd8\u8981\u8d70 domain preferred\uff08\u884c 780-818\uff09\u3002\n4. \u6392\u5e8f\u5728 `sortResults`\uff08\u884c 544\uff09\uff1apriority \u9ad8\u8005\u4f18\u5148\uff1b\u540c priority \u65f6\u6309 preferred activity\u3001direct boot\u3001\u7cfb\u7edf\u5e94\u7528\u7b49\u89c4\u5219\u3002\n5. `defaultOnly=true` \u53ea\u8fd4\u56de\u9ed8\u8ba4\u5904\u7406\u8005\uff1b`MATCH_DEFAULT_ONLY` \u4e0e `CATEGORY_DEFAULT` \u914d\u5408\u4f7f\u7528\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e24\u4e2a App \u90fd\u58f0\u660e\u540c\u4e00\u4e2a action\uff0cpriority \u76f8\u540c\uff0c\u70b9\u5f00\u94fe\u63a5\u65f6\u8c01\u88ab\u9009\u4e2d\uff1f\n- \u4e3a\u4ec0\u4e48 `queryIntentActivities` \u67e5\u4e0d\u5230\u67d0\u4e2a `exported=true` \u7684\u7ec4\u4ef6\uff1f\n\n---\n\n## Stage 4\uff1a\u8c03\u8bd5\u4e0e\u9a8c\u8bc1\n\n**\u6253\u5f00**\uff1a`ComputerEngine.java` \u884c **513 / 641 / 746**\uff1b`PackageManagerShellCommand` \u7684 `runResolveActivity` \u884c **1264**\u3001`runQueryIntentActivities` \u884c **1287**\u3001`runQueryIntentServices` \u884c **1321**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`cmd package resolve-activity` \u4e0e `dumpsys package` \u5206\u522b\u80fd\u8bc1\u660e\u4ec0\u4e48\uff1f\u5982\u4f55\u770b\u67d0\u4e2a Intent \u7684\u5019\u9009\u5217\u8868\u4e0e\u6700\u7ec8\u9009\u62e9\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `adb shell cmd package resolve-activity --brief -a <action> -c <category> -d <uri>` \u8d70 PKMS \u67e5\u8be2\uff0c\u8f93\u51fa\u6700\u7ec8 ResolveInfo\u3002\n2. `adb shell cmd package query-activities -a <action>`\uff08\u82e5\u57fa\u7ebf\u652f\u6301\uff09\u5217\u51fa\u6240\u6709\u5019\u9009\uff1b\u4e0d\u652f\u6301\u65f6\u7528 `dumpsys package` \u770b\u5404\u5305\u7684 `intent-filter`\u3002\n3. `dumpsys package <\u5305\u540d>` \u7684 `Activity Resolver Table` / `Service Resolver Table` \u6bb5\u80fd\u770b\u5230 filter \u6ce8\u518c\u60c5\u51b5\u3002\n4. `adb shell dumpsys activity intents`\uff08AMS \u4fa7\uff09\u80fd\u770b\u5230\u5df2\u6ce8\u518c\u7684 Intent \u4e0e preferred\u3002\n5. \u590d\u73b0\u300c\u70b9\u4e86\u6ca1\u53cd\u5e94\u300d\uff1a\u5148\u786e\u8ba4 action/category/data \u662f\u5426\u5b8c\u5168\u5339\u914d\uff0c\u518d\u770b exported\u3001permission\u3001direct boot\u3001user\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- `resolve-activity` \u8fd4\u56de `No activity found`\uff0c\u4f46 `dumpsys package` \u91cc\u6709 filter\uff0c\u53ef\u80fd\u662f\u4ec0\u4e48\u539f\u56e0\uff1f\n- \u4e3a\u4ec0\u4e48 `CATEGORY_LAUNCHER` \u7684\u67e5\u8be2\u7ed3\u679c\u4e0e `CATEGORY_DEFAULT` \u4e0d\u540c\uff1f\n\n---\n\n### Intent \u5339\u914d\u8981\u7d20\u901f\u67e5\n\n| \u8981\u7d20 | \u4f5c\u7528 | \u4e0d\u5339\u914d\u7684\u540e\u679c |\n|---|---|---|\n| action | \u610f\u56fe\u52a8\u4f5c | filter \u76f4\u63a5\u6dd8\u6c70 |\n| category | \u9644\u52a0\u5206\u7c7b | \u7f3a\u5c11\u5fc5\u9700 category \u65f6\u6dd8\u6c70 |\n| data scheme | URI \u534f\u8bae | scheme \u4e0d\u5339\u914d\u6dd8\u6c70 |\n| data authority/path | URI \u4e3b\u673a\u4e0e\u8def\u5f84 | \u7cbe\u786e\u5339\u914d\u5931\u8d25\u6dd8\u6c70 |\n| MIME type | \u6570\u636e\u7c7b\u578b | \u7c7b\u578b/\u901a\u914d\u4e0d\u5339\u914d\u6dd8\u6c70 |\n| exported | \u662f\u5426\u5141\u8bb8\u8de8\u5305 | \u8de8\u5305\u67e5\u8be2\u4e0d\u53ef\u89c1 |\n| permission | \u8c03\u7528\u65b9\u6743\u9650 | \u65e0\u6743\u9650\u65f6\u4e0d\u53ef\u89c1/\u62d2\u7edd |\n| priority | \u6392\u5e8f\u6743\u91cd | \u5f71\u54cd\u6700\u7ec8\u9009\u62e9\uff0c\u4e0d\u5f71\u54cd\u5339\u914d |\n\n**\u5361\u70b9\u6e05\u5355**\uff1a\n\n- \u67e5\u8be2\u5165\u53e3\u662f `ComputerEngine`\uff0c\u4e0d\u662f `PackageManagerService`\uff1b\u641c `queryIntentActivitiesInternal` \u66f4\u51c6\u3002\n- `IntentResolver` \u5728 `frameworks/base/services/core/java/com/android/server/IntentResolver.java`\uff0c\u4e0d\u5728 `pm/` \u76ee\u5f55\u3002\n- `buildResolveList` \u53ea\u505a\u5339\u914d\uff0c\u4e0d\u505a\u6700\u7ec8\u6392\u5e8f\uff1b\u6392\u5e8f\u5728 `sortResults`\u3002\n- `AppsFilter` \u4f1a\u6309 callingUid \u9690\u85cf\u5305\uff0c\u5bfc\u81f4\u300c\u540c\u4e00 Intent \u4e0d\u540c App \u7ed3\u679c\u4e0d\u540c\u300d\u3002\n- \u672c\u57fa\u7ebf\u662f MTK \u5b9a\u5236\u5206\u652f\uff0c\u53ef\u80fd\u6709\u5382\u5546 Intent \u91cd\u5b9a\u5411\uff1b\u4ee5\u5b9e\u9645\u6e90\u7801\u4e3a\u51c6\u3002\n\n### \u5ef6\u4f38\u9605\u8bfb\n\n- \u5148\u8bfb\u4e13\u9898\u6b63\u6587\u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\uff0c\u518d\u56de\u6765\u770b\u672c\u966a\u8bfb\u7684 Stage \u7b54\u6848\u3002\n- \u5bf9\u7167 `pkm/_anchors.md` \u7684\u951a\u70b9\u8868\uff0c\u81ea\u5df1\u7528 `grep -n` \u590d\u6838\u4e00\u904d\u5173\u952e\u884c\u53f7\u3002\n- \u52a8\u624b\u6539\u4e00\u4e2a\u53ea\u8bfb\u67e5\u8be2/\u65e5\u5fd7\uff0c\u4e0d\u8981\u76f4\u63a5\u6539\u6301\u4e45\u5316\u903b\u8f91\u3002\n\n**\u901a\u5173\u6807\u51c6**\uff1a\n\n- \u80fd\u753b\u51fa `ComputerEngine \u2192 IntentResolver \u2192 buildResolveList \u2192 filterResults/sortResults` \u7684\u67e5\u8be2\u94fe\u3002\n- \u80fd\u89e3\u91ca MIME \u7c7b\u578b\u4e09\u6863\u5207\u7247\u3001scheme/action \u5207\u7247\u7684\u4f5c\u7528\u3002\n- \u80fd\u7528 `cmd package resolve-activity` \u4e0e `dumpsys package` \u590d\u73b0\u5e76\u5b9a\u4f4d\u4e00\u4e2a Intent \u89e3\u6790\u95ee\u9898\u3002\n\n**\u56de\u5230\u4e13\u9898**\uff1a\u770b [`pkm/07_intent/\u7ec4\u4ef6\u67e5\u8be2\u4e0eIntent\u89e3\u6790.md`](../../07_intent/\u7ec4\u4ef6\u67e5\u8be2\u4e0eIntent\u89e3\u6790.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\uff1b\u518d\u8bfb [`pkm/reading/03_scan_parse/\u626b\u63cf\u4e0e\u89e3\u6790\u966a\u8bfb.md`](../03_scan_parse/\u626b\u63cf\u4e0e\u89e3\u6790\u966a\u8bfb.html) \u7406\u89e3\u7ec4\u4ef6\u662f\u5728\u626b\u63cf\u9636\u6bb5\u5982\u4f55\u8fdb\u5165\u7d22\u5f15\u7684\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [PKMS \u7248\u672c\u6f14\u8fdb](../../17_version_diff/PKMS\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

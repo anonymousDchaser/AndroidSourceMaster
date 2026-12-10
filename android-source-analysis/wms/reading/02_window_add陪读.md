@@ -1,5 +1,7 @@
 # 窗口添加与跨进程会话 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/02_window_add/窗口添加与跨进程会话.md`](../02_window_add/窗口添加与跨进程会话.md)（链路原理、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：写过 `WindowManager.LayoutParams`；知道 `IWindowSession` 是 AIDL 接口、`Session` 是它的服务端实现；理解 Binder 的 `out` 参数是「客户端预分配、服务端填充、回程拷贝」；知道 `ViewRootImpl` 是 View 树与 WMS 的桥。
 > **预计时长**：3 小时（Stage 1 约 30 分钟，Stage 2-4 各 40 分钟，Stage 5 约 30 分钟，Stage 6 约 20 分钟）。
@@ -208,3 +210,7 @@ adb shell settings get system WINDOW_SWITCH_INFO     # 本基线厂商埋点（�
 - 第 4 章 Q1/Q4/Q5/Q6/Q7——检验能否说出错误码与行号。
 - 第 6 章「边界说明」——确认 Binder、IMS、SF 的职责边界。
 - 第 8 章 8.3「版本差异」——对照本文卡点 2/5/6。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

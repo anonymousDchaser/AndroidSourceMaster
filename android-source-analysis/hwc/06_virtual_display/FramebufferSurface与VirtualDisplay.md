@@ -1,5 +1,7 @@
 # FramebufferSurface 与 VirtualDisplay（功能 06）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与 `sed -n | nl -ba` 取得，用户指定的 5 条查证命令已复核。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\FramebufferSurface.cpp`。
 > 核心文件：`DisplayHardware/FramebufferSurface.h/.cpp`、`VirtualDisplaySurface.h/.cpp`、`CompositionEngine/include/compositionengine/DisplaySurface.h`、`CompositionEngine/src/RenderSurface.cpp`、`DisplayHardware/HWComposer.cpp`、`DisplayHardware/HWC2.cpp`、`SurfaceFlinger.cpp`、`CompositionEngine/src/CompositionEngine.cpp`、`CompositionEngine/src/Output.cpp`。
@@ -596,3 +598,7 @@ adb shell logcat -d | grep -iE "error latching next FramebufferSurface buffer|er
 ### 8.5 给新手的鼓励
 
 这一篇最容易卡在「为什么明明是录屏，却还要给 HWC 准备 client target」。抓住一条主线即可：CompositionEngine 对所有 output 都走同一套 prepare / present 抽象，物理屏把结果送上面板，虚拟屏把结果写进 sink；`FramebufferSurface` 与 `VirtualDisplaySurface` 只是把同一帧 buffer 适配到不同终点。能画出 `SF → RenderSurface → DisplaySurface → HWC / sink` 这张图，再回看 04 的 validate 与 05 的 changedTypes，HWC 专题体系就闭环了。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

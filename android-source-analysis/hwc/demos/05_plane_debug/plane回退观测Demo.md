@@ -1,5 +1,7 @@
 # plane 回退观测 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 场景 2「plane 数限制调试」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：HAL 拒绝硬件合成的结果集中在 `Display::getChangedCompositionTypes`（`HWC2.cpp:161-189`）。在这里统计每个 display 的回退层数并打日志，是**零风险**的观测型定制——不改变任何合成决策，只把黑盒结果变透明。
@@ -471,3 +473,7 @@ ATRACE_INT("SF_ClientLayers", gStats.clientLayers.load());
 | 同上 | 171-172 | 重复的 error 赋值（AOSP 冗余） |
 | 同上 | 180-186 | 逐层处理与 ALOGV |
 | `frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp` | 309-311 | secure 层回退判定（关联） |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

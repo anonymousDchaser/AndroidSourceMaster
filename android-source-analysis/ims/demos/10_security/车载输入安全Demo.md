@@ -1,5 +1,7 @@
 # Demo 10：车载输入安全（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/05_focus_target`、`ims/09_injection_keymap` ｜ 相关：`ims/demos/04_focus_policy`、`ims/demos/09_hotplug`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 一句话摘要：**车载输入安全要回答四个问题：谁能注入、什么状态允许什么输入、输入落到哪块屏、出了事怎么审计。** AOSP 只解决了第一个（`INJECT_EVENTS` 是 `signature`），AAOS 的 `CarUxRestrictions` 解决的是「App 能不能显示」而不是「触摸能不能进分发」，所以行车禁触摸必须自己在 InputDispatcher 补位。本 Demo 给出「权限 + 状态 + 目标 + 审计」四层框架，并明确本基线确实包含并打包了 CarService。
@@ -748,3 +750,7 @@ S1 用「行驶态下触摸 100 次，UI 响应 0 次且 `touchBlocked` 增 100�
 ---
 
 > **衔接**：注入接口与按键映射细节见 `ims/demos/02_key_remap`；焦点目标见 `ims/demos/04_focus_policy`；外接设备准入见 `ims/demos/09_hotplug`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

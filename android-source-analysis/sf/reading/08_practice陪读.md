@@ -1,5 +1,7 @@
 # 显示定制实战 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[显示定制实战：全局水印 / 专属 Surface / 多屏异显 / 一屏多显](../08_practice/显示定制实战.md)
 > 前置知识：已读完 `01`–`05` 与 `07_customization陪读.md`；理解「图层归属 = Layer 归哪个 Display / 区域」，知道 Transaction 批量提交属性；不需要驱动知识。
 > 预计时长：90–110 分钟（四个实战共用一条路线 + 对照 4 个 demo + 一轮验证命令）。
@@ -157,3 +159,7 @@ adb shell getprop persist.sys.demo.watermark
 - 7 模块关系图 / 8.1 选型速查表 → 本文第 0 节
 - 定制方法论与更多案例 → `07_customization陪读.md` 与 `sf/demos/README.md`
 - 合成与 HWC 基础 → `05_composition陪读.md`
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。

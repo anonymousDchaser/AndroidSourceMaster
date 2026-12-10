@@ -1,5 +1,7 @@
 # Demo 06：事件注入（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [IMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ims/09_injection_keymap` ｜ 机制基础：`ims/04_input_dispatcher`
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
 > 核心文件：`core/java/android/hardware/input/InputManager.java`、`services/core/java/com/android/server/input/InputManagerService.java`、`services/core/jni/com_android_server_input_InputManagerService.cpp`、`native/services/inputflinger/dispatcher/InputDispatcher.cpp`、`native/libs/input/android/os/InputEventInjectionSync.aidl`、`core/res/AndroidManifest.xml`、`system/core/rootdir/ueventd.rc`、`native/services/inputflinger/tests/UinputDevice.cpp`
@@ -747,3 +749,7 @@ adb push <原版>/services.jar /system/framework/ && adb reboot
 - 第三层：目标应用侧打点或 `dumpsys input` 的 `RecentQueue` 里出现该事件（`dumpDispatchStateLocked` 行 5380-5390 输出 `RecentQueue`），说明已分发。
 - `TARGET_MISMATCH` 说明 `targetUid` 与焦点窗口不一致（`verifyTargetedInjection` 行 523），这是「注入成功但点错窗口」的唯一可靠信号。
 - **加分项**：如果三层都有、界面仍无反应，查窗口是否 `PAUSE_DISPATCHING`（`findFocusedWindowTargetsLocked` 行 1976-1980）——事件被排队而不是被丢弃。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../../12_version_diff/IMS版本演进与Android14-16差异.md)。

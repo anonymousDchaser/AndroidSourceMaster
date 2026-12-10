@@ -1,5 +1,7 @@
 # WindowState 与窗口层级树 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [WMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`wms/03_window_hierarchy/WindowState与窗口层级树.md`](../03_window_hierarchy/WindowState与窗口层级树.md)（层级设计、面试答案都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过专题 01（知道 `mRoot = new RootWindowContainer(this)` 在 WMS 行 1261）、专题 02（知道 `WMS.addWindow` 行 1843 调 `mToken.addWindow`）；了解 Java 泛型与 `Comparator`；知道「Z 序」指图层上下顺序。
 > **预计时长**：2.5-3 小时（Stage 1 约 25 分钟，Stage 2-3 各 40 分钟，Stage 4 约 35 分钟，Stage 5 约 40 分钟，Stage 6 约 20 分钟）。
@@ -212,3 +214,7 @@ adb logcat -d | grep -iE "DisplayArea|checkChild|WindowContainer"
 - 第 4 章 Q1/Q2/Q4/Q7/Q9——检验能否说出根到叶、Z 序实现、token 关系。
 - 第 6 章「边界说明」——确认 Surface 事务、配置分发、转场动画的边界。
 - 第 8 章 8.3「版本差异」——对照本文卡点 7。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。

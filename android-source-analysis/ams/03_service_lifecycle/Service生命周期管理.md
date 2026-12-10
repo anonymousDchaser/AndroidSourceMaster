@@ -1,5 +1,7 @@
 # Service 生命周期管理（AMS / ActiveServices 源码精读）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：本机 `源码根目录`（AOSP mainline，含 OEM 扩展但核心为 AOSP）
 > 阅读定位：`frameworks/base/services/core/java/com/android/server/am/ActiveServices.java`
 > 配套文档：`02_activity_lifecycle/Activity生命周期管理.md`（Activity 栈已移交 ATMS）
@@ -508,3 +510,7 @@ adb logcat -s ActivityManager | grep -iE "Service|ANR in"
 - Service ANR 的 traces 抓取与弹窗：详见 `ams/08_error_anr`。
 - 前台服务的 adj 提权机制：详见 `ams/07_memory_oom`。
 - 与 Activity 事务化机制的对照：详见 `ams/02_activity_lifecycle`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

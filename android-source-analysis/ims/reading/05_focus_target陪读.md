@@ -1,5 +1,7 @@
 # 焦点与窗口目标选择 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/05_focus_target/焦点与窗口目标选择.md`](../05_focus_target/焦点与窗口目标选择.md)（原理、面试答案、模块关系都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：读过 [`04_input_dispatcher陪读.md`](04_input_dispatcher陪读.md)，知道 `dispatchOnce` 如何取出 `mPendingEvent`；知道 `InputWindowInfo` 描述一个窗口「能不能收、收在哪」；知道 `InputTarget` 是「这一颗事件发给谁」的载体。不要求先读懂 `FocusResolver`。
 > **预计时长**：3 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 35 分钟，Stage 5 约 40 分钟，Stage 6 约 35 分钟）。
@@ -233,3 +235,7 @@ adb shell atrace input --time=5                                 # findTouchedWin
 - 第 2.5-2.6 节——对应 Stage 6；CANCEL 的两类选项以本文卡点 8 为准。
 - 第 4 章 Q1/Q6/Q7——用 Stage 1、3、5 的行号复述答案，Q7 的 `6284-6287` 实际是 `6284-6286`。
 - 第 8.3 节版本差异——补一条：**窗口信息入口已迁移到 WindowInfosListener**。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

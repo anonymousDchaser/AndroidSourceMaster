@@ -1,5 +1,7 @@
 # 异常处理：ANR 与 Crash（功能 8）
 
+> 导航：[总目录](../../README.md) · [AMS](../README.md) · [← 返回上一层](../README.md)
+
 > **源码基线**：`源码根目录`（本机真实 Android 源码树，含 MTK 平台定制）
 >
 > **核心文件清单**
@@ -1007,3 +1009,7 @@ adb shell dumpsys activity processes | grep -iE "anr|crash|died"
 - 退出原因持久化与查询：`ams/12_exitinfo`。
 - 进程被杀/自杀的回收路径：`ams/06_process`。
 - 低内存杀进程与 ANR 是两条不同路径：`ams/07_memory_oom`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。

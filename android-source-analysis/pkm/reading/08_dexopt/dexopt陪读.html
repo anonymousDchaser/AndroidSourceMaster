@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>dexopt 与编译优化 · 源码陪读 — Android 源码分析</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafbfc; --card: #ffffff; --ink: #1f2328; --muted: #57606a;
+    --line: #d0d7de; --accent: #0969da; --code-bg: #f6f8fa; --code-ink: #24292f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.75; padding: 32px 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .breadcrumb {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; margin: 0 0 18px 0; font-size: 14px; color: var(--muted);
+  }
+  .breadcrumb a { color: var(--accent); text-decoration: none; margin: 0 4px; }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb:empty { display: none; }
+  .breadcrumb .sep { color: var(--line); margin: 0 2px; }
+  .breadcrumb .back { float: right; font-weight: 600; }
+  h1 { font-size: 28px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 38px; padding-left: 10px; border-left: 5px solid var(--accent); }
+  h3 { font-size: 17px; color: var(--accent); margin-top: 26px; }
+  h4 { font-size: 15px; margin-top: 20px; }
+  blockquote {
+    margin: 16px 0; padding: 10px 16px; background: #eef6ff;
+    border-left: 4px solid var(--accent); color: var(--muted); border-radius: 6px;
+  }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.55;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  code { font-family: "SFMono-Regular", Consolas, monospace; }
+  :not(pre) > code { background: #eef1f4; padding: 1px 5px; border-radius: 4px; font-size: 92%; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  .mermaid { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 18px 0; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+  #toc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin: 22px 0; }
+  #toc b { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; letter-spacing: 1px; }
+  #toc a { color: var(--accent); text-decoration: none; display: inline-block; margin: 3px 14px 3px 0; font-size: 14px; }
+  #toc a:hover { text-decoration: underline; }
+  .footer { margin-top: 44px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="breadcrumb" class="breadcrumb"><a href="../../../README.html">总目录</a> <span class="sep">›</span> <a href="../../README.html">PKMS</a> <span class="sep">›</span> <a href="../README.html">源码陪读</a><a class="back" href="../README.html">← 返回上一层</a></div>
+<div id="content"></div>
+<div class="footer">源码基线 Android 13 / TP1A · 所有行号均来自真实源码 · 由 android-source-analyzer 生成</div>
+</div>
+<script>
+var MD = "# dexopt \u4e0e\u7f16\u8bd1\u4f18\u5316 \u00b7 \u6e90\u7801\u966a\u8bfb\n\n> \u5bfc\u822a\uff1a[\u603b\u76ee\u5f55](../../../README.html) \u00b7 [PKMS](../../README.html) \u00b7 [\u6e90\u7801\u966a\u8bfb](../README.html) \u00b7 [\u2190 \u8fd4\u56de\u4e0a\u4e00\u5c42](../README.html)\n\n> **\u5bf9\u5e94\u4e13\u9898**\uff1a[`pkm/10_dexopt/dexopt\u4e0e\u6027\u80fd.md`](../../10_dexopt/dexopt\u4e0e\u6027\u80fd.html)\n> **\u524d\u7f6e\u77e5\u8bc6**\uff1a\u77e5\u9053 ART \u4f1a\u628a DEX \u7f16\u8bd1\u6210 oat/vdex\uff1b\u4e86\u89e3 `speed`\u3001`speed-profile`\u3001`verify` \u7b49 compiler filter\uff1b\u7528\u8fc7 `cmd package compile`\u3002\n> **\u9884\u8ba1\u65f6\u957f**\uff1a2 \u5c0f\u65f6\uff08Stage 1 \u7ea6 30 \u5206\u949f\uff0cStage 2 \u7ea6 35 \u5206\u949f\uff0cStage 3 \u7ea6 35 \u5206\u949f\uff0cStage 4 \u7ea6 20 \u5206\u949f\uff09\u3002\n> **\u6e90\u7801\u57fa\u7ebf**\uff1aAndroid 13 / TP1A\uff0cMTK \u5b9a\u5236\u5206\u652f\u3002\u884c\u53f7\u5747\u5b9e\u6d4b\u3002\n\n**\u5173\u952e\u884c\u53f7\u901f\u67e5\u8868**\uff1a\n\n| \u73af\u8282 | \u4f4d\u7f6e | \u6838\u5b9e\u884c\u53f7 |\n|---|---|---|\n| `DexOptHelper` | `.../pm/DexOptHelper.java` | 80 |\n| `performDexOptUpgrade` | \u540c\u4e0a | 114 |\n| `performDexOptWithStatus` | \u540c\u4e0a | 405 |\n| `performDexOptTraced` | \u540c\u4e0a | 409 |\n| `performDexOptInternal` | \u540c\u4e0a | 422 |\n| `PackageDexOptimizer` | `.../pm/PackageDexOptimizer.java` | 101 |\n| `performDexOpt` | \u540c\u4e0a | 216 |\n| `performDexOptLI` | \u540c\u4e0a | 256 |\n| `Installer` | `.../pm/Installer.java` | 50 |\n| `Installer.dexopt` | \u540c\u4e0a | 611 |\n| `BackgroundDexOptService` | `.../pm/BackgroundDexOptService.java` | 76 |\n| `DexoptOptions` | `.../pm/dex/DexoptOptions.java` | 24 |\n| shell `compile` \u5165\u53e3 | `.../pm/PackageManagerShellCommand.java` | `runCompile` 1771 |\n\n```mermaid\ngraph TD\n    BOOT[\"\u5f00\u673a performDexOptUpgrade \u884c114\"]\n    MANUAL[\"cmd package compile \u884c1771\"]\n    BG[\"BackgroundDexOptService \u884c76\"]\n    DH[\"DexOptHelper.performDexOptTraced \u884c409\"]\n    INT[\"performDexOptInternal \u884c422\"]\n    PDO[\"PackageDexOptimizer.performDexOpt \u884c216\"]\n    LI[\"performDexOptLI \u884c256\"]\n    INS[\"Installer.dexopt \u884c611\"]\n    BOOT --> DH\n    MANUAL --> DH\n    BG --> DH\n    DH --> INT --> PDO --> LI --> INS\n```\n\n**\u770b\u56fe\u8981\u70b9**\uff1a\u5f00\u673a\u3001\u624b\u52a8\u3001\u540e\u53f0\u4e09\u6761\u5165\u53e3\u6700\u7ec8\u90fd\u6c47\u805a\u5230 `DexOptHelper.performDexOptTraced`\uff0c\u518d\u7531 `PackageDexOptimizer` \u505a\u5305\u7ea7\u68c0\u67e5\uff0c\u6700\u540e\u901a\u8fc7 `Installer.dexopt` \u8c03 `installd` \u6267\u884c\u771f\u6b63\u7684\u7f16\u8bd1\u3002\n\n---\n\n## Stage 1\uff1a\u4e09\u6761\u5165\u53e3\n\n**\u6253\u5f00**\uff1a`DexOptHelper.java` \u884c **80**\uff08\u7c7b\uff09\u3001**114**\uff08`performDexOptUpgrade`\uff09\u3001**405**\uff08`performDexOptWithStatus`\uff09\u3001**409**\uff08`performDexOptTraced`\uff09\u3001**422**\uff08`performDexOptInternal`\uff09\uff1b`BackgroundDexOptService.java` \u884c **76**\uff1b`PackageManagerShellCommand.java` \u884c **1771**\uff08`runCompile`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u5f00\u673a dexopt\u3001\u540e\u53f0 dexopt\u3001`cmd package compile` \u4e09\u6761\u8def\u6709\u4ec0\u4e48\u533a\u522b\uff1f\u4e3a\u4ec0\u4e48\u90fd\u8981\u7ecf\u8fc7 `DexOptHelper`\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. \u5f00\u673a\u5347\u7ea7\u8def\u5f84 `performDexOptUpgrade`\uff08\u884c 114\uff09\u5728 OTA/\u9996\u6b21\u5f00\u673a\u65f6\u6279\u91cf\u7f16\u8bd1\uff0c\u6309 `pm.dexopt.boot` \u7b49\u5c5e\u6027\u9009\u62e9 filter\u3002\n2. \u624b\u52a8\u8def\u5f84 `cmd package compile`\uff08`runCompile` \u884c 1771\uff09\u652f\u6301 `-m <filter>`\u3001`-f`\u3001`-r <reason>`\u3001`-a`\u3001`--reset` \u7b49\u53c2\u6570\u3002\n3. \u540e\u53f0\u8def\u5f84 `BackgroundDexOptService`\uff08\u884c 76\uff09\u5728\u7a7a\u95f2/\u5145\u7535\u65f6\u505a bg-dexopt\uff0c\u6309\u4f7f\u7528\u9891\u7387\u4e0e profile \u9009\u62e9\u5305\u3002\n4. \u4e09\u6761\u8def\u90fd\u8d70 `performDexOptWithStatus`\uff08\u884c 405\uff09\u2192 `performDexOptTraced`\uff08\u884c 409\uff09\u2192 `performDexOptInternal`\uff08\u884c 422\uff09\uff0c\u4fdd\u8bc1\u9501\u3001stats\u3001\u65e5\u5fd7\u4e00\u81f4\u3002\n5. `performDexOptInternal` \u5728 `mPm.mLock` \u91cc\u53d6 `AndroidPackage`/`PackageSetting`\uff08\u884c 425-434\uff09\uff0c\u518d\u5728\u9501\u5916 `performDexOptInternalWithDependenciesLI`\uff08\u884c 437\uff09\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 `performDexOptInternal` \u8981\u628a\u300c\u53d6\u5305\u300d\u653e\u5728\u9501\u5185\u3001\u300c\u7f16\u8bd1\u300d\u653e\u5728\u9501\u5916\uff1f\n- \u5f00\u673a dexopt \u4e0e\u540e\u53f0 dexopt \u7684 compiler filter \u4e3a\u4ec0\u4e48\u4e0d\u540c\uff1f\n\n---\n\n## Stage 2\uff1a`PackageDexOptimizer` \u7684\u5305\u7ea7\u68c0\u67e5\n\n**\u6253\u5f00**\uff1a`PackageDexOptimizer.java` \u884c **101**\uff08\u7c7b\uff09\u3001**216**\uff08`performDexOpt`\uff09\u3001**256**\uff08`performDexOptLI`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u54ea\u4e9b\u5305\u4f1a\u88ab\u8df3\u8fc7\uff1f\u4e3a\u4ec0\u4e48\u8981\u62ff `mInstallLock` \u4e0e wake lock\uff1f`instructionSets` \u600e\u4e48\u51b3\u5b9a\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `performDexOpt`\uff08\u884c 216\uff09\u5148\u62d2\u7edd `android`\uff08system_server\uff09\u5305\uff08\u884c 219-222\uff09\uff0c\u8981\u6c42 uid \u6709\u6548\uff08\u884c 223-226\uff09\uff0c\u518d `canOptimizePackage` \u5224\u65ad\uff08\u884c 227-229\uff09\u3002\n2. \u7136\u540e\u5728 `mInstallLock` \u5185\u62ff wake lock\uff08\u884c 230-237\uff09\uff0c\u907f\u514d\u7f16\u8bd1\u8fc7\u7a0b\u4e2d\u88ab\u4f11\u7720/\u5e76\u53d1\u5b89\u88c5\u6253\u65ad\u3002\n3. `performDexOptLI`\uff08\u884c 256\uff09\u8ba1\u7b97 shared libraries\u3001`instructionSets`\uff08\u884c 263-267\uff09\u3001\u6240\u6709 code paths\uff08\u884c 268\uff09\uff0c\u518d\u9010\u4e2a dex \u6587\u4ef6\u5904\u7406\u3002\n4. \u5b83\u4f1a\u6839\u636e `CompilerStats`\u3001`PackageDexUsage`\u3001profile \u5224\u65ad\u300c\u662f\u5426\u9700\u8981\u91cd\u65b0\u7f16\u8bd1\u3001\u7528\u4ec0\u4e48 filter\u300d\u3002\n5. \u8df3\u8fc7\u6761\u4ef6\u5305\u62ec\uff1a\u5305\u4e0d\u53ef\u4f18\u5316\u3001`dexoptNeeded == NO_NEED`\u3001filter \u4e0d\u652f\u6301\u3001\u5b58\u50a8\u4e0d\u8db3\u7b49\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 system_server \u7684 dexopt \u8981\u8d70 `DexManager` \u7684\u7279\u6b8a\u8def\u5f84\uff1f\n- `instructionSets` \u9009\u9519\u4f1a\u5bfc\u81f4\u4ec0\u4e48\uff1f\n\n---\n\n## Stage 3\uff1a`Installer.dexopt` \u4e0e `installd`\n\n**\u6253\u5f00**\uff1a`Installer.java` \u884c **50**\uff08\u7c7b\uff09\u3001**611-629**\uff08`dexopt`\uff09\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a`Installer.dexopt` \u7684\u53c2\u6570\u91cc\u54ea\u4e9b\u51b3\u5b9a\u7f16\u8bd1\u7ed3\u679c\uff1f`compilerFilter` \u4e0e `compilationReason` \u6709\u4ec0\u4e48\u533a\u522b\uff1f`dexoptNeeded` \u6709\u54ea\u51e0\u79cd\u53d6\u503c\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `Installer`\uff08\u884c 50\uff09\u662f PKMS \u4e0e `installd` \u7684\u6865\uff1b`dexopt`\uff08\u884c 611\uff09\u628a\u53c2\u6570\u900f\u4f20\u7ed9 `mInstalld.dexopt`\uff08\u884c 623\uff09\u3002\n2. \u5173\u952e\u53c2\u6570\uff1a`apkPath`\u3001`uid`\u3001`pkgName`\u3001`instructionSet`\u3001`dexoptNeeded`\u3001`outputPath`\u3001`dexFlags`\u3001`compilerFilter`\u3001`classLoaderContext`\u3001`seInfo`\u3001`downgrade`\u3001`targetSdkVersion`\u3001`profileName`\u3001`dexMetadataPath`\u3001`compilationReason`\u3002\n3. `dexoptNeeded` \u5e38\u89c1\u53d6\u503c\uff1a`NO_NEED`\u3001`NEEDED`\u3001`UNKNOWN`\uff1b\u7531 `DexOptHelper`/`PackageDexOptimizer` \u6839\u636e oat \u72b6\u6001\u5224\u65ad\u3002\n4. `compilerFilter` \u51b3\u5b9a\u7f16\u8bd1\u6df1\u5ea6\uff1a`verify`\uff08\u53ea\u6821\u9a8c\uff09\u3001`quicken`\u3001`speed`\uff08\u5168 AOT\uff09\u3001`speed-profile`\uff08\u6309 profile\uff09\u3001`everything` \u7b49\u3002\n5. `compilationReason` \u53ea\u7528\u4e8e\u7edf\u8ba1/\u7b56\u7565\uff08install\u3001boot\u3001bg-dexopt\u3001cmdline \u7b49\uff09\uff0c\u4e0d\u6539\u53d8\u7f16\u8bd1\u7b97\u6cd5\u3002\n6. \u7f16\u8bd1\u5931\u8d25\u629b `InstallerException`\uff0c\u4e0a\u5c42\u8f6c\u6210 `DEX_OPT_FAILED`\uff1b`controlDexOptBlocking` \u53ef\u53d6\u6d88\u6302\u8d77\u7f16\u8bd1\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- `speed` \u4e0e `speed-profile` \u7684\u53d6\u820d\u662f\u4ec0\u4e48\uff1f\n- \u4e3a\u4ec0\u4e48 dexopt \u8981\u4e0e `classLoaderContext` \u4e00\u8d77\u4f20\uff1f\n\n---\n\n## Stage 4\uff1a\u9a8c\u8bc1\u4e0e\u8c03\u4f18\n\n**\u6253\u5f00**\uff1a`DexOptHelper.java` \u884c **405-441**\uff1b`PackageManagerShellCommand.java` \u884c **1771-1810**\uff1b`DexoptOptions.java` \u884c **24**\u3002\n\n**\u5148\u770b\u4ec0\u4e48\uff08\u5e26\u7740\u95ee\u9898\uff09**\uff1a\u600e\u4e48\u786e\u8ba4\u4e00\u4e2a\u5305\u7f16\u8bd1\u5230\u4e86\u4ec0\u4e48\u7a0b\u5ea6\uff1f`dumpsys package` \u91cc\u54ea\u4e9b\u5b57\u6bb5\u80fd\u770b\u51fa dexopt \u72b6\u6001\uff1f\u8c03\u4f18\u5e94\u8be5\u6539\u5c5e\u6027\u8fd8\u662f\u6539\u8c03\u7528\u53c2\u6570\uff1f\n\n**\u7b54\u6848\u8981\u70b9\uff08\u8bfb\u5b8c\u6838\u5bf9\uff09**\uff1a\n\n1. `adb shell cmd package compile -m speed -f <\u5305\u540d>` \u5f3a\u5236\u5168\u91cf\u7f16\u8bd1\uff1b`-m speed-profile` \u6309 profile\uff1b`--reset` \u6e05\u9664\u7f16\u8bd1\u4ea7\u7269\u3002\n2. `adb shell dumpsys package <\u5305\u540d>` \u7684 `Dexopt state` \u6bb5\u5217\u51fa\u5404 code path \u7684 status\u3001filter\u3001reason\u3002\n3. `adb shell cmd package bg-dexopt-job` \u53ef\u624b\u52a8\u89e6\u53d1\u540e\u53f0\u4efb\u52a1\uff08\u57fa\u7ebf\u652f\u6301\u65f6\uff09\u3002\n4. \u7cfb\u7edf\u5c5e\u6027 `pm.dexopt.install`\u3001`pm.dexopt.boot`\u3001`pm.dexopt.bg-dexopt` \u51b3\u5b9a\u4e0d\u540c\u573a\u666f\u7684\u9ed8\u8ba4 filter\uff1b\u6539\u5c5e\u6027\u8981\u91cd\u542f\u6216\u91cd\u65b0\u89e6\u53d1\u3002\n5. \u8c03\u4f18\u4f18\u5148\u7ea7\uff1a\u5148\u786e\u8ba4 profile \u662f\u5426\u91c7\u96c6\uff08`dalvik.vm.usejitprofiles`\uff09\uff0c\u518d\u8c03 filter\uff1b\u76f2\u76ee\u5168\u91cf `speed` \u4f1a\u589e\u52a0\u5b89\u88c5\u65f6\u95f4\u4e0e\u5b58\u50a8\u5360\u7528\u3002\n\n**\u81ea\u6d4b\u95ee\u9898**\uff1a\n- \u4e3a\u4ec0\u4e48 `speed-profile` \u5728\u51b7\u542f\u52a8\u4e0a\u53ef\u80fd\u4e0d\u5982 `speed`\uff0c\u4f46\u5b89\u88c5/\u5b58\u50a8\u6210\u672c\u66f4\u4f4e\uff1f\n- `dumpsys package` \u663e\u793a `verify`\uff0c\u8bf4\u660e\u4ec0\u4e48\uff1f\n\n---\n\n### compiler filter \u5bf9\u6bd4\n\n| filter | \u505a\u4ec0\u4e48 | \u542f\u52a8/\u5b58\u50a8\u53d6\u820d | \u5178\u578b\u573a\u666f |\n|---|---|---|---|\n| `verify` | \u53ea\u6821\u9a8c DEX\uff0c\u4e0d\u7f16\u8bd1 | \u542f\u52a8\u6162\u3001\u5b58\u50a8\u5c0f | \u4f4e\u4f18\u5148\u7ea7\u5305 |\n| `quicken` | \u8f7b\u91cf\u4f18\u5316 | \u6298\u4e2d | \u65e7\u7248\u672c/\u7279\u6b8a\u573a\u666f |\n| `speed` | \u5168\u91cf AOT \u7f16\u8bd1 | \u542f\u52a8\u5feb\u3001\u5b58\u50a8\u5927 | \u6838\u5fc3\u7cfb\u7edf App |\n| `speed-profile` | \u6309 profile \u7f16\u8bd1\u70ed\u70b9 | \u542f\u52a8\u8f83\u5feb\u3001\u5b58\u50a8\u9002\u4e2d | \u5927\u591a\u6570\u5e94\u7528 |\n| `everything` | \u6700\u5927\u4f18\u5316 | \u7f16\u8bd1\u6700\u4e45\u3001\u5b58\u50a8\u6700\u5927 | \u8c03\u8bd5/\u57fa\u51c6 |\n\n> filter \u7684\u53ef\u7528\u503c\u4e0e\u9ed8\u8ba4\u503c\u7531 ART \u4e0e `pm.dexopt.*` \u5c5e\u6027\u51b3\u5b9a\uff0c\u4e0d\u540c\u57fa\u7ebf\u53ef\u80fd\u4e0d\u540c\u3002\n\n**\u5361\u70b9\u6e05\u5355**\uff1a\n\n- `DexOptHelper` \u662f\u5165\u53e3\uff0c\u771f\u6b63\u5305\u7ea7\u903b\u8f91\u5728 `PackageDexOptimizer`\uff1b\u771f\u6b63\u7f16\u8bd1\u5728 `installd`\u3002\n- `performDexOptInternal` \u9501\u5185\u53ea\u53d6\u5305\uff0c\u7f16\u8bd1\u5728\u9501\u5916\uff1b\u4e0d\u8981\u4ee5\u4e3a\u6574\u4e2a dexopt \u90fd\u6301 `mLock`\u3002\n- `compilerFilter` \u4e0e `compilationReason` \u4e0d\u540c\uff1a\u524d\u8005\u51b3\u5b9a\u600e\u4e48\u7f16\u8bd1\uff0c\u540e\u8005\u53ea\u5f71\u54cd\u7b56\u7565/\u7edf\u8ba1\u3002\n- `system_server` \u7684 dexopt \u8d70\u7279\u6b8a\u8def\u5f84\uff0c\u4e0d\u5728\u666e\u901a `PackageDexOptimizer.performDexOpt` \u91cc\u3002\n- \u672c\u57fa\u7ebf\u662f MTK \u5b9a\u5236\u5206\u652f\uff0c`performDexOptTraced` \u91cc\u6709 `Mtprof` \u6253\u70b9\uff1b\u4ee5\u5b9e\u9645\u6e90\u7801\u4e3a\u51c6\u3002\n\n**\u901a\u5173\u6807\u51c6**\uff1a\n\n- \u80fd\u753b\u51fa\u300c\u5f00\u673a/\u624b\u52a8/\u540e\u53f0 \u2192 DexOptHelper \u2192 PackageDexOptimizer \u2192 Installer \u2192 installd\u300d\u7684\u94fe\u8def\u3002\n- \u80fd\u89e3\u91ca `dexoptNeeded`\u3001`compilerFilter`\u3001`compilationReason` \u4e09\u4e2a\u53c2\u6570\u7684\u4f5c\u7528\u3002\n- \u80fd\u7528 `cmd package compile` \u4e0e `dumpsys package` \u9a8c\u8bc1\u4e00\u4e2a\u5305\u7684\u7f16\u8bd1\u72b6\u6001\u3002\n\n**\u56de\u5230\u4e13\u9898**\uff1a\u770b [`pkm/10_dexopt/dexopt\u4e0e\u6027\u80fd.md`](../../10_dexopt/dexopt\u4e0e\u6027\u80fd.html) \u7684\u300c2. \u6838\u5fc3\u4ee3\u7801\u5256\u6790\u300d\uff1b\u518d\u8bfb [`pkm/reading/02_install/\u5b89\u88c5\u6d41\u7a0b\u966a\u8bfb.md`](../02_install/\u5b89\u88c5\u6d41\u7a0b\u966a\u8bfb.html) \u7406\u89e3\u5b89\u88c5\u540e\u89e6\u53d1 dexopt \u7684\u65f6\u673a\u3002\n\n---\n\n> \u7248\u672c\u5dee\u5f02\uff1a\u672c\u6587\u4ee5 Android 13 \u4e3a\u57fa\u7ebf\uff1bAndroid 14/15/16 \u7684\u53d8\u5316\u3001\u4f18\u70b9\u4e0e\u6e90\u7801\u4f4d\u7f6e\u89c1 [PKMS \u7248\u672c\u6f14\u8fdb](../../17_version_diff/PKMS\u7248\u672c\u6f14\u8fdb\u4e0eAndroid14-16\u5dee\u5f02.html)\u3002\n";
+(function () {
+  var box = document.getElementById('content');
+  if (typeof marked === 'undefined') {
+    var pre = document.createElement('pre');
+    pre.textContent = MD;
+    box.appendChild(pre);
+    return;
+  }
+  marked.setOptions({ gfm: true, breaks: false });
+  box.innerHTML = marked.parse(MD);
+
+  // 相对 .md 链接重写为 .html：网页里点击必须跳转页面，而不是下载 Markdown 源文件
+  box.querySelectorAll('a[href]').forEach(function (a) {
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === '#' || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) { return; }
+    var m = raw.match(/^([^?#]*)\.md([?#].*)?$/i);
+    if (m) { a.setAttribute('href', m[1] + '.html' + (m[2] || '')); }
+  });
+
+  // 代码块中的 mermaid 转成 mermaid 容器
+  box.querySelectorAll('pre > code.language-mermaid').forEach(function (el) {
+    var d = document.createElement('div');
+    d.className = 'mermaid';
+    d.textContent = el.textContent;
+    el.parentElement.replaceWith(d);
+  });
+
+  // 生成目录
+  var hs = box.querySelectorAll('h2');
+  if (hs.length > 1) {
+    var toc = document.createElement('div');
+    toc.id = 'toc';
+    var html = '<b>目录</b>';
+    hs.forEach(function (h, i) {
+      h.id = 'sec' + i;
+      html += '<a href="#sec' + i + '">' + h.textContent + '</a>';
+    });
+    toc.innerHTML = html;
+    var h1 = box.querySelector('h1');
+    if (h1 && h1.nextSibling) { box.insertBefore(toc, h1.nextSibling); } else { box.insertBefore(toc, box.firstChild); }
+  }
+
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    if (mermaid.run) { mermaid.run(); } else { mermaid.init(undefined, document.querySelectorAll('.mermaid')); }
+  }
+})();
+</script>
+</body>
+</html>

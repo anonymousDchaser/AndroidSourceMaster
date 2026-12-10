@@ -1,5 +1,7 @@
 # Demo 02：置顶与焦点管控（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/` 窗口层级与输入焦点
 > 前置阅读：`wms/demos/01_global_watermark`（层号与输入豁免的基础）
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；行号均来自本基线真实 grep/sed）
@@ -716,3 +718,7 @@ adb shell dumpsys window | grep -E "mCurrentFocus|mBaseLayer"   # 与基线对�
 - 但 `FLAG_NOT_FOCUSABLE` 会让窗口收不到按键；若需要「可见但按键穿透」，还要设 `FLAG_NOT_TOUCHABLE`。
 - 若要「可见 + 可点击但不抢焦点」，设 `FLAG_NOT_FOCUSABLE` 但不设 `FLAG_NOT_TOUCHABLE`，触摸仍可命中。
 - 加分项：这类窗口的 `canReceiveKeys` 为 false，`mCurrentFocus` 不会变，因此不会打断 IME 与方控；这也是水印与 HUD 的通用做法。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

@@ -1,5 +1,7 @@
 # DOZE 能力覆盖 Demo
 
+> 导航：[总目录](../../../README.md) · [HWC](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > **对应案例**：`hwc/08_customization` 场景 10「DOZE 能力覆盖」。
 > **源码基线**：Android 13 / TP1A，MTK 定制分支。
 > **一句话结论**：`HWComposer::setPowerMode`（`HWComposer.cpp:555-603`）在 `supportsDoze` 为假时把 `mode` 降级成 `ON`（`行 586-587`）。**这是全表风险最高的改法**——绕过能力判定会让不支持低功耗刷新的面板进入 DOZE，结果是黑屏、闪烁甚至面板损伤。本文给的是「如何在确认硬件真的支持时安全放行」，而不是「如何强行忽略 HAL 的否定」。
@@ -515,3 +517,7 @@ adb shell dumpsys SurfaceFlinger | grep -i "power mode"
 | 同上 | 587 | 不支持时降级为 ON |
 | 同上 | 590 | 下发最终 mode |
 | 同上 | 372-393 | `setVsyncEnabled`（关联硬约束） |
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../../10_version_diff/HWC版本演进与Android14-16差异.md)。

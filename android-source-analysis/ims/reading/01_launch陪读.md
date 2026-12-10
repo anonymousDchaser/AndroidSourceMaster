@@ -1,5 +1,7 @@
 # IMS 启动与体系结构 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [IMS](../README.md) · [← 返回上一层](../README.md)
+
 > **对应专题**：[`ims/01_launch/IMS启动与体系结构.md`](../01_launch/IMS启动与体系结构.md)（原理推导、面试答案、模块关系都在专题里；本文只负责「下一步打开哪个文件、看哪几行、带着什么问题看、看完怎么自测」）
 > **前置知识**：知道 `system_server` 是 Zygote fork 的第一个 Java 进程；知道 `SystemServiceManager.startService` 靠反射造服务；了解 JNI 里 `native` 方法通过 `JNINativeMethod` 表注册。**不需要**预先知道 `inputflinger` 的对象树。
 > **预计时长**：2.5 小时（Stage 1-2 各 25 分钟，Stage 3-4 各 40 分钟，Stage 5 约 20 分钟，Stage 6 约 20 分钟）。
@@ -206,3 +208,7 @@ adb logcat -d -s InputManager                            # TAG 见 IMS.java 行 
 - 第 4 章 Q1/Q3/Q5/Q9——重点检验启动链、线程迁移、`mPtr`、两级过滤。
 - 第 6 章「边界说明」——确认哪些属 JNI 生命周期、哪些属 WMS 策略。
 - 第 8.3 节「版本差异」——与本篇卡点 3/4/7 对照。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。

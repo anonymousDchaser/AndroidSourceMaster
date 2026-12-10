@@ -1,5 +1,7 @@
 # HWC 体系架构与启动（功能 01）
 
+> 导航：[总目录](../../README.md) · [HWC](../README.md) · [← 返回上一层](../README.md)
+
 > 源码基线：Android 13 / TP1A，MTK 定制分支；全部行号由远端源码实测 `grep -n` 与带行号 `sed` 取得。
 > 源码基线为 Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。代码片段首行注释用「相对 AOSP 根路径 + 行号区间」，完整绝对路径示例：`源码根目录\frameworks\native\services\surfaceflinger\DisplayHardware\HWComposer.cpp`。
 > 核心文件：`SurfaceFlinger.cpp`、`SurfaceFlingerDefaultFactory.cpp`、`DisplayHardware/HWComposer.cpp`、`HWComposer.h`、`ComposerHal.cpp`、`ComposerHal.h`、`AidlComposerHal.cpp`、`HidlComposerHal.cpp`、`HWC2.h`、`DisplayDevice.h`、`CompositionEngine/include/compositionengine/Output.h`。
@@ -597,3 +599,7 @@ adb shell dumpsys SurfaceFlinger --list
 - 问「AIDL/HIDL 区别」→ 先给判定行号，再答绑定方式（`AServiceManager_waitForService` 对 `IComposer::getService`），最后补「运行期二选一」。
 - 问「主屏怎么来的」→ 答同步回调 + 事件队列 + FATAL 校验，能引出 `ConditionalLock` 是加分项。
 - 专题衔接：HAL 接口与命令序列化见 `hwc/02_composer_hal`；Display 与 Layer 生命周期见 `hwc/03_layer_display`；合成策略见 `sf/05_composition`；缓冲输入见 `sf/04_buffer_queue`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。

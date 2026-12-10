@@ -1,5 +1,7 @@
 # Demo 09：AMS 锁与性能优化（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [AMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`ams/13_customization/ActivityManagerService深度定制实战.md` 案例 9
 > 机制基础：`ams/01` 线程模型、`ams/08` ANR 与 Watchdog
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK 定制分支；以下行号全部来自本基线真实 grep/sed）
@@ -793,3 +795,7 @@ adb reboot     # static final 需要重启才彻底归零
 ---
 
 > **与其它文档的衔接**：线程模型与 `android.bg`/`ActivityManager` 线程见 `ams/01`；Watchdog 与 system_server 卡死判定见 `ams/08`；`ProcessList` 的水位下发细节见 `demos/06_minfree`；ANR 后处理路径见 `demos/03_anr`。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../../15_version_diff/AMS版本演进与Android14-16差异.md)。

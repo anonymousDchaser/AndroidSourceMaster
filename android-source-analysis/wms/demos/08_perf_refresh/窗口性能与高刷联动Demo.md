@@ -1,5 +1,7 @@
 # Demo 08：窗口性能与高刷联动（深度版，完整可照抄）
 
+> 导航：[总目录](../../../README.md) · [WMS](../../README.md) · [Demo 索引](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：`wms/08` 窗口策略与性能场景
 > 前置阅读：`wms/demos/02_focus_top`（焦点与层号）、`sf/demos/06`（SF 侧全局帧率覆盖）
 > 源码基线：AOSP 源码根目录（Android 13 / TP1A，MTK MSync 3.0 + 厂商车机定制；行号均来自本基线真实 `grep`/`sed`）
@@ -726,3 +728,7 @@ adb shell dumpsys SurfaceFlinger --latency "<layer>"   # 与基线对比
 - 上层有值时下层直接 `return`，所以 `setPreferredRefreshRateForUid`（头文件行 42）写的是 content，容易被覆盖。
 
 **加分项**：`supportsFrameRateOverrideByContent` 为 false 时 content 整段跳过，多屏异构产品常把它关掉。
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../../15_version_diff/WMS版本演进与Android14-16差异.md)。

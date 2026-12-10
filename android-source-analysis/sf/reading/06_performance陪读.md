@@ -1,5 +1,7 @@
 # 性能与卡顿分析 · 源码陪读
 
+> 导航：[总目录](../../README.md) · [SurfaceFlinger](../README.md) · [← 返回上一层](../README.md)
+
 > 对应专题：[性能与卡顿分析](../06_performance/性能与卡顿分析.md)
 > 前置知识：知道 VSync 与帧的概念、能看懂 `dumpsys` 输出、了解 App 有主线程/渲染线程；不需要会调 GPU 驱动。
 > 预计时长：60–80 分钟（含 5 个 Stage 的自测与一组 gfxinfo / timestats / atrace 对照）。
@@ -150,3 +152,7 @@ adb shell atrace gfx view sched freq idle --time=5
 - 5 新手阅读指引 → Stage 1、Stage 3、Stage 5
 - 6 边界说明 / 7 模块关系图 → 卡点清单第 3、7、8 条
 - 8.3 版本差异 → 卡点清单第 4、8 条
+
+---
+
+> 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。
