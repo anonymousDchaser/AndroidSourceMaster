@@ -341,6 +341,17 @@ long remainingTime = 20 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 
 ### 2.7 四类 ANR 触发源与真实超时值（全部实测行号）
 
+先把「四大组件 → 谁会产生 ANR」对齐：
+
+| 组件/场景 | 是否直接产生 ANR | 超时默认值 | 判定位置 | 关键差异 |
+|---|---|---|---|---|
+| Activity（输入） | 是（Input ANR） | 5s × 倍率 | `InputDispatcher` 判定，回调 AMS `inputDispatchingTimedOut` | 本质是「窗口不消费输入」，不是 Activity 类自己计时 |
+| Service | 是 | 前台 20s / 后台 200s × 倍率 | `ActiveServices.serviceTimeout` | 等 `serviceDoneExecuting` 回执；超时先 ANR，不直接杀 |
+| Broadcast | 是（仅有序） | 前台 10s / 后台 60s × 倍率 | `BroadcastQueue.broadcastTimeoutLocked` | 只有有序广播等 `finishReceiver`；并行广播不产生广播 ANR |
+| ContentProvider | 间接 | publish 10s；调用方等待 = publish + 10s | `ContentProviderHelper` | Provider 发布超时**直接杀进程**；调用方等不到才 ANR |
+
+> 记忆口诀：**Activity 看输入、Service 看回执、Broadcast 看有序、Provider 先杀后 ANR**。
+
 #### (1) Service 超时
 
 `源码根目录\frameworks\base\services\core\java\com\android\server\am\ActiveServices.java`
@@ -1009,6 +1020,101 @@ adb shell dumpsys activity processes | grep -iE "anr|crash|died"
 - 退出原因持久化与查询：`ams/12_exitinfo`。
 - 进程被杀/自杀的回收路径：`ams/06_process`。
 - 低内存杀进程与 ANR 是两条不同路径：`ams/07_memory_oom`。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节把「看得懂三类异常」推进到「讲得出、判得准」：先用 ZPD 判断自己缺哪块脚手架，再用费曼三轮把 Java Crash / Native Crash / ANR / Watchdog 四条链路讲成自己的话；每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+| --- | --- | --- | --- |
+| 已会区（独立完成） | 知道 ANR 会弹「应用无响应」、Crash 会闪退；知道主线程卡住会 ANR | 不看本文能说出「Crash 与 ANR 的检测方有什么不同」 | 答不出先回 1.4 的三行对照表 |
+| 最近发展区（借力可学会） | 三个入口类、`handleApplicationCrashInner` 汇流、`AnrHelper` 异步入队与三重去重、`ProcessErrorStateRecord.appNotResponding` 的 dump 名单、四类超时常量与倍率、`/data/anr/anr_*` 命名、`isSilentAnr()` 静默杀分水岭 | 合上文档能画出「Crash 上报 → AMS 记录/弹框」与「超时 → 入队 → dump → 弹框/静默杀」两条线 | 先读 2.1-2.7 → 合上口述 → 只在卡壳处回看对应小节 |
+| 超出当前区（暂不要求） | debuggerd/tombstone 内部实现、Watchdog 自杀后的重启恢复、MTK `mAmsExt` 与 `mAnrManager` 细节 | 知道它们分属「Native 调试器 / 系统兜底 / 厂商定制」边界即可 | 读第 6 章边界说明与 8.3；厂商扩展另查厂商源码 |
+
+**先行组织者（读前 30 秒）**：把三类异常想成「三个报警器」——Crash 是应用自己按的报警器（按完自己先退出），ANR 是系统给应用掐的秒表（到点没回话就记一笔），Watchdog 是 system_server 给自己绑的心跳带（自己不动就自杀重启）。先分清谁在报警、谁在计时，再看后半段处置。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `RuntimeInit.java` 行 177-178 的 `handleApplicationCrash` 与行 191-192 的 `Process.killProcess` + `System.exit(10)`：Crash 由应用自己上报、自己杀自己。
+2. `AnrHelper.java` 行 97-98 只做入队、行 100 调 `startAnrConsumerIfNeeded`：ANR 处理必须异步，消费线程在行 113-163。
+3. `ProcessErrorStateRecord.java` 行 326 的 `firstPids.add(pid)` 与行 645-647 的 `isSilentAnr()`：dump 名单与静默杀的分水岭。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借 3 个锚点起步）**：不使用 Binder 事务、DropBox 细节这类词，把「应用出事后系统怎么发现、怎么记、怎么决定弹不弹框」讲明白。
+
+**我的 30 秒人话版**：
+> 应用会出三种事：自己崩了、被系统判成「不吭声」、系统自己卡死。前两种都先写一份现场记录（DropBox 和 traces 文件），再决定是弹框问用户、还是直接杀掉；第三种由 system_server 自己的心跳带发现，超时就直接重启。关键是：崩溃是应用自己上报后自杀，ANR 是系统掐表到点后由后台线程去收现场。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+| --- | --- | --- |
+| 崩溃时到底是谁杀进程 | `RuntimeInit.java` 行 191-192 在 `finally` 里无条件 `Process.killProcess` + `System.exit(10)`；AMS 只在行 8692 调 `crashApplication` 做记录与弹框决策 | 杀进程的是应用自己；AMS 的 Binder 调用会卡在弹框等待上，所以进程「过一会儿」才消失 |
+| ANR 为什么拖不垮 system_server | `AnrHelper.java` 行 34-36 注释说明 dump 一次栈可能好几秒、预算 20 秒；行 97-98 只入队 | 入队立即返回，真正的 dump 交给 `AnrConsumerThread`（行 104-106） |
+| 四个超时到底是哪四个 | `ActiveServices.java` 行 209/212、`ActivityManagerService.java` 行 527-529、`IInputConstants.aidl` 行 26、`ContentResolver.java` 行 786-787 | Service 20s/200s、有序广播 10s/60s、输入 5s、Provider publish 10s，且都要乘 `Build.HW_TIMEOUT_MULTIPLIER`（`Build.java` 行 1226-1227） |
+| traces 文件叫什么 | `ActivityManagerService.java` 行 509 的 `ANR_TRACE_DIR`、行 3569 的 `ANR_FILE_PREFIX`、行 3573 的时间格式、行 3577 拼出文件名 | 本版本每次 ANR 生成一个新文件 `/data/anr/anr_yyyy-MM-dd-HH-mm-ss-SSS`，不是单一 `traces.txt` |
+
+**本轮过关标准**：合上文档，能用「报警器 + 秒表 + 心跳带」说出三类异常各自的检测方与处置终点，并写出四类超时的常量文件。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 Java Crash 的杀进程不放在 AMS 里做？
+   - **答**：若 AMS 同步杀，杀的过程中进程可能再跑；且应用自己才知道已不可救药。`RuntimeInit` 同步调完 `handleApplicationCrash` 后，在 `finally` 里无条件自杀。
+   - **源码证据**：`RuntimeInit.java` 行 177-178 与行 191-192；1.5 设计要点 1。
+2. **追问**：Native Crash 没有走 Java 异常，怎么复用后半段？
+   - **答**：`NativeCrashListener` 收到 debuggerd 的信号通知后，直接调 `mAm.handleApplicationCrashInner("native_crash", ...)`，并把 `exceptionClassName` 伪造成 `"Native crash"`，于是 dropbox、计数、弹框全部复用。
+   - **源码证据**：`NativeCrashListener.java` 行 88 的调用、行 80 的伪造类名；`ActivityManagerService.java` 行 8613 写 `am_crash` 事件。
+3. **追问**：ANR 的 traces 会 dump 哪些进程？后台 ANR 为什么很短？
+   - **答**：`firstPids` 固定顺序为 ANR 进程自己、父进程、system_server、persistent 进程、疑似输入法；其余进 `lastPids`，经 `ProcessCpuTracker` 采样 200ms 后只取 CPU 最高的至多 5 个。后台 ANR 时 `isSilentAnr()` 为真，行 442-443 把 `processCpuTracker` 与 `lastPids` 都传 null。
+   - **源码证据**：`ProcessErrorStateRecord.java` 行 326-347、行 442-443、行 645-647；`ActivityManagerService.java` 行 3498、行 3507、行 3664-3665。
+4. **追问**：为什么反复崩溃的进程不再弹框？
+   - **答**：`AppErrors.handleAppCrashLSPB` 用两个条件判「没救了」：120 秒内再次崩溃（`quickCrash`），或 12 小时窗口内崩溃次数超过 12 次；命中后标记 bad process 并移除进程，返回 false 让调用方不弹框。另有 120 秒弹框节流 `shouldThottle`。
+   - **源码证据**：`AppErrors.java` 行 887-889、行 898-933 的 `markBadProcess` / `removeProcessLocked`、行 1050-1051 的 `shouldThottle`；`ActivityManagerConstants.java` 行 183/185/186。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「ANR 一定是主线程卡死」→ 不一定。Q2 给了三个反例：慢 Binder 调用让主线程停在 Native、消息队列积压超时、后台进程被冻结或抢不到 CPU；后者 `appNotResponding` 行 391 会写 `Frozen:` 信息。
+- **反例 2**：「所有广播都会产生广播 ANR」→ 只有有序广播等 `finishReceiver`，并行广播不产生广播 ANR（2.7 表）。
+- **反例 3**：「Provider 超时也弹 ANR 框」→ Provider 发布超时直接杀进程，调用方等不到才 ANR（口诀「Provider 先杀后 ANR」）。
+- **反例 4**：「ANR 一定弹框」→ `isSilentAnr()` 成立时行 559-561 直接 `killLocked("bg anr", ...)`；`AppErrors.handleShowAnrUi` 行 1120 在 `canShowErrorDialogs()` 为 false 时也会直接杀掉。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 Crash 与 ANR 的检测方是谁 → 回看 1.4。
+2. 只会说「ANR 是异步的」，但说不出 `AnrHelper.java` 行 97-98 与 `EXPIRED_REPORT_TIME_MS`（行 45）→ 回看 2.4 与第 5 章第 3 步。
+3. 四类超时混记、不知道广播常量其实在 `ActivityManagerService.java` 行 527-529 而非 `BroadcastConstants` → 回看 2.7 与 Q1。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「检测方 → 收口 → 处置」框架迁移到其他异常场景。
+
+**三句话压缩版**：
+1. **是什么**：异常处理分四条独立链路——Java Crash 由应用上报、Native Crash 由 debuggerd 通知后汇流、ANR 由 AMS 定时器判定、Watchdog 监控 system_server 自身。
+2. **怎么走**：Crash 经 `RuntimeInit.java` 行 177-178 进 `handleApplicationCrashInner` 行 8585 → `addErrorToDropBox` 行 8688-8690 → `AppErrors.crashApplication` 行 8692；ANR 经 `AnrHelper.appNotResponding` 行 77 入队 → 消费线程 → `ProcessErrorStateRecord` dump → dropbox 行 534-536 → 静默杀或发 `SHOW_NOT_RESPONDING_UI_MSG`（行 576）。
+3. **为什么/边界**：ANR 异步是因为 dump 有 20 秒预算（行 3664-3665），同步会拖垮 system_server；所有超时乘 `HW_TIMEOUT_MULTIPLIER`；DropBox 有限流（行 9016-9018）；Watchdog 超时走 `WATCHDOG KILLING SYSTEM PROCESS`（`Watchdog.java` 行 895-897）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左列画三个方框：`RuntimeInit` 行 161（Java）、`NativeCrashListener` 行 88（Native）、`AnrHelper` 行 77（ANR）→ 中间一个方框 `handleApplicationCrashInner` 行 8585 / `ProcessErrorStateRecord` → 右列三个出口：DropBox、崩溃计数降级、弹框/杀进程 → 下方单画一条 `Watchdog` 到「自杀重启」的独立箭头。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：低内存杀进程（lmkd）是否也走本专题的 ANR/Crash 处置链？
+- 参考思路：不同——lmkd/AMS 杀进程走 `removeProcessLocked` 一类回收路径，退出原因由 `ams/12_exitinfo` 的 `REASON_LOW_MEMORY` 记录，不经过 `handleApplicationCrashInner` 也不经过 `AnrHelper`。本文只在 8.5 指出「低内存杀进程与 ANR 是两条不同路径」，具体退出原因链路需看 `ams/12_exitinfo`，行号不在本专题范围。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出三类异常的首个入口类与行号，并说出每个入口之后第一个做的动作。
+2. 解释「为什么 ANR 处理必须异步」，并说出 `AnrHelper` 三重去重分别在哪（行 87、行 91-96、行 135-140）。
+3. 给定「后台应用被报 ANR 且没有弹框」，用 `isSilentAnr()`、`AppErrors.handleShowAnrUi` 行 1120 与弹框定时 `SHOW_NOT_RESPONDING_UI_MSG` 行 576 给出判断顺序。
+
+**回到原文补课路径**：
+- 三类入口与汇流：回看 2.1-2.3。
+- ANR 异步与 dump：回看 2.4-2.6。
+- 四类超时：回看 2.7 与 Q1。
+- 策略/弹框/限流：回看 Q4、Q5 与 8.4；系统侧兜底看 2.8 的 Watchdog。
 
 ---
 

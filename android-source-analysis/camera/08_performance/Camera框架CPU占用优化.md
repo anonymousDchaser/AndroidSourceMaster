@@ -553,6 +553,102 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程/线程 CPU 占用、像素多少与耗时关系、硬件编码与软件编码的区别 | 不看本文能说出「为什么 1080p 比 720p 更吃 CPU」 | 答不出先补 1.1 四段成本；否则直接进入 1.4 成本分解图 |
+| 最近发展区（借力可学会） | 分段测量方法、`PRIVATE`+`SurfaceView` 预览最优、`ImageReader` 的 `maxImages` 与 `close()`、Surface 输入硬件编码、帧率/分辨率/日志三个乘数、不得在回调线程做重活 | 借助 2.1-2.7 的命令与行号，能对「CPU 高」给出一套按顺序的测量与优化方案 | 先看 1.4/2.1/2.2 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 厂商 ISP/3A 的 CPU/GPU/DSP 分工、调度器/cpufreq/thermal 策略、具体 SoC 硬编规格 | 知道它们属于厂商实现与系统性能域边界即可 | 读第 6 章边界说明；编码 Demo 见 `camera/demos/06_encode` 与 `camera/demos/11_cpu_opt` |
+
+**先行组织者（读前 30 秒）**：把相机 CPU 占用想成「一家快递站的分拣成本」——仓库打包（HAL 采集）和柜台登记（cameraserver 记账）通常不是最大头，真正的成本在「客户自己拆包、换箱、重新贴标签」（App 格式转换/渲染/软件编码）；要省钱先量哪一步最费时，先砍重复拆箱（拷贝），再少发件（降帧率/分辨率），最后才改仓库。
+
+**本专题 3 个代码锚点（记住这 3 处，优化顺序就散不了）**：
+1. `Camera3Device.cpp` 行 755 的 `capture` 与 `Camera3OutputStream.cpp` 行 341-345 的 `queueBufferToConsumer`：框架只做请求转换与一次 `queueBuffer`，本身很薄。
+2. `Camera3Device.cpp` 行 3403 的 `RequestThread::threadLoop` 与行 3202 的 `sendRequestsBatch`：框架段耗时要靠 `atrace` 分段看（`frame capture` 切片在行 3210）。
+3. `ImageReader.java` 行 928 的 `mMaxImages = 1` 默认值、行 506 的 `acquireLatestImage`、`Image.java` 行 392 的 `close()`；以及 `MediaCodec.java` 行 2308 的 `createInputSurface`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 HAL、gralloc、YUV 这些词，把「相机 App 为什么耗电、怎么省电」讲明白。
+
+**我的 30 秒人话版**：
+> 手机拍视频时 CPU 忙，多半不是「系统相机服务」忙，而是 App 自己在忙：它把相机送来的画面逐像素翻一遍、换个格式再显示或录像。最省的做法是让画面别经过 App 的手——直接显示到屏幕上，或者直接送给专门的录像硬件去压缩。真需要看画面内容时才取出来，而且看完要马上还回去，不然相机就卡住。另外，画面不用那么清楚、不用那么快的时候，把清晰度和帧率降下来，成本是成倍省。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么说系统相机服务不忙 | `Camera3Device.cpp:755` 的 `capture` 只做请求转换与入队；`Camera3OutputStream.cpp:341-345` 只调一次 `queueBuffer`（1.2 节第 1 点） | 框架段只是记账，像素处理才占 CPU，不能先怀疑 `cameraserver` |
+| 为什么要「先量再改」 | 2.1 节分段判断表：App 高查格式转换/渲染/编码，cameraserver 高查日志/请求量，HAL 高查 ISP/3A（2.1 节） | 不先 `top -H` 分段，就会优化 1% 的路径放过 80% 的拷贝 |
+| 「别经过 App 的手」具体怎么做 | 预览用 `ImageFormat.PRIVATE` + `SurfaceView.getHolder()`（`SurfaceView.java:302`）；录像用 `MediaCodec.createInputSurface`（`MediaCodec.java:2308`）或 `MediaRecorder.getSurface`（`MediaRecorder.java:221`）（2.2、2.4 节） | 预览走 SurfaceView 直给合成器，录像走编码器输入 Surface，App 不读像素 |
+| 「看完马上还」不还会怎样 | `ImageReader.java:928` 默认 `mMaxImages = 1`；`Image.java:392` 的 `close()`；不还则 `Camera3Stream.cpp:682` 超时（2.3 节、8 节易错点二） | 取帧后不 `close()`，几帧后相机请求线程超时，表现为掉帧/卡顿 |
+
+**本轮过关标准**：合上文档，能用「快递站分拣」讲清四段成本与优化顺序，并说出「App CPU 高先查格式转换、渲染、编码，不是先改 HAL」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：预览 CPU 高，怎么判断是 App 还是 HAL 的问题？
+   - **答**：先分段测量：`top -H -p <app pid>` 与 `top -H -p <cameraserver pid>` 对比；App 高查 `ImageReader` 回调、`onDrawFrame`、格式转换、`MediaCodec`；cameraserver 高查 `dumpsys media.camera` 的流/请求量与日志开关；HAL 高用降分辨率/帧率做 A/B 看 HAL 线程 CPU 是否同比下降；`atrace -a cameraserver camera` 的 `frame capture` 切片（`Camera3Device.cpp:3210`）看耗时分布（2.1 节表、Q1）。
+   - **源码证据**：2.1 节「分段判断法」表与命令；1.2 节第 1 点。
+2. **追问**：为什么 `ImageReader` 的 `maxImages` 会影响 CPU，它又没增加计算量？
+   - **答**：它不直接增加 CPU，但会改变流水线是否顺畅：太小消费者稍慢就阻塞生产者，`Camera3Stream::getBuffer` 超时（`Camera3Stream.cpp:682`），重试反而让 CPU 升高；太大内存与延迟增加，且可能处理过期帧浪费算力（2.3 节、Q3）。按 `ceil(单帧处理时间 ms × 目标帧率 fps / 1000) + 1` 估算，例如 20ms@30fps 取 2（2.3 节）。
+   - **源码证据**：`ImageReader.java:928` 默认值 1；`ImageReader.java:137` 的 `newInstance`；`Image.java:392` 的 `close()`。
+3. **追问**：多开线程能不能把软件 YUV 转 RGB 的 CPU 降下来？
+   - **答**：不能降总工作量，多线程只改变并行度，可能因调度、锁、缓存失效与内存带宽争抢更慢；正确顺序是先减少工作量（降分辨率/帧率/拷贝），预览用 PRIVATE，算法尽量在 YUV 域或 GPU shader/NEON 做（2.6 节、Q6、Q7）。
+   - **源码证据**：1.5 节误区校正表第 2 行；2.6 节「为什么不能在回调里做重活」。
+4. **追问**：录像做到几乎不占 App CPU 的方法是什么？需要水印时怎么办？
+   - **答**：用 `MediaRecorder.getSurface()`（`MediaRecorder.java:221`）或 `MediaCodec.createInputSurface()`（`MediaCodec.java:2308`）作为相机会话输出，相机帧直接进硬件编码器，App 不读像素、不做 YUV 转换；需要水印/算法时才把帧拉到 GPU 处理后再送编码器，且编码器重启时要重建会话（2.4 节、Q4）。
+   - **源码证据**：2.4 节选择建议表；`MediaCodec.java:2126` 的 `configure`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「CPU 高一定是相机 HAL 写得差」→ 错。先看 App 进程 CPU；预览用 YUV 转 RGB 的 App 往往比 HAL 高（1.5 节误区校正表第 1 行、8 节易错点二）。
+- **反例 2**：「掉帧就是 CPU 不够，降分辨率就行」→ 错。很多掉帧是 buffer 等待/fence 未 signaled，CPU 反而空闲；先看 `dumpsys media.camera` 与 trace，不要盲目降分辨率（8 节易错点一）。
+- **反例 3**：「只是把预览 Surface 设为不可见就能省电」→ 错。页面不可见时仍 `setRepeatingRequest`（`CameraCaptureSession.java:601`）会持续采集、回调与合成，必须调 `stopRepeating()`（`:790`），必要时关闭 session/device（2.5 节、Q8）。
+- **反例 4**：「日志/trace 没成本，调试时全开没事」→ 错。每帧 `Log.d` 的格式化、logd 写入与唤醒都是固定开销，帧率越高越明显；`Camera3Device.cpp:3210` 的 atrace 也是开销，量产要关闭或限流（1.2 节第 6 点、2.5 节、Q5）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「优化相机性能」，说不出行 755 / 341 / 3202 / 3210 四个框架锚点 → 回看 1.2 节第 1 点、2.1 节、2.7 节。
+2. 说不出 `PRIVATE`+`SurfaceView` 与 `TextureView` 的差别，或把 Surface 输入编码的好处说成「只是方便」→ 回看 2.2、2.4 节与 Q2、Q4。
+3. 把 `maxImages` 与 CPU 的关系讲反，或说不出「后台停流」的正确做法 → 回看 2.3、2.5 节与 Q3、Q8。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「先测后改、先砍拷贝后砍工作量、框架最后动」的框架迁移到视频通话、屏幕录制等其他媒体管线优化。
+
+**三句话压缩版**：
+1. **是什么**：Camera CPU 成本分采集、框架、应用、系统四段，大头通常在 App 的格式转换/渲染/软件编码与过高帧率；框架只做请求转换与一次 `queueBuffer`（`Camera3Device.cpp:755`、`Camera3OutputStream.cpp:341-345`）。
+2. **怎么走**：先分段测量（`top -H`、`dumpsys media.camera -v 1`、`atrace -a cameraserver camera`、`dumpsys gfxinfo`）→ 预览改 `PRIVATE` + `SurfaceView`（`SurfaceView.java:302`）→ 取帧及时 `close()`（`Image.java:392`）且 `maxImages` 合理 → 录像改 `MediaCodec.createInputSurface`（`MediaCodec.java:2308`）→ 降帧率/分辨率/关日志 → 框架与 HAL 定制最后做。
+3. **为什么/边界**：拷贝是最大隐形税、请求频率与像素面积是线性乘数、buffer 数量影响等待而非直接 CPU；ISP/3A 分工、调度/thermal、硬编规格属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一个十字：顶部「四段成本：采集 / 框架 / 应用 / 系统」；中央箭头「先测 → 砍拷贝 → 降工作量 → 调 buffer → 最后动框架」；左侧写「预览：PRIVATE + SurfaceView（302）」；右侧写「录像：createInputSurface（2308）→ 硬编」；底部写「ImageReader：maxImages=1 默认（928）、acquireLatestImage（506）、close（392）→ 不还则 getBuffer 超时（682）」；右下角标「后台：stopRepeating（790）」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把同一套「分段测量 + 砍拷贝 + 降工作量」方法迁移到「视频通话 App 发热高」的排查，顺序应该怎么排？
+- 参考思路：先按进程/线程分段（App 渲染与编码、系统服务、采集），再判断最大头是像素处理还是等待；优先消除全帧拷贝与软件转换（渲染面用 SurfaceView/GPU，编码用硬件编码器），再降帧率/分辨率/关逐帧日志，最后才动系统框架；每次改动用同一口径复测「每帧 CPU ms」（2.1 节、3 节优化顺序、8 节量化口径）。
+- **参考思路的正确性提示**：视频通话侧实现不在本文基线，本文只给分段测量与优化顺序方法。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出优化决策流程并标出 `Camera3Device.cpp:755/3202/3210`、`Camera3OutputStream.cpp:341`、`ImageReader.java:928/506` 六个锚点。
+2. 解释「为什么 maxImages 和掉帧有关而 CPU 不一定高」，并说明 `getBuffer` 超时后在等谁。
+3. 给定「1080p30 预览 App 进程 CPU 高」，按「分段测量 → 查格式/渲染 → 改 PRIVATE+SurfaceView → 降分辨率/帧率 → 复测」给出完整优化步骤。
+
+**回到原文补课路径**：
+- 成本模型与误区：回看 1.1、1.2、1.4、1.5 与 5 节第 1 步。
+- 分段测量：回看 2.1 与 5 节第 2 步、Q1。
+- 预览与取帧：回看 2.2、2.3 与 Q2、Q3、Q7、Q9。
+- 编码、请求与线程：回看 2.4、2.5、2.6、2.7 与 Q4-Q8、Q10；buffer/fence 细节见 07 篇，编码 Demo 见 `camera/demos/06_encode`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

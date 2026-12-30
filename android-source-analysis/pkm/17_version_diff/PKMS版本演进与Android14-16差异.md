@@ -515,4 +515,102 @@ adb shell logcat | grep -i -E "linker|page size|dlopen"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 13 的安装/扫描/权限主链基本概念；知道新版本会带来行为变更；知道 `targetSdkVersion` 会影响运行行为 | 不看本文能说出「为什么升级系统后旧补丁可能失效」 | 答不出先补 1.1 的三个问题和 1.2 的 6 个设计要点 |
+| 最近发展区（借力可学会） | Android 14 update ownership 与安装约束、32 位应用提示；Android 15 app archiving（`PackageArchiver`/`ArchiveState`）；16 KB 页对 ELF 对齐与加载的影响；Android 16 enforcement 收紧与受限备份；APEX/Mainline 边界；包可见性 `AppsFilter`；SDK 沙箱；按 tag 读新版源码的方法 | 借助 1.3 的核对流程、2.1-2.7 的「变化/为什么/影响/排障」四段与 3 节迁移决策图，能对任一能力说出「Android 13 vs 14/15/16 差在哪、用什么命令验证」 | 先看 1.3/1.5/8.3 → 合上文档口述某条线的版本迁移 → 只卡壳处回看 2.x |
+| 超出当前区（暂不要求） | APEX 镜像格式与 dm-verity 实现、各 OEM 私有 PKMS 扩展、App Bundle/bundletool 构建细节、AOSP 内部 Flags 服务实现、`android-14/15/16` 的具体行号 | 知道它们属文件系统/OEM/构建工具/平台开关边界即可，不要求能改；本文明确不为新版编造行号 | 读第 6 章边界说明与 8.4 源码位置索引；落地前按 tag 复核 |
+
+**先行组织者（读前 30 秒）**：把 Android 版本升级想成「同一栋楼逐年加装门禁」——楼还是那栋（PKMS 主链），但每年加一道新规矩：14 年加「谁有权换门锁」（update ownership）和「进门前的等待区」（安装约束），15 年加「把房间封存但东西留着的储物柜」（app archiving）和「换更高门槛的台阶」（16 KB 页），16 年把「换门锁必须按登记的所有者来」变成强制执行（enforcement），还有「临时通行证」（restricted backup）。老住户不能只拿旧钥匙，要先看自己在哪一年、跨过哪道门槛。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. 安装所有权：`InstallSourceInfo.getUpdateOwnerPackageName()`、`PackageInstaller.SessionParams.setRequestUpdateOwnership()` 与 `INSTALL_REQUEST_UPDATE_OWNERSHIP`、`STATUS_PENDING_USER_ACTION`，对照 `InstallSourceInfo.java` / `PackageInstaller.java` 路径（2.1、2.5）。
+2. 归档：`PackageInstaller.requestArchive` / `requestUnarchive` / `installPackageArchived`、`PackageArchiver.java`、`ArchiveState` 与 `DELETE_ARCHIVE | DELETE_KEEP_DATA`（2.3）。
+3. 16 KB 与可见性：`PRODUCT_MAX_PAGE_SIZE_SUPPORTED := 16384`、`android:pageSizeCompat`、`bionic.linker.16kb.app_compat.enabled`（2.4）；`AppsFilter` / `<queries>` / `pm log-visibility --enable <包名>`（2.7）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 update owner、ArchiveState、PT_LOAD 这些词，把「为什么换新款 Android 后旧做法会出问题」讲明白。
+
+**我的 30 秒人话版**：
+> 新版 Android 不是在原来的管家上多塞几个按钮，而是逐年加新规矩：14 代开始，谁先装了这个 App 谁就被登记成「有权继续更新的人」，别人想覆盖得先问用户；15 代开始，可以「把 App 的代码拿走、只留数据」，桌面图标还在，点一下再装回来；15/16 代还要求 App 里的底层库按更大的内存页对齐，不然装得上却跑不起来；16 代把「只有登记的所有者能更新」变成硬性执行。所以拿到一个老定制去升级，第一步是查它跨过了哪条线，再逐条用命令验证，而不是拿老经验直接套。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「谁有权继续更新」怎么判 | 2.1、2.5、Q1、Q2：`InstallSourceInfo.getUpdateOwnerPackageName()` 与 `setRequestUpdateOwnership()`、`STATUS_PENDING_USER_ACTION` | 14 引入「更新所有者」概念（与 installer of record 不同），16 起 enforcement 按 update owner 判定 |
+| 「拿走代码只留数据」和卸载有什么区别 | 2.3 归档 vs 卸载对比表、Q3、Q4 | 归档删 APK/缓存、留用户数据与 Launcher 合成入口，状态为 `installed=false` + `ArchiveState`，由 `PackageArchiver` 持久化 |
+| 「装得上却跑不起来」为什么 | 2.4、Q6：`PRODUCT_MAX_PAGE_SIZE_SUPPORTED := 16384`、`pageSizeCompat`、`bionic.linker.16kb.app_compat.enabled` | 16 KB 页设备上 native `.so` 的 `PT_LOAD` 对齐必须满足要求，`pm install` 成功不等于能加载 |
+| 为什么旧补丁要按 tag 重读 | 1.5 的 4 条方法、8.4 源码位置索引、8.5 提示 | 新版结论只给路径与 tag（如 `android-15.0.0_r*`），不是本基线实测，不保证行号 |
+
+**本轮过关标准**：合上文档，能用「逐年加装门禁」讲清 14/15/16 各自加了什么规矩，并说出为什么升级前要逐条核对而不是背结论。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：有 `INSTALL_PACKAGES` 为什么还可能被要求用户确认，甚至收到 `STATUS_PENDING_USER_ACTION`？
+   - **答**：Android 14 起引入 update ownership，首次安装者可声明为 update owner，其他安装器更新时系统要求用户确认；旧补丁假设「有权限就能静默覆盖」会失效，需处理用户确认与安装约束回调（`commitSessionAfterInstallConstraintsAreMet()` / `waitForInstallConstraints()`）。`PROPERTY_LEGACY_UPDATE_OWNERSHIP_DENYLIST` 只是过渡手段。
+   - **源码证据**：2.1「对定制的影响」与「排障入口」、2.2、Q1。
+2. **追问**：归档和「卸载但保留数据」到底差在哪？多用户下有什么坑？
+   - **答**：两者都删 APK 留数据，但归档保留 Launcher 合成入口、有 `ArchiveState` 且 `installed=false`，可由 `requestUnarchive()` 恢复（交给 update owner 处理）；多用户下另一用户仍装该包时共享代码目录可能删不掉，释放空间小于预期。
+   - **源码证据**：2.3 归档对比表与「对定制/排障的影响」、Q3、Q4、Q5。
+3. **追问**：16 KB 页设备上「`pm install` 成功」为什么不够？
+   - **答**：安装接口不变，但 native `.so` 的 ELF 段对齐需满足 16 KB，不满足会加载失败或进兼容模式；要看 linker/`dlopen` 日志与 `/proc/maps`，`getprop ro.product.cpu.abilist` 的排查也只说明 ABI 而非对齐。兼容开关（`android:pageSizeCompat`、`bionic.linker.16kb.app_compat.enabled`、`pm.16kb.app_compat.disabled`）可过渡但不能长期依赖。
+   - **源码证据**：2.4、Q6、8.1 第 4 点。
+4. **追问**：包查询不到，一定是权限被拒吗？怎么查？
+   - **答**：不是。`AppsFilter` 是查询返回路径过滤不是权限拒绝；先看 targetSdk 与 `<queries>`/`QUERY_ALL_PACKAGES`，用 `pm log-visibility --enable <包名>` 与 `dumpsys package queries` 排查；系统应用也要显式声明可见性。
+   - **源码证据**：2.7「包可见性」、Q9、8.1 第 6 点。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「archiving 就是压缩」→ 错。它删除 APK、保留数据与 Launcher 入口，不是 zip（2.3、8.1 第 1 点）。
+- **反例 2**：「有 `INSTALL_PACKAGES` 就能静默更新任何应用」→ 错。Android 14+ 有 update ownership（8.1 第 2 点、Q1）。
+- **反例 3**：「installer of record 就是 update owner」→ 错。前者是谁最后安装/更新，后者是谁被授权继续更新；Android 16 enforcement 按 update owner（Q2、8.1 第 3 点）。
+- **反例 4**：「`pm install` 成功 = 能在 16 KB 设备上跑」→ 错。还要查 ELF 对齐与 linker 日志（8.1 第 4 点、Q6）。
+- **反例 5**：「AppsFilter 过滤就是权限系统 / 系统签名就全可见」→ 错。它是查询结果过滤而非 `checkPermission`，系统应用也要声明可见性（8.1 第 6 点、Q9）。
+- **反例 6**：「APEX 当普通 APK 改就行」→ 错。APEX 有独立签名/激活/回滚流程，激活失败还会让依赖它的 APK 不可见（2.6、Q8、8.1 第 5 点）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 分不清 update owner 与 installer of record，或不知道 14 引入/16 强制的差别 → 回看 2.1、2.5、Q1、Q2、Q7。
+2. 把 archiving 当成「卸载」或「压缩」，说不出 `ArchiveState`/`DELETE_ARCHIVE | DELETE_KEEP_DATA`/`PackageArchiver.java` → 回看 2.3、Q3、Q4。
+3. 说不出 16 KB 页影响的是 ELF 对齐与加载而不是安装接口，或以为 `pm install` 成功就没事 → 回看 2.4、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到具体项目的升级核对。
+
+**三句话压缩版**：
+1. **是什么**：PKMS 版本演进是安装所有权、归档、增量/暂存、APEX/Mainline、包可见性、SDK 沙箱、16 KB 页几条线同时推进，不是多几个 API。
+2. **怎么走**：先固定目标版本与 tag（`android-14.0.0_r*` / `android-15.0.0_r*` / `android-16.0.0_r*`，1.5）→ 按 1.3 的「安装所有权 → 归档/增量 → APEX/Mainline → 可见性/沙箱 → 16 KB」逐条核对 → 每条落到「接口、默认值、源码路径、排障命令」→ 用 3 节迁移检查清单与 8.2 按版本命令台架验证（`dumpsys package`、`pm archive`、`pm log-visibility`、`dumpsys apex`、linker 日志）。
+3. **为什么/边界**：安全收紧、存储与升级效率、生态治理共同驱动；新版结论不是本基线实测、不保证行号，落地前按目标版本源码树复核；APEX 镜像/OEM 扩展/构建工具属边界外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画时间轴：Android 13（基线）→ 14（update ownership 引入 / 安装约束、32 位提示 / SDK Runtime）→ 15（app archiving / 16 KB 支持 / APEX 扩展）→ 16（enforcement 收紧 / 16 KB 普及 / 受限备份）；每格下方挂对应接口名（`setRequestUpdateOwnership()`、`requestArchive`、`pageSizeCompat`、`setRequireUserAction`）；中间竖画「接口 → 默认值 → 源码路径（`InstallPackageHelper`/`PackageArchiver.java`/`ApexManager`）→ 命令）」四列；底部画 3 节迁移决策图三分支（targetSdk 34/35/36）+ 回归五件事（安装/更新/卸载/多用户/恢复）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现有 Android 13 定制要升到 Android 15，且预置应用商店、带 native 库、有系统组件在 APEX 里，按本专题该核对哪几条线、用什么命令闭环？
+- 参考思路：同——沿用 1.3 的逐条核对法，先固定 tag `android-15.0.0_r*`；不同——重点落在 3 节迁移检查清单的 15 相关项：update ownership 延续（商店要处理确认）、app archiving（Launcher 理解归档状态、`pm archive`/`pm request-unarchive`）、16 KB（预置 `.so` 做 ELF 对齐检查、看 linker 日志）、APEX（确认 `SCAN_AS_APK_IN_APEX` 与 `dumpsys apex`/`logcat -s apexd`）、可见性补 `<queries>`。
+- **参考思路的正确性提示**：Android 15 结论来自本文基于公开资料与路径的整理（8.5 说明），不是本基线实测；实际源码行号与默认值须在目标 tag 源码树和设备上复核。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档画出 Android 13→14→15→16 时间轴并各标一条能力线与对应 API 名（`setRequestUpdateOwnership()`、`requestArchive`、`pageSizeCompat`、`setRequireUserAction`）。
+2. 解释 update owner vs installer of record、归档 vs 卸载保留数据的区别，各说出一个判断命令或状态字段。
+3. 给定「`pm install` 成功但 App 启动闪退、日志有 dlopen 错误」与「升级后商店更新被要求用户确认」两个现场，分别按 2.4/2.1 给出排查与修改方向。
+
+**回到原文补课路径**：
+- 版本维度与方法：回看 1.1、1.2、1.3、1.5、3 节决策图与检查清单。
+- 安装所有权/约束：回看 2.1、2.2、2.5、Q1、Q2、Q7。
+- 归档：回看 2.3、Q3、Q4、Q5；16 KB：回看 2.4、Q6。
+- APEX/可见性/沙箱/签名：回看 2.6、2.7、Q8、Q9、Q10；速查与索引：回看 8.1-8.5；衔接 `11_apex`、`12_split_bundle`、`15_uid_selinux`、`18_debugging`。
+
+---
+
 > 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [PKMS 调试手册](../18_debugging/PKMS调试手册.md)。

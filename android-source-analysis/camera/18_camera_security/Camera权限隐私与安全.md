@@ -453,6 +453,101 @@ adb shell cmd package resolve-activity --brief -a android.media.action.IMAGE_CAP
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把六层防线从「记住表」变成「会排障」：先用 ZPD 找到自己习惯漏掉的那一层，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛追问与反例、第 3 轮压缩成三句话并迁移到其它敏感权限。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Android 运行时权限、会用 `adb shell`、听说过 SELinux | 不看本文能说出「有权限不代表一定能用」 | 答不出先补 1.1 六层表 |
+| 最近发展区（借力可学会） | CAMERA 权限、`OP_CAMERA` AppOps、Sensor Privacy、SystemCameraKind、SELinux avc、protected buffer 与 camera injection 六层 | 借助 2.1-2.7 的 `CameraService.cpp:1273`、`:3477`、`:3450`，能按六层顺序说出每层的命令 | 先看 2.1/2.2 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | gralloc protected usage 驱动实现、SurfaceFlinger secure layer 合成细节、各平台 sepolicy 文件差异 | 知道它们属于数据面与平台策略边界即可 | 读第 6 章边界说明；按项目实际 sepolicy 调整 |
+
+**先行组织者（读前 30 秒）**：相机访问控制像机场六道安检——先查登机牌（`CAMERA` 权限），再过闸机看是否被临时关闭（AppOps `OP_CAMERA`），再看隐私告示牌（Sensor Privacy），前台核对你能进哪间候机室（SystemCameraKind），机房门口刷门禁卡（SELinux），最后给敏感画面加防偷窥遮罩（protected buffer）。六道是「与」关系，任何一道不过都打不开。
+
+**本专题 3 个代码锚点（记住这 3 处，排查就不会乱）**：
+1. `validateConnectLocked`（`CameraService.cpp:1174`）里的 `checkPermission`（`:1273`）：连接前的权限门。
+2. `mAppOpsManager->checkOp`（`:3477`）与 `startOpNoThrow`（`:3514`）：运行时开关门。
+3. `SystemCameraKind`（`CameraProviderManager.h:80-86`）与 `CameraService.cpp:1621-1657`：系统/隐藏安全相机的可见性门。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 AppOps、SELinux、protected buffer 这些词，把「为什么给了相机权限仍可能打不开、以及怎么防截屏」讲明白。
+
+**我的 30 秒人话版**：
+> 手机里的摄像头不是每个 App 都能碰。系统设了六道关：安装时拿到的许可、用户在设置里随时能关的开关、一个全局的相机隐私开关、系统内部把摄像头分成公开/仅系统/保密三类、操作系统内核那层的访问许可证、以及敏感画面防截屏的遮罩。这六道必须全部通过；所以「权限给了还打不开」很正常，要从外到内一层层查。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「设置里能关的开关」和权限差在哪 | `checkOp`（`:3477`）只看当前模式，`startOpNoThrow`（`:3514`）启动一次 op，`noteOp`（`:3537`）只记录不阻断（2.2 节） | 权限决定「能不能申请」，AppOps 决定「当前是否允许使用」 |
+| 「全局隐私开关」谁检查 | `isCameraPrivacyEnabled`（`CameraService.cpp:3450-3452`） | Sensor Privacy 能在不撤销权限的情况下阻断相机（2.3 节） |
+| 「仅系统/保密相机」怎么区分 | `CameraProviderManager.h:80-86` 的 `SYSTEM_ONLY_CAMERA`、`HIDDEN_SECURE_CAMERA`；`CameraService.cpp:1621-1657`（2.5 节） | SYSTEM_ONLY 看权限，HIDDEN_SECURE 对普通客户端直接拒绝 |
+
+**本轮过关标准**：合上文档，能用「六道安检」讲清相机打不开的六种可能，并说出「为什么光查 `pm list permissions` 不够」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：App 已经调过 `checkSelfPermission` 了，服务端为什么还要再查一遍？
+   - **答**：App 侧检查可能被改包或 hook 绕过；服务端必须按 `callingUid/callingPid` 重新校验，连接时走 `connectHelper`（`:1791`）调 `validateConnectLocked`（`:1174`）。
+   - **源码证据**：`CameraService.cpp` 行 1174 / 行 1273（2.1 节）。
+2. **追问**：`checkOp`、`startOpNoThrow`、`noteOp` 三个 AppOps 调用有什么区别？
+   - **答**：`checkOp` 只看当前模式；`startOpNoThrow` 会启动一次 op（用于前台使用）；`noteOp` 只记录不阻断。
+   - **源码证据**：`CameraService.cpp:3472-3537`，行 3477、行 3514、行 3537（2.2 节、Q2）。
+3. **追问**：权限、AppOps、隐私开关都放行，相机还是打不开，还可能堵在哪？
+   - **答**：`SystemCameraKind`（普通客户端连 `HIDDEN_SECURE_CAMERA` 会被 `Rejecting access to secure hidden camera` 拒绝）或 SELinux avc denied。
+   - **源码证据**：`CameraService.cpp:1621-1657`、`CameraProviderManager.h:80-86`；策略文件 `mtk_hal_camera.te`、`hal_camera_default.te`（2.5、2.6 节）。
+4. **追问**：怎么证明根因是 avc denied，而不是 HAL 卡死？
+   - **答**：`adb logcat -b all | grep -i "avc.*camera"` 看 `scontext=u:r:hal_camera_default:s0` 等上下文与访问节点（video/ion/gralloc）；按最小权限补 `allow`，或用 `adb shell ls -Z /dev/video*` 核对域，不能用长期 `permissive` 掩盖。
+   - **源码证据**：2.6 节的 avc 日志样例与三条排查命令（Q6、2.8 节复盘）。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「有 CAMERA 权限就能用相机」→ 错。权限只是第一层，后面还有 AppOps、Sensor Privacy、SystemCameraKind、SELinux、protected buffer（1.4 节、8.4 节）。
+- **反例 2**：「AppOps 就是权限」→ 错。两者独立，用户可以只关 AppOps 不撤销权限，用 `appops get <包名> CAMERA` 可查（2.2 节）。
+- **反例 3**：「把 camera id 藏起来就能防第三方枚举」→ 错。框架仍可能枚举到，必须用 `SYSTEM_ONLY_CAMERA`/`HIDDEN_SECURE_CAMERA` 与权限判定（Q9）。
+- **反例 4**：「secure camera 就是加个 flag」→ 错。HAL、gralloc、SurfaceFlinger 要全链路配合，用 `screencap` 验黑屏（2.7 节、Q7）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 排障只会说「重启试试 / 查权限」，说不出 AppOps 与 Sensor Privacy 的检查点 → 回看 2.2、2.3。
+2. 把 `SYSTEM_ONLY_CAMERA` 与 `HIDDEN_SECURE_CAMERA` 说反 → 回看 2.5、Q4。
+3. 说不出 avc denied 的排查命令或打算长期 permissive → 回看 2.6、Q6、8.1 节。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清六层防线，并能把同一套「权限 ≠ 运行时开关 ≠ 系统策略 ≠ 服务端校验」框架迁移到麦克风、位置等敏感权限。
+
+**三句话压缩版**：
+1. **是什么**：Camera 安全是 CAMERA 权限、AppOps `OP_CAMERA`、Sensor Privacy、SystemCameraKind、SELinux、protected buffer 六层「与」门叠加，不是单个权限。
+2. **怎么走**：`validateConnectLocked`（`:1174`）查权限（`:1273`）→ `checkOp`/`startOpNoThrow`（`:3477`/`:3514`）查 AppOps → `isCameraPrivacyEnabled`（`:3450`）查隐私 → `SystemCameraKind`（`CameraProviderManager.h:80-86`）判可见性 → HAL 访问节点受 SELinux 约束 → secure 输出走 protected buffer。
+3. **为什么/边界**：每层都能独立拒绝，排障必须从外到内；gralloc/SF 合成细节与平台 sepolicy 差异属边界之外，用 `adb logcat -b all | grep -i avc`、`adb shell appops get <包名> CAMERA`、`adb shell dumpsys sensor_privacy` 取证。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画六个从上到下的门框：`CAMERA 权限` → `AppOps OP_CAMERA` → `Sensor Privacy` → `SystemCameraKind` → `SELinux` → `protected buffer`。每个门框旁标一个命令（`appops get`、`dumpsys sensor_privacy`、`dumpsys media.camera | grep -i secure`、`logcat -b all | grep -i avc`）。再在旁边补一句「任一层拒绝 = 打不开」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把这里的六层思路迁移到麦克风权限，哪些层一一对应、哪些要改？
+- 参考思路：对应的是「权限 → AppOps op → 隐私开关 → 服务端 connect 校验 → SELinux」的分层排查；要改的是 camera 特有的 `SystemCameraKind` 与 protected buffer 换成音频侧的设备可见性与音频策略。核心方法论不变：权限只是第一层，服务端必须重查。
+- **参考思路的正确性提示**：本文只实测了 Camera 栈六层；麦克风侧具体类名与策略本文未核，按同样分层思路去查对应源码。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出六层防线并给每层配一个验证命令。
+2. 解释「有权限、AppOps 允许仍打不开」的三种可能，并说出各自证据。
+3. 给定 `openCamera` 返回 `ERROR_CAMERA_DISABLED`，按六层排查表给出排查顺序。
+
+**回到原文补课路径**：
+- 权限与 AppOps：回看 2.1、2.2、Q1、Q2。
+- 隐私与系统相机：回看 2.3、2.5、Q3、Q4。
+- SELinux 与 secure：回看 2.6、2.7、Q6、Q7。
+- 验收清单：回看 2.8、2.9；故障排查见 `20_troubleshooting`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

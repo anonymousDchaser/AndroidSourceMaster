@@ -8,6 +8,39 @@
 > **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；所有行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先分清两套值与常量表 → 跟更新入口与 LRU 遍历 → 手工演算 OOM 评分 → 手工演算 minfree 映射并跟到 lmkd → 看内存压力联动。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant Ev as 事件源
+    participant OA as OomAdjuster
+    participant PSR as ProcessStateRecord
+    participant PL as ProcessList
+    participant LMK as lmkd
+    participant LMD as LowMemDetector
+    participant AP as AppProfiler
+    participant Rank as CacheOomRanker
+    Ev->>OA: updateOomAdjLocked 行431
+    OA->>OA: updateOomAdjLSP 行438 / performUpdateOomAdjLSP 行454
+    OA->>OA: updateOomAdjInnerLSP 倒序遍历 LRU 行754 / 行814
+    OA->>OA: computeOomAdjLSP 主链七分支 行1586 到 行1647
+    OA->>OA: 可见性修正 行1665 前台服务提升 行1685
+    OA->>PSR: 写 mCurAdj 等字段 行74 / 行117
+    OA->>OA: 差异检测 getCurAdj 不等于 getSetAdj 行2613
+    alt 值发生变化
+        OA->>PL: setOomAdj pid uid curAdj 行2614
+        PL->>LMK: writeLmkd 4 个 int LMK_PROCPRIO 行1406 / 行1410
+        OA->>PSR: setSetAdj curAdj 行2620
+    else 值未变化
+        Note over OA: 跳过不下发
+    end
+    OA->>Rank: useOomReranking 为真才重排 行828 / 行256
+    OA->>OA: assignCachedAdjIfNecessary 无条件执行 行832
+    LMD->>LMD: LowMemThread run 等 PSI 压力事件 行93
+    LMD-->>AP: 压力事件驱动 updateLowMemStateLSP 行952
+    AP->>Ev: 下发 onTrimMemory 级别 行1021 / 行1037
+```
+**看图要点**：OOM 管理是「compute 与 apply 分离」：`OomAdjuster` 倒序遍历 LRU，用 `computeOomAdjLSP` 主链七分支加可见性与前台服务修正算出 `mCurAdj`，只在 `mCurAdj != mSetAdj` 时才经 `ProcessList.setOomAdj` 写 lmkd socket，调度组走另一条异步通道；低内存压力由 `LowMemDetector` 的 PSI 驱动 `AppProfiler` 先下发 `onTrimMemory` 让应用释放，杀进程是 lmkd 按 6 档 minfree 映射的最后手段，`CacheOomRanker` 默认关闭而 `assignCachedAdjIfNecessary` 无条件执行。
+
 ---
 
 ## Stage 1：地基——两套值、官方总纲与常量表
@@ -27,6 +60,29 @@
 3. 常量方向：最稳 `NATIVE_ADJ=-1000`（行 281）、`SYSTEM_ADJ=-900`（行 277）、`PERSISTENT_PROC_ADJ=-800`（行 274）、`FOREGROUND_APP_ADJ=0`（行 266）、`VISIBLE_APP_ADJ=100`（行 256）、`PERCEPTIBLE_APP_ADJ=200`（行 252）、`SERVICE_ADJ=500`（行 229）、`CACHED_APP_MIN_ADJ=900`（行 199）、`CACHED_APP_MAX_ADJ=999`（行 198）、`UNKNOWN_ADJ=1001`（行 194）、`INVALID_ADJ=-10000`（行 189）。
 4. `UNKNOWN_ADJ=1001` 是**哨兵值**不是真实档位，`setOomAdj` 遇到它直接 return（行 1401-1402），所以永远进不了内核映射。
 5. LMK 协议常量在行 347-356：`LMK_TARGET=0`、`LMK_PROCPRIO=1`、`LMK_PROCREMOVE=2`、`LMK_PROCPURGE=3`、`LMK_SUBSCRIBE=5`、`LMK_PROCKILL=6` 等。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant OA as OomAdjuster
+    participant PSR as ProcessStateRecord
+    participant PL as ProcessList
+    participant LMK as lmkd
+    OA->>OA: 三类调整对象 Process State Oom Adj Scheduler Group
+    OA->>OA: 找进程 到 compute 到 apply
+    OA->>OA: mAdjSeq 检测依赖环
+    PSR->>PSR: mCurRawAdj 行62 与 mSetRawAdj 行68
+    PSR->>PSR: mCurAdj 行74 public 与 mSetAdj 行80
+    PSR->>PSR: mCurProcState 行117 与 mSetProcState 行135
+    Note over PSR: 只有 mCurAdj 不等于 mSetAdj 才写内核
+    PL->>PL: INVALID_ADJ -10000 行189 / UNKNOWN_ADJ 1001 行194
+    PL->>PL: CACHED_APP_MAX_ADJ 999 行198 / CACHED_APP_MIN_ADJ 900 行199
+    PL->>PL: SERVICE_ADJ 500 行229 / VISIBLE_APP_ADJ 100 行256
+    PL->>PL: NATIVE_ADJ -1000 行281 / SYSTEM_ADJ -900 行277
+    PL->>PL: LMK_TARGET 0 到 LMK_PROCKILL 6 行347 到 行356
+    PL->>LMK: setOomAdj 遇到 UNKNOWN_ADJ 直接 return 行1401
+```
+**看图要点**：`mCurAdj` 与 `mSetAdj` 成对存在，只有二者不同才真正下发；adj 越大越危险，`UNKNOWN_ADJ=1001` 是哨兵值而非真实档位。
 
 **自测问题**：
 - Q1-1：adj 越大越安全还是越危险？（越大越危险；`CACHED_APP_MAX_ADJ=999` 最易被杀。）
@@ -54,6 +110,36 @@
 > 行 1498-1504 有 `厂商` 厂商冻结白名单（`mVendorConfig.isFreezeWhitelisted`），AOSP 无——见卡点清单。
 
 **自测问题**：
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Ev as 外部入口
+    participant OA as OomAdjuster
+    participant PSR as ProcessStateRecord
+    participant Rank as CacheOomRanker
+    Ev->>OA: updateOomAdjLocked 行431
+    OA->>OA: updateOomAdjLSP 行438
+    OA->>OA: performUpdateOomAdjLSP 行454
+    alt 单进程路径 行500
+        OA->>OA: computeOomAdjLSP 行399 计算
+        OA->>OA: 无变化且无环提前返回 行526 / 行527
+        OA->>OA: 成环进程加入 mPendingProcessSet 行547
+    else 全体路径 updateOomAdjInnerLSP 行754
+        OA->>PSR: 从 numProc-1 倒序遍历 activeProcesses 行814
+        OA->>OA: 逐进程 computeOomAdjLSP 行819
+        OA->>OA: retryCycles 记录 containsCycle 行822
+    end
+    alt useOomReranking 为真 行828
+        OA->>Rank: useOomReranking 为真重排序 行828
+    else 开关关闭
+        Note over OA: 跳过重排序
+    end
+    OA->>OA: assignCachedAdjIfNecessary 无条件执行 行832
+    Note over OA: OOM_ADJ_REASON 常量 行129 / 行135
+```
+**看图要点**：单进程入口带成环二次扫描，全体路径从 LRU 尾部倒序遍历让最近使用的进程优先拿到更优 adj；`CacheOomRanker` 受开关控制，而 `assignCachedAdjIfNecessary`（行 832）无条件执行。
+
+**自测问题**：
 - Q2-1：为什么遍历要从 LRU 尾部向头部？（让最近使用的进程优先拿到更优 adj，越老越容易归为 cached。）
 - Q2-2：`assignCachedAdjIfNecessary` 一定执行吗？（是，行 832 无条件调用；`CacheOomRanker` 才受开关控制。）
 
@@ -73,6 +159,39 @@
 2. 主链（命中即停）：① 行 1586 top app + `PROCESS_STATE_TOP` → adj=0 / `top-activity`；② 行 1597 远程动画 → adj=100 / `running-remote-anim`；③ 行 1605 instrumentation → adj=0 / `instrumentation`；④ 行 1614 收广播 → adj=0 / `broadcast`；⑤ 行 1627 执行 Service 回调 → adj=0 / `exec-service`；⑥ 行 1638 `app == topApp` 但未满足① → adj=0 / `top-sleeping`；⑦ 行 1647 其余 → `adj = cachedAdj`、`cch-empty`。
 3. 修正环节：行 1665-1675 `computeOomAdjFromActivitiesIfNecessary` 按 Activity 可见性改写 adj/procState；行 1685-1697 若仍有 `psr.hasForegroundServices()` 且 adj 偏大，则提升到 `PERCEPTIBLE_APP_ADJ=200` / `FOREGROUND_SERVICE` / `fg-service`。
 4. 行 1498-1504 的厂商冻结白名单命中后会 `setShouldNotFreeze(true)`，影响后续冻结/压缩决策而非直接改 adj。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant OA as OomAdjuster
+    participant App as ProcessRecord
+    participant AR as ActivityRecord 可见性
+    OA->>OA: computeOomAdjLSP 行1458
+    alt mAdjSeq 等于 state.getAdjSeq 行1462
+        OA->>OA: 检测成环 setContainsCycle true 行1469
+        OA->>OA: 加入 mProcessesInCycle 行1470 提前返回
+    else app.getThread 为 null 行1476
+        OA->>App: 置 CACHED_EMPTY 行1479
+        OA->>App: 置 CACHED_APP_MAX_ADJ 999 行1480 返回
+    end
+    OA->>OA: 主链判定 行1586 到 行1647 命中即停
+    alt 行1586 top app
+        OA->>App: adj 0 top-activity
+    else 行1597 远程动画
+        OA->>App: adj 100 running-remote-anim
+    else 行1605 instrumentation 或 行1614 收广播 或 行1627 执行 Service 回调
+        OA->>App: adj 0
+    else 行1638 app 等于 topApp
+        OA->>App: adj 0 top-sleeping
+    else 行1647 其余
+        OA->>App: adj 设为 cachedAdj cch-empty
+    end
+    OA->>OA: computeOomAdjFromActivitiesIfNecessary 行1665
+    alt 仍有前台服务且 adj 大于 200 行1685
+        OA->>App: 提升到 PERCEPTIBLE_APP_ADJ 200 fg-service
+    end
+```
+**看图要点**：两道前置提前返回分别拦住同轮已算/成环进程与未 attach 进程；主链七分支命中即停，可见性修正与前台服务提升发生在主链之后，所以已命中 adj 为 0 的进程不会再被 1685 修正。
 
 ### 手工演算（拿纸笔算，别只看结论）
 
@@ -110,6 +229,34 @@
 4. `LmkdConnection` 用 `LocalSocket(SOCKET_SEQPACKET)`（行 253）连 `"lmkd"`（行 255）；`LMKD_REPLY_MAX_SIZE=222`（行 53）。`onLmkdConnect`（行 1450）连接建立时下发 `LMK_TARGET` / `LMK_PROCPURGE` / `LMK_SUBSCRIBE`。
 5. 映射表：行 384-387 `mOomAdj = {0, 100, 200, 250, 900, 950}`；行 390-393 `mOomMinFreeLow = {12288, 18432, 24576, 36864, 43008, 49152}` KB；行 396-399 `mOomMinFreeHigh = {73728, 92160, 110592, 129024, 147456, 184320}` KB。行 382 注释明说「OOM killer only supports 6 slots」。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant OA as OomAdjuster
+    participant PSR as ProcessStateRecord
+    participant PL as ProcessList
+    participant LMK as lmkd
+    OA->>PSR: applyOomAdjLSP 差异检测 行2613
+    alt getCurAdj 不等于 getSetAdj
+        OA->>PL: setOomAdj pid uid curAdj 行2614
+    else 相等
+        Note over OA,PL: 跳过不写 socket
+    end
+    PL->>PL: pid 小于等于 0 行1398 或 amt 等于 UNKNOWN_ADJ 行1401 直接 return
+    PL->>PL: 写 4 个 int LMK_PROCPRIO pid uid amt 行1406 到 行1409
+    PL->>LMK: writeLmkd 行1410
+    Note over PL: 耗时大于 250ms 打 SLOW OOM ADJ 行1412
+    OA->>PSR: setSetAdj curAdj 行2620
+    OA->>PSR: uidRec.noteProcAdjChanged 行2622 / setVerifiedAdj INVALID_ADJ 行2624
+    alt setSchedGroup 不相同 行2627
+        OA->>OA: mProcessGroupHandler 异步写 cgroup 行2631
+    end
+    PL->>LMK: LmkdConnection 连接后 onLmkdConnect 下发 LMK_TARGET 行1450
+    PL->>LMK: 进程死亡发 LMK_PROCREMOVE 行1421 / 行1429
+    Note over PL: 6 槽位 mOomAdj 行384 到 mOomMinFreeHigh 行399
+```
+**看图要点**：只有 `getCurAdj() != getSetAdj()`（行 2613）才调用 `setOomAdj` 写 lmkd socket，`pid <= 0` 或 `UNKNOWN_ADJ` 直接 return；调度组是经 `mProcessGroupHandler` 异步写 cgroup 的另一条通道，6 槽位 minfree 映射表决定跌破某档时进入候选的 adj 范围。
+
 ### 手工演算（用高配设备的 minfreeHigh）
 
 设 free 从 200MB 逐步下降：
@@ -146,6 +293,33 @@
 2. `AppProfiler.updateLowMemStateLSP`（行 952）在行 966-968 用 `TRIM_CRITICAL_THRESHOLD=3` / `TRIM_LOW_THRESHOLD=5`（`ProcessList.java` 行 303/306）判缓存数量；前台级别在行 1021 设 `TRIM_MEMORY_RUNNING_CRITICAL`；缓存进程从 `TRIM_MEMORY_COMPLETE`（行 1037）逐级降到 `MODERATE`（行 1067）/`BACKGROUND`（行 1070）；UI 隐藏下发 `TRIM_MEMORY_UI_HIDDEN`（行 1131）。
 3. 可调参数：`DEFAULT_MAX_CACHED_PROCESSES=32`（行 149）、`MAX_CACHED_PROCESSES=32`（行 340）、`CUR_TRIM_EMPTY_PROCESSES`（行 752）、`CUR_TRIM_CACHED_PROCESSES`（行 756-757）、空进程最长 30 分钟（行 763）。
 4. `CacheOomRanker`：开关 `use_oom_re_ranking` 默认 **false**（行 39-40）；`NUMBER_TO_RE_RANK=8`（行 44）、LRU 权重 0.35f（行 61）、USES 权重 0.5f（行 65）、RSS 权重 0.15f（行 69）；重排序入口 `reRankLruCachedAppsLSP`（行 256），由 `OomAdjuster.java` 行 828-830 受开关控制调用。
+
+**自测问题**：
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant LMD as LowMemDetector
+    participant AP as AppProfiler
+    participant PL as ProcessList
+    participant Const as ActivityManagerConstants
+    participant Rank as CacheOomRanker
+    participant OA as OomAdjuster
+    LMD->>LMD: mPressureState 初值 ADJ_MEM_FACTOR_NORMAL 行46
+    LMD->>LMD: native waitForPressure 行90
+    LMD->>LMD: LowMemThread.run 循环等 PSI 压力事件 行93
+    AP->>AP: updateLowMemStateLSP 行952
+    AP->>AP: TRIM_CRITICAL_THRESHOLD 3 与 TRIM_LOW_THRESHOLD 5 行966
+    AP->>AP: 前台设 TRIM_MEMORY_RUNNING_CRITICAL 行1021
+    AP->>AP: 缓存从 TRIM_MEMORY_COMPLETE 降到 MODERATE 行1037 / 行1067
+    AP->>AP: UI 隐藏下发 TRIM_MEMORY_UI_HIDDEN 行1131
+    Const->>AP: DEFAULT_MAX_CACHED_PROCESSES 32 行149 / 行340
+    Const->>AP: CUR_TRIM 系列与空进程 30 分钟 行752 / 行763
+    Rank->>Rank: use_oom_re_ranking 默认 false 行39
+    Rank->>Rank: NUMBER_TO_RE_RANK 8 行44 权重 0.35 与 0.5 与 0.15 行61 到 行69
+    OA->>Rank: 行828 受开关控制调 reRankLruCachedAppsLSP 行256
+    Note over LMD,AP: 低内存先 trim 让应用释放 杀是最后手段
+```
+**看图要点**：低内存感知基于内核 PSI 的 `LowMemThread` 等待，系统第一反应是通过 `updateLowMemStateLSP` 下发不同级别的 `onTrimMemory` 让应用主动释放；`CacheOomRanker` 开关默认 false，缓存进程重排序默认不生效。
 
 **自测问题**：
 - Q5-1：低内存时系统第一反应是杀进程吗？（不是，先 `onTrimMemory` 让应用主动释放；杀是最后手段。）

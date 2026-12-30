@@ -26,6 +26,38 @@
 
 ---
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant M as main.cpp
+    participant FS as FirstStageMain
+    participant SS as SecondStageMain
+    participant P as PropertyService
+    participant RC as LoadBootScripts
+    participant S as Service
+    participant Z as Zygote
+
+    M->>M: main 行53 按参数分流
+    M->>FS: 默认进入第一阶段 行82
+    FS->>FS: FirstStageMain 行218 挂载 proc sys dev
+    FS->>FS: 加载 SELinux policy
+    FS->>M: execv 重新进入 init
+    M->>SS: 带第二阶段参数 行78
+    SS->>P: StartPropertyService 行1059
+    P-->>SS: 返回 property_fd 注册 epoll
+    SS->>RC: LoadBootScripts 行1092
+    RC-->>SS: 解析 init.rc 与厂商 rc
+    SS->>S: 触发 on zygote-start 行1031 执行 start zygote
+    S->>S: Service Start 行553 fork exec app_process64
+    S->>Z: 建立 socket zygote 并启动
+    SS->>S: 触发 on boot 行1063
+    SS->>S: class_start core 行1176 批量拉起
+    S-->>S: Service Reap 行261 处理退出与重启
+```
+
+**看图要点**：main 只负责分流，第一阶段只做挂载与 SELinux，第二阶段才启动属性服务、解析 rc，再通过 trigger 与 class_start 拉起 zygote 等核心服务。
+
 ## Stage 1：main 只做「分流」，真正的初始化在第一/第二阶段
 
 **打开**：`源码根目录\system\core\init\main.cpp` 行 **53-82**；`first_stage_init.cpp` 行 **218** 起；`init.cpp` 行 **932** 起。
@@ -37,6 +69,31 @@
 2. `FirstStageMain`（`first_stage_init.cpp:218`）只做「挂载 + 设备 + SELinux 早期准备」：mount `/proc`、`/sys`、`/dev`，创建 `/dev/console`，加载 SELinux policy，最后 `execv` 重新进入 init 的第二阶段。它**不解析 init.rc**。
 3. `SecondStageMain`（`init.cpp:932`）才是我们常说的 init：初始化属性、解析 rc、启动服务、进入 `epoll` 循环。
 4. 所以「init 启动服务」这句话只对第二阶段成立；第一阶段失败会直接 panic/重启，不会走到 rc。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant M as main.cpp
+    participant F as FirstStageMain
+    participant S as SecondStageMain
+
+    M->>M: main 行53 按参数分流
+    alt 带 subcontext 参数
+        M->>M: 进入子上下文
+    else 第二阶段入口
+        M->>S: SecondStageMain 行78
+    else 默认入口
+        M->>F: FirstStageMain 行82
+        F->>F: 挂载 proc sys dev 并创建 console
+        F->>F: 加载 SELinux policy
+        F->>M: execv 重进 init
+        M->>S: 第二阶段入口 行78
+    end
+    S-->>M: 第二阶段开始解析 rc
+```
+
+**看图要点**：走 FirstStageMain 的路径最终都会 execv 回到 main，再进入 SecondStageMain；第一阶段不解析 init.rc。
 
 **自测问题**：为什么第一阶段要 `execv` 自己重新进第二阶段，而不是在同一个进程里继续跑？（提示：SELinux policy、mount namespace、`/dev` 都换了一套。）
 
@@ -54,6 +111,31 @@
 3. `on property:foo=bar` 不是轮询：属性写入时 property service 会触发对应 trigger，init 在 epoll 循环里执行匹配的 Action。
 4. `on boot`（`init.rc:1063`）是第二阶段后期的一个 trigger；`class_start core/main`（1174/1176）按 class 批量拉起服务。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant S as SecondStageMain
+    participant P as PropertyService
+    participant E as epoll 循环
+    participant R as LoadBootScripts
+    participant A as Action
+
+    S->>P: property_init 后 StartPropertyService 行1059
+    P-->>S: 返回 property_fd
+    S->>E: 注册 property_fd 到 epoll
+    S->>R: LoadBootScripts 行1092
+    R->>R: 解析 init.rc 并按 import 递归
+    R->>R: 解析 system vendor odm 目录 方法在 行322
+    R-->>S: 注册 Action 与 Trigger
+    Note over P,E: 属性写入时由 property service 触发对应 trigger
+    P->>E: 触发 property trigger
+    E->>A: 执行匹配的 Action
+    A->>A: 执行 on boot 行1063 与 class_start 行1176
+```
+
+**看图要点**：先起属性服务再 LoadBootScripts；on property 动作靠属性服务触发 trigger，再由 epoll 循环执行匹配的 Action。
+
 **自测问题**：如果 `StartPropertyService` 失败，`on property` 动作还会执行吗？为什么？
 
 ---
@@ -69,6 +151,37 @@
 2. `oneshot` 服务退出后不再重启；非 oneshot 由 `Service::Reap`（261）在 SIGCHLD 时决定是否重启，`onrestart` 动作在此触发。
 3. zygote 的 rc（`init.zygote64_32.rc:1`）声明 `service zygote /system/bin/app_process64 ... --zygote --start-system-server`，`class main`（:2），`socket zygote stream 660 root system`（:6）。`socket` 让 init 创建并传递 fd，Zygote 才能在固定 socket 上 accept。
 4. `init.rc:1037` 的 `start zygote` 是 trigger 动作，不是 service 定义；service 定义在 zygote 专属 rc 里。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant R as init.zygote64_32.rc
+    participant S as Service
+    participant A as app_process64
+    participant C as 子进程
+
+    R->>S: 行1 定义 service zygote class main 行2
+    R->>S: 行6 socket zygote stream 660 root system
+    Note over S: init 创建 socket 并在启动时传递 fd
+    R->>S: start 命令经 StartIfNotDisabled 行738
+    S->>S: Service Start 行553 检查 disabled oneshot 依赖 可执行文件
+    alt 检查不通过
+        S-->>R: 跳过启动
+    else 检查通过
+        S->>A: fork 后 exec 并带 --zygote --start-system-server
+        A-->>C: 子进程运行
+    end
+    C->>S: 退出触发 SIGCHLD
+    S->>S: Service Reap 行261
+    alt 非 oneshot
+        S->>A: 自动重启并触发 onrestart
+    else oneshot
+        S-->>S: 不再重启
+    end
+```
+
+**看图要点**：Service 启动前先做多项检查，退出后由 Reap 按 oneshot/onrestart 决定是否重启；socket 由 init 创建并传 fd。
 
 **自测问题**：zygote 崩溃后为什么会自动重启？`onrestart` 里为什么还要 `restart audioserver/cameraserver`？（提示：它们依赖 zygote 提供的进程模型/服务。）
 
@@ -86,6 +199,32 @@
 3. 顺序不是「rc 文件从上到下」这么简单：trigger、`class_start`、`exec_start`、`wait_for_prop` 共同决定时序；`on early-init/init/early-fs/fs/post-fs-data` 等早期 trigger 先于 `boot`。
 4. 自定义服务要挂对 class/trigger，否则会出现「服务定义了但没起来」——这是最常见的 init.rc 定制错误。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant P as PropertyService
+    participant R as init.rc
+    participant A as Action
+    participant S as Service
+    participant Z as zygote
+
+    R->>A: 早期 trigger early-init init early-fs fs post-fs-data
+    P-->>A: 属性满足后触发对应 trigger
+    R->>A: on zygote-start 行1031 行1040 行1049
+    A->>S: start statsd 与 netd
+    A->>A: wait_for_prop odsign.verification.done
+    A->>S: start zygote 行1037
+    S->>Z: fork exec app_process64
+    R->>A: on boot 行1063 配置网络 hostname sysctl
+    A->>S: class_start hal 行1174
+    A->>S: class_start core 行1176
+    S-->>S: 批量拉起 class 内服务
+    Note over R,S: class late_start 不会被 on boot 里的 class_start core 拉起
+```
+
+**看图要点**：开机顺序由早期 trigger、zygote-start、on boot 以及 class_start/exec_start/wait_for_prop 共同决定，不是 rc 文件从上到下执行。
+
 **自测问题**：把自定义服务写成 `service mysvc ... class late_start`，它会在 `on boot` 里被拉起吗？为什么？
 
 ---
@@ -100,6 +239,30 @@
 1. init 通过 `socket zygote` 创建 socket 并 fork/exec `app_process64`；zygote 启动后 init 只负责监督（`Service::Reap`），不再参与 Java 世界。
 2. `--start-system-server` 来自 zygote 的 rc 命令行（`init.zygote64_32.rc:1`）；`app_main`（`app_main.cpp:173`）解析 `--zygote`、`--start-system-server`，最终 `runtime.start("com.android.internal.os.ZygoteInit", args, zygote)`（约 `:336`）。
 3. 从这一刻起，开机链进入 Java 层：Zygote → SystemServer → AMS/PKMS/SF 等。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant I as init
+    participant R as init.zygote64_32.rc
+    participant A as app_main
+    participant AR as AndroidRuntime
+    participant Z as ZygoteInit
+
+    R->>I: 行1 service zygote 带 --zygote --start-system-server
+    I->>I: 创建 socket zygote 并 fork exec 行1037
+    I->>A: 启动 app_process64
+    A->>A: 行173 main 解析 --zygote 行266
+    A->>A: 解析 --start-system-server 行269
+    A->>AR: runtime.start ZygoteInit 行336
+    AR->>Z: 进入 ZygoteInit.main 行883
+    Z-->>I: 通过 socket zygote 接收请求
+    Note over I: 之后 init 只做监督 Service Reap 行261 不参与 Java 层
+    Z->>Z: fork system_server 与后续 Java 服务
+```
+
+**看图要点**：--start-system-server 来自 rc 命令行并由 app_main 解析，runtime.start 进入 ZygoteInit 后开机链转入 Java 层。
 
 **自测问题**：init 能看到 system_server 的日志吗？为什么 `logcat` 里 `init` 和 `system_server` 的 tag 是分开的？
 

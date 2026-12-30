@@ -602,6 +602,97 @@ adb shell dumpsys SurfaceFlinger --timestats
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把 validate/present 三段式从「背下三个函数」练成「讲得出时序」：先用 ZPD 定位对协商、攒批与 fence 的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道屏幕一帧要由若干层叠加而成，知道 GPU 与显示硬件都能合成 | 能说出「为什么有的层交 GPU、有的层交硬件」 | 答不出回看 1.1 三段握手概述 |
+| 最近发展区（借力可学会） | validate 只协商不保证上屏、`hasChangesError` 放行 `HAS_CHANGES`、accept 内含二次验证、validate/present 两次 execute、skipValidate 快路径与 `presentOrValidate` 的 state、changed 四类回包与 present/release fence | 借助 2.1-2.6 的代码锚点，能复述「写层属性 → validate 协商 → 取 changed → accept → GPU 渲染 → present 回 fence」 | 先看 2.1/2.2/2.3 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | HAL 内部如何数 plane、判格式并重新验证、FMQ 同步细节、fence 的内核 dma_fence 实现 | 知道属于 HAL 与内核边界即可 | 读第 6 章边界说明，不猜测服务端内部 |
+
+**先行组织者（读前 30 秒）**：把一帧上屏想成「装修验收」——先把所有装修指令写好装信封（写层属性），再交给验收员查能不能按硬件方案落地（validate）；查不行的房间要改回由施工队（GPU）重做，签一份变更确认（accept）后等于自动复验一次；全部通过才正式交付（present），并给每个房间发「可以撤走旧材料」的条子（releaseFence）。
+
+**本专题 3 个代码锚点（记住这 3 处，三段式就散不了）**：
+1. `HWComposer.cpp:407-498`：`getDeviceCompositionChanges` 里的 skipValidate 判定（`行 432-448`）、validate（`行 470`）、取 changed 与 `acceptChanges`（`行 494`）。
+2. `AidlComposerHal.cpp:614-620` 与 `:518-522`：validate 追加到同一 Writer 后一次 execute；accept 只写队列、等 present 时一起刷。
+3. `IComposerClient.hal:850-855`：accept 等价于「取 changed → 设回层 → 再调一次 validateDisplay」的契约原文。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 composition type、client target、fence 这些词，讲清「一帧画面为什么要经过协商、接受、上屏三步」。
+
+**我的 30 秒人话版**：
+> SF 每帧先把每层的位置、颜色、用哪块画布写成一份指令单，但先不急着发出。它把指令单和「请检查这样叠行不行」一起递给底层显示服务，一次就送完。服务检查后可能说「有几层我叠不了，得改由 GPU 先合成」；SF 把这句「要改」当成正常回话而不是报错，然后逐个应用这些变更，并告诉服务「就按新方案来」——这一步同时等于让对方按新方案再检查一遍。接下来 GPU 把需要合成的层画成一张大图，SF 再让服务「正式显示」，拿到一个表示「已经上屏」的信号条，以及每层「这个画布我不再读了」的信号条，画布才能安全释放。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「请检查这样叠行不行」为什么和指令一起送、不单独发 | `AidlComposerHal.cpp:617` 把 validate 追加到 Writer，`:620` 一次 `execute()` 全送出 | validate 之前没有单独 flush，层属性和 validate 同批跨进程 |
+| 「要我改」为什么不算失败 | `Hal.h:75-77` 的 `hasChangesError` 判 `ERROR_HAS_CHANGES`，`HWC2.cpp:545` 放行 | changed 是协商信号，流程要继续走到取变更与 accept |
+| 为什么 SF 只调一次 validate 却要「复验」 | `HWComposer.cpp:470` 只调一次，`IComposerClient.hal:850-855` 说 accept 会重新验证 | 第二次验证藏在 `acceptDisplayChanges` 内部由 HAL 完成 |
+
+**本轮过关标准**：合上文档，能用「指令单 + 一次送检 + 改方案 + GPU 重画 + 正式交付 + 信号条」讲清一帧，并说出「为什么 accept 之后才 GPU 渲染、present 之后才释放旧画布」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：validate 之后 accept，SF 代码里是不是又调了一次 validate？
+   - **答**：没有。`HWComposer.cpp` 中 `validate` 只在 `行 470` 出现一次；第二次由 HAL 在 `acceptDisplayChanges` 内部完成，契约原文说它「revalidates the display」。
+   - **源码证据**：`HWComposer.cpp:470`、`HWComposer.cpp:494`、`IComposerClient.hal:850-855`、`HWC2.cpp:121-124`。
+2. **追问**：一帧到底 execute 几次？skipValidate 快路径有什么额外动作？
+   - **答**：典型两次——validate 时 `AidlComposerHal.cpp:620`、present 时 `:522`；accept 只写队列不刷（`:344-347`）。快路径 `presentOrValidate` 已把 present 做完，须由 `HWComposer.cpp:526-529` 显式 `executeCommands()` 补刷一次，否则 accept 与残留命令滞留到下一帧。
+   - **源码证据**：`AidlComposerHal.cpp:614-628`、`:518-522`、`:344-347`、`HWComposer.cpp:526-529`。
+3. **追问**：`presentOrValidate` 的 `state == 1` 和 `state == 0` 分别意味着什么？
+   - **答**：`state == 1` 表示 present 直接成功，只取 fence 并置 `validateWasSkipped = true`；`state == 0` 表示 present 没成但 validate 已跑，只回填 numTypes 与 numRequests 并落回慢路径。
+   - **源码证据**：`HWC2.cpp:554-576` 的 `:567` 与 `:571`、`HWComposer.cpp:459-467`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「本基线有 `HWComposer::validateDisplay`」→ 错。SF 侧入口是 `getDeviceCompositionChanges`（`HWComposer.cpp:407`），`validateDisplay` 在 Composer 与 AIDL 实现层（`HWC2.cpp:543`、`AidlComposerHal.cpp:614`）。
+- **反例 2**：「validate 返回 `HAS_CHANGES` 是错误要打回重来」→ 错。`Hal.h:75-77` 与 `HWC2.cpp:545` 明确放行，它是正常协商。
+- **反例 3**：「`acceptDisplayChanges` 立刻跨进程」→ 错。`AidlComposerHal.cpp:344-347` 只写队列，等 present 一起刷出。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把一帧 execute 次数说成一次或漏掉快路径补刷 → 回看 2.3 与 Q3。
+2. 说不出 `changedTypes`/`displayRequests`/`layerRequests`/`clientTargetProperty` 四类回包 → 回看 2.4。
+3. 解释不了 client 合成层为什么还要 `Fence::merge` → 回看 2.4 与 Q7、`Output.cpp:1646-1649`。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清三段式，并能把「先协商、再按变更重做、最后提交」的框架迁移到任意「能力协商 + 提交」类流程。
+
+**三句话压缩版**：
+1. **是什么**：validate/present 是 HWC2 契约规定的三段握手——validate 协商、accept 应用变更并复验、present 上屏回 fence。
+2. **怎么走**：`Output.cpp:479` 写层属性 → `Output.cpp:489` prepareFrame 进 `getDeviceCompositionChanges`（`HWComposer.cpp:407`）→ `行 470` validate 与属性一次 execute → `行 479` 取 changed → `行 494` accept → GPU 渲染 → `Output.cpp:494` postFramebuffer → `HWComposer.cpp:543` present 第二次 execute。
+3. **为什么/边界**：验证与提交分离避免无谓 GPU 全屏重画；accept 内部复验省掉显式第二次 validate；HAL 内部实现与 fence 内核语义属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧 `Output` 方框，先画写队列 `writeCompositionState`（`Output.cpp:479`）→ 箭头到 `getDeviceCompositionChanges`（`HWComposer.cpp:407`）→ 分叉判断「有 client 合成？/支持 ExpectedPresentTime？」→ 慢路径 `validate 行 470`（标「execute 1 行 620」）/ 快路径 `presentOrValidate 行 454` → 取 changed `行 479` → `acceptChanges 行 494`（标「只写队列，不 execute」）→ 向右画 `applyCompositionStrategy`、GPU 渲染 client target → `postFramebuffer`（`Output.cpp:494`）→ `present 行 543`（标「execute 2 行 522」）→ 输出两条箭头：`presentFence`（`HWC2.cpp:423`）与逐层 `releaseFences`（`：398`）；快路径下方补一条虚线「显式 `executeCommands`（`行 528`）」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把「validate → accept → present」的协商框架迁移到一块虚拟屏上，哪些步骤会变、哪些不变？
+- 参考思路：不变的是三段语义与两次 execute 结构；变化在 skipValidate 判定中的 `expectedPresentTime`（`Display.cpp:282-289` 的 `MTK_VDS_EXPECTED_PRESENT_TIME` 给虚拟屏单独传值）以及 client target 的来源（物理屏走 `FramebufferSurface::nextBuffer`，虚拟屏走 `VirtualDisplaySurface::advanceFrame`）。
+- **参考思路的正确性提示**：此迁移只基于本文第 6 章与 Q6 引用，虚拟屏 buffer 细节需回 `hwc/06_virtual_display` 核实。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出一次慢路径与一次快路径的时序，并标出两次（快路径含补刷则三次）execute 的位置。
+2. 解释「为什么 acceptDisplayChanges 不立即 execute 也不会丢命令」。
+3. 给定「画面出现一帧旧内容后跳变」，从 validate 结果、GPU 渲染、presentFence/releaseFence 回收三方面给出排查顺序。
+
+**回到原文补课路径**：
+- 三段式契约：回看 1.1、2.5 与 `IComposerClient.hal:836-874`。
+- SF 侧入口与 skipValidate：回看 2.1、2.2。
+- 命令刷出与回包：回看 2.3、2.4 与第 3 章时序图。
+- 面试巩固：回看第 4 章 Q1-Q10 与第 8 章易错点；上下游读 `hwc/02_composer_hal`、`hwc/05_composition_decision`、`hwc/06_virtual_display`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

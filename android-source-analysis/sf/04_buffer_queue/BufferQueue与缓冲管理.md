@@ -384,6 +384,97 @@ adb shell dumpsys gfxinfo <包名>
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 生产者/消费者基本概念；进程与内存；App 绘制会产出图像 | 不看本文能说出「生产消费模型为什么需要队列」 | 答不出先补 `sf/02_display_pipeline` 的 App 绘制阶段 |
+| 最近发展区（借力可学会） | 四个操作 `dequeueBuffer` / `queueBuffer` / `acquireBuffer` / `releaseBuffer`、Core 状态唯一真相、Fence 两侧命名、槽数与掉帧关系 | 借助 2.1-2.5 的代码锚点与 3.1 状态图，能复述一帧 buffer 的五态流转 | 先看 2.1/2.2 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | Gralloc DMA-BUF 内核实现、Fence `sync_file` 内核实现、HWUI 渲染管线细节 | 知道它们属于 HAL/内核/HWUI 边界即可，不要求能改 | 读第 6 章边界说明；后续看 `sf/05_composition` 与 `sf/06_performance` |
+
+**先行组织者（读前 30 秒）**：把一块屏幕图像想成一根「接力棒」——App 借一根空棒（dequeue），画完交回（queue），SF 接棒（acquire）合成后归还（release）；`BufferQueueCore` 是器材室，只记每根棒在谁手里。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `BufferQueueCore` 行 120 的 `mMaxBufferCount` 与行 259-260 的 `std::min`：槽数上限与收紧。
+2. `BufferQueueProducer::dequeueBuffer` 行 454 与 `queueBuffer` 行 882：生产端一借一还。
+3. `BufferQueueProducer::cancelBuffer` 行 1165：画到一半放弃时直接回空闲槽。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Fence、Gralloc、Binder 这些词，把「App 和显示系统怎么共用一块画布」讲明白。
+
+**我的 30 秒人话版**：
+> 屏幕每秒要换很多张图。画图的 App 和负责合成的 SF 不是同一个角色，也不能同时改同一张画布。于是系统准备了几张「画板」（槽）：App 先领一张没在用的画板来画，画完放回架子并贴便签「画好了，GPU 收尾后可用」；SF 从架子上取走画好的，用完整理后再还回架子。架子本身只记账：每张画板现在在谁手里。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「贴便签」到底是谁等谁 | `dequeueBuffer` 行 454 返回 acquire fence；`queueBuffer` 行 882 传 release fence（2.4 节） | 便签不是摆设：App 画前要等上一轮 GPU 用完，SF 合成前要等 App 的 GPU 画完 |
+| 画板从哪来、为什么不能自己 new | `Gralloc` 按 `usage` 分配 `GraphicBuffer`，跨进程只传 handle（2.5 节） | 画板必须是 CPU/GPU/显示控制器都能直接读写的硬件内存，普通堆内存做不到 |
+| 画到一半不想要了怎么办 | `cancelBuffer` 行 1165（2.2 节） | 直接还给架子，不进待消费队列，免得占着槽位 |
+
+**本轮过关标准**：合上文档，能用「画板 + 架子 + 便签」讲清一轮流转，并说出「为什么至少需要 2-3 块画板」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么状态不拆到生产端和消费端各存一份，非要放在 `BufferQueueCore`？
+   - **答**：生产与消费共享同一份槽位、队列、计数与 Fence；拆开会不同步。Core 是唯一真相，两端只是操作视图。
+   - **源码证据**：`BufferQueueCore.cpp` 行 120 / 259-260；生产操作在 `BufferQueueProducer.cpp` 行 454/882，消费操作在 `BufferQueueConsumer.cpp`（7.3 节）。
+2. **追问**：窗口 resize 后旧 buffer 还能接着用吗？
+   - **答**：尺寸/格式不匹配时 `dequeueBuffer` 会重新走 Gralloc，返回 `BUFFER_NEEDS_REALLOCATION`，App 需 `requestBuffer`（行 94）取新 `GraphicBuffer`。
+   - **源码证据**：2.1 节、Q5、行 94。
+3. **追问**：同一根 Fence，为什么生产端叫 release、消费端叫 acquire？
+   - **答**：参照系不同——对生产者是「我用完了」，对消费者是「你可以开始用了」；`queueBuffer` 行 882 传入的 release fence，对 SF 就是 acquire fence。
+   - **源码证据**：2.2 节、2.4 表格、Q8。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「槽数就是队列深度」→ 错。槽是物理缓冲（`mMaxBufferCount`），队列是已 queue 待消费的帧，队列深度 ≤ 槽数（8.1 节、2.3 节）。
+- **反例 2**：「dequeue 返回就能立刻画」→ 不一定。还要等返回的 acquire fence 就绪（2.1 节、8.1 节）。
+- **反例 3**：「三缓冲能兜住所有卡顿」→ 只吸收偶发单帧波动；持续超帧照样丢帧（Q7）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「生产消费模型」，说不出行 454 / 882 / 1165 → 回看 2.1、2.2。
+2. 把 acquire fence 与 release fence 说反 → 回看 2.4 表格与 Q8。
+3. 说不出 resize 或 cancel 的异常路径 → 回看 2.1、2.2、Q4、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到 `ImageReader`、虚拟显示等复用 BufferQueue 的场景。
+
+**三句话压缩版**：
+1. **是什么**：BufferQueue 是生产者与消费者之间的缓冲交换通道，状态集中在 `BufferQueueCore`。
+2. **怎么走**：`dequeueBuffer` 行 454 取槽并等 acquire fence → 绘制 → `queueBuffer` 行 882 带 release fence 入队 → 消费者 `acquireBuffer` → `releaseBuffer` 归还，槽回空闲。
+3. **为什么/边界**：槽数在平滑、内存、延迟之间折中；Fence 让 CPU 不等 GPU；异常走 `cancelBuffer` 行 1165；Gralloc 与 Fence 内核实现属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画中间方框 `BufferQueueCore`，标「唯一真相：槽 + 队列 + 计数」→ 左边 `Surface/Producer`，右边 `SF/Consumer` → 四条箭头 `dequeue 454`、`queue 882`、`acquire`、`release` → 在两条箭头上标 Fence 方向 → 补一条 `cancel 1165` 回空闲槽的虚线。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：`ImageReader` 让相机或屏幕捕获把帧交给应用，与本文的显示链路有何同与不同？
+- 参考思路：同——背后仍是 BufferQueue 的生产消费 + 槽位/Fence；不同——消费者从 SF 换成 App 的 `ImageReader`，取帧由 `onImageAvailable` 回调驱动，`usage` 偏向 CPU 读取。
+- **参考思路的正确性提示**：`ImageReader` 的 `onImageAvailable` 回调属 Android 公开 API 语义，本基线行号未核，答题时只给机制描述。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五态转移图并标出行 454 / 882 / 1165。
+2. 解释「为什么 Fence 不是锁」，并说出 acquire/release 在不同侧的名字对应关系。
+3. 给定「滑动掉帧」，用槽数 + 绘制耗时 + Fence 等待三要素给出排查顺序。
+
+**回到原文补课路径**：
+- 主链/操作：回看第 2 章 2.1-2.3。
+- Fence 同步：回看 2.4 与 Q8。
+- 异常路径：回看 2.1、2.2、Q4、Q5。
+- 边界与调试：回看第 6、8 章；全链路见 `sf/02_display_pipeline`，三缓冲见 `sf/03_vsync_sync`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。
 
 ---

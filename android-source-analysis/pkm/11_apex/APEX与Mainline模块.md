@@ -466,6 +466,101 @@ adb logcat -b all -s apexd ApexManager PackageManager
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | APK 是应用包、走 PackageInstaller；系统里有一批自带组件不能普通卸载；整包系统升级要重启 | 不看本文能说出「为什么普通 `pm uninstall` 删不掉系统组件」 | 答不出先补 1.1 的 APK/APEX 对比表 |
+| 最近发展区（借力可学会） | APEX 是只读镜像容器；apexd 开机扫描/校验/挂载；staged session 跨重启协议；`ApexManager` 查询门面；`SCAN_AS_APK_IN_APEX` 扫描标志；分区优先级与回滚 | 借助 2.1-2.7 的代码锚点与 3 节时序图，能口述「apexd 管容器、PKMS 管包」的分工和一次更新的五步 | 先看 2.1/2.2/2.3/2.4 → 合上文档复述链路 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | APEX 镜像的 ext4/erofs 布局、dm-verity 块层实现、Mainline 具体模块清单、厂商私有 APEX 实现 | 知道它们属内核/Google 模块体系与厂商边界即可，不要求能改 | 读第 6 章边界说明；后续看 `03_scan`、`08_signature`、`16_incremental_staged` |
+
+**先行组织者（读前 30 秒）**：把 APEX 想成一台「带封条的整箱系统设备」——验收员 `apexd` 在开机时验封条（签名）、看型号（版本）、放上台面（挂载只读镜像）；PKMS 不拆箱，只把箱里那本说明书（APK）登记进包表并盖「箱内系统件」章（`SCAN_AS_APK_IN_APEX`）。换设备不能现场热拆，要走「预约送货（staged）→ 关门重启（激活）→ 签字确认（成功）」，坏了还能验回旧箱子。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `IApexService.aidl` 行 26-28 的 `submitStagedSession` / `markStagedSessionReady` / `markStagedSessionSuccessful`，以及行 37 的 `revertActiveSessions`。
+2. `ApexManager.java` 行 84 抽象类、行 188 `getActivePackages`、行 212 `isApexPackage`，实现类 `ApexManagerImpl` 行 467。
+3. `InitAppsHelper.java` 行 175 的 `SCAN_AS_APK_IN_APEX` 与 `PackageManagerService.java` 行 395 的 `1 << 23`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 dm-verity、staged session、AIDL 这些词，把「为什么系统组件能单独升级」和「为什么升级要重启」讲明白。
+
+**我的 30 秒人话版**：
+> 手机里有几样系统零件（比如运行环境、加密库），以前只能跟着整包系统一起升级。现在把它们各自装进一个带封条的只读箱子，开机时有个验收员先检查封条、再把箱子打开挂到系统里用；升级时先预约把新箱子送到仓库，等下一次开机验收员换上新箱子，要是新箱子有问题就换回旧箱子。管 App 的 PKMS 不碰箱子里面，只把箱子里附带的 App 说明书登记成「系统自带的 App」，所以普通用户卸不掉。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「箱子」和里面 APK 谁进包表 | 1.4 评述、Q3、2.3 | APEX 本身不是 `PackageSetting`，只有它里面的 APK 进 PKMS 包表 |
+| 为什么升级一定要重启 | 1.2 第 3 点、2.5、Q2 | 只读镜像已挂载，不能运行期热替换，必须 staged 后开机由 apexd 激活 |
+| 新箱子坏了怎么退回旧箱子 | `IApexService.revertActiveSessions` 行 37、`abortStagedSession` 行 36、Q5 | 未激活用 abort，已激活失败靠 apexd 回退上一版本 |
+| 命令为什么敲不出来 | 2.1、8.2 | 服务名是 `apexservice`，命令是 `cmd apexservice ...`，不是 `cmd apex` |
+
+**本轮过关标准**：合上文档，能用「带封条的箱子 + 验收员 + 预约送货」讲清容器与应用的差别，并说出为什么升级跨重启、为什么普通卸载删不掉。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 PKMS 不直接解析 APEX 镜像，非要抽一个 `ApexManager` 抽象类？
+   - **答**：PKMS 只查询「哪些 APEX 激活了、里面有哪些 APK」，不解析镜像格式；抽象类让不支持 APEX 的平台走空实现，不把 `apexd` 写死进 PKMS。
+   - **源码证据**：2.3 行 135-146、1.2 第 5 点（`ApexManager.java` 行 84/467 与 `waitForApexService()`）。
+2. **追问**：APEX 里的 APK 为什么不能被 `pm uninstall`？
+   - **答**：`InitAppsHelper.getApexScanPartitions` 行 175 给它打上 `SCAN_AS_APK_IN_APEX`（定义在 `PackageManagerService.java` 行 395，值 `1 << 23`），按系统包处理；即使卸载，镜像仍在，重启扫描后可能恢复。
+   - **源码证据**：2.4 行 150-170、Q7。
+3. **追问**：为什么改了 `/system/apex` 里的 APEX 却没生效？
+   - **答**：`apexd` 按优先级扫描多分区，`/data/apex/active` 中的更新版本优先于分区预置版本；先看激活版本再怀疑文件。
+   - **源码证据**：2.7 的分区表与「为什么分区顺序重要」段落、2.6 表。
+4. **追问**：空间不足时是重启才发现失败吗？
+   - **答**：不是。更新要在 `/data` 留出新旧两份空间，空间不足时 `submitStagedSession` 就失败，不用等重启；排查顺序是先 `df -h /data` 再 `logcat -s apexd`。
+   - **源码证据**：2.7「空间约束」段落、2.6 表。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「APEX 就是压缩的 APK，可以 `pm install`」→ 错。它是只读镜像 + staged session 更新，既不能按 APK 安装，命令名也不是 `cmd apex`（8.1、8.4）。
+- **反例 2**：「APEX 更新失败一定会自动恢复」→ 错。有 `revertActiveSessions` 回滚，但回滚本身也可能失败，需要 recovery 兜底（Q5、8.4）。
+- **反例 3**：「没调 `markStagedSessionSuccessful` 也算升级完成 / 没重启就能断言 Update 失败」→ 错。协议最后一步与重启激活都不能省，激活发生在开机阶段（2.2、8.1 第 4/5 点）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把服务名说成 `cmd apex`，或说不出 `apexservice` 在哪注册 → 回看 2.1、8.1。
+2. 说 APEX 本身也会在 `packages.xml` 里有 `PackageSetting` → 回看 1.4、Q3。
+3. 说不出 staged session 的步骤或回滚入口名 → 回看 2.2、Q2、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到暂存安装等场景。
+
+**三句话压缩版**：
+1. **是什么**：APEX 是可更新的只读系统组件镜像容器；`apexd` 管容器生命周期，PKMS 只通过 `ApexManager` 管里面 APK 的包级登记。
+2. **怎么走**：开机 init 启动 `apexd`（`apexd_main.cpp` 行 99-110）扫描校验挂载 → 发布 `apexservice`（`apexservice.cpp` 行 1077）→ `ApexManager` 行 188 查 `getActivePackages` → `InitAppsHelper` 行 175/194 带 `SCAN_AS_APK_IN_APEX` 扫描；更新走 `IApexService` 行 26-28 三步加重启，失败走行 37 回滚。
+3. **为什么/边界**：只读挂载防运行期篡改、跨重启激活换回滚安全、APEX 与 APK 两层签名独立；镜像布局与 dm-verity 实现、Mainline 模块清单属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左「更新入口」PackageInstaller/UpdateEngine → 中上 `apexservice`：`submitStagedSession 26` → `markStagedSessionReady 27` → 重启 → `markStagedSessionSuccessful 28`，失败分支画到 `revertActiveSessions 37`；中下 `apexd`：扫描 `/system/apex`→`/data/apex/active`（后者优先）→ 右侧 `ApexManager 84/188` → `InitAppsHelper 175/194` → `PackageSetting`；在 apexd 与 ApexManager 之间画竖线标「职责边界：容器 vs 包」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：本节的 APEX staged session 与 `16_incremental_staged` 讲的 APK 暂存/增量安装都用了 staged 这个词，两者的「先准备、重启生效、失败回滚」模式如何对应到各自接口？
+- 参考思路：同——都是「写入暂存 → 标记就绪 → 重启/激活 → 确认或回滚」的状态机；不同——本节可确认的接口是 `IApexService.aidl` 行 26-28/36/37，APK 侧是另一套安装会话接口，不能把两个 aidl 混成同一个。
+- **参考思路的正确性提示**：APK 暂存安装的具体接口名本文未给出，答题时只给「同名不同实现」的机制描述，细节回看 `16_incremental_staged`。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档画出「init→apexd→apexservice→ApexManager→InitAppsHelper→PackageSetting」并标出行 99-110 / 1077 / 188 / 175 / 395。
+2. 解释 `SCAN_AS_APK_IN_APEX` 的三条效果（2.4），并说明为什么不能 `pm uninstall`。
+3. 给定「APEX 更新后 App 没变化」，按 2.6/8.2 写出排查命令与顺序（`getActivePackages`、`getStagedSessionInfo`、`dumpsys apexservice`、`logcat`）。
+
+**回到原文补课路径**：
+- 容器 vs 应用：回看 1.1、1.4、Q1。
+- apexd 与分区：回看 2.1、2.7；staged 协议与回滚：回看 2.2、2.5、Q2、Q5。
+- PKMS 侧查询与扫描：回看 2.3、2.4、Q3、Q4。
+- 排障与调试：回看 2.6、8.2；衔接 `03_scan`、`08_signature`、`16_incremental_staged`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

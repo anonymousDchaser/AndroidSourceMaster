@@ -469,6 +469,97 @@ adb shell ps -A | grep -E "init|zygote|system_server|surfaceflinger"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把七段链路再背一遍，而是把「知道有哪几段」变成「能按段定位、能讲清依赖」：先用 ZPD 判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到新故障场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程、PID、fork 的基本概念；知道「开机慢 / 黑屏」要查日志 | 不看本文能说出「为什么开机需要多个进程分工」 | 答不出先补第 7 章模块关系图 |
+| 最近发展区（借力可学会） | 七段链路（Bootloader → kernel → init → servicemanager → zygote → system_server → AMS/Launcher）、每段证据源、四个进程的边界 | 借助 1.1 表与 2.1-2.6 锚点，能说出每段的入口函数与失败症状 | 先看 1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | bootloader / kernel 的内部实现、厂商在 init.rc / SystemServer 的私有扩展 | 知道它们属于芯片 / 产品边界即可，不要求能改 | 读第 6 章边界说明；后续看 `boot/06_boot_optimization` |
+
+**先行组织者（读前 30 秒）**：把开机想成一场「七棒接力」——bootloader 把棒交给 kernel，kernel 交给 init，init 分别把棒交给 servicemanager 和 zygote，zygote 再把 system_server 这一棒跑出去，最后由 AMS 把棒交给 Launcher；每一棒交接失败，症状都不同。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `system/core/init/main.cpp` 行 53 的入口分派：默认进 `FirstStageMain`（`first_stage_init.cpp` 行 218），带 `second_stage` 参数进 `SecondStageMain`（`init.cpp` 行 932）。
+2. `frameworks/native/cmds/servicemanager/main.cpp` 行 129 注册 `"manager"`、行 134 `becomeContextManager()`：Binder 名字服务从此就位。
+3. `system/core/rootdir/init.zygote64_32.rc` 行 1 的 `--start-system-server` 与 `ZygoteInit.java` 行 1002 的 `runSelectLoop`：决定 system_server 由 zygote fork 出来。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、fork、SELinux 这些词，把「手机开机是先叫醒几个负责不同工作的管家」讲明白。
+
+**我的 30 秒人话版**：
+> 按下电源后，最先干活的是一段芯片里的程序，它把操作系统内核叫醒；内核叫醒第一个「大管家」init。init 先把系统分区挂好、把安全规矩装好，再按一份名单（init.rc）把几个关键角色叫起来：一个负责「谁是谁」的电话簿（servicemanager）、一个负责生孩子的母体（zygote）。母体先把常用东西准备好，再复制出系统总管 system_server；系统总管把一百多个部门逐个拉起，最后通知桌面程序上班，屏幕才有画面。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么 init 要分两段 | `main.cpp` 行 53 分派，`init.cpp` 行 932 才解析 rc（2.1、2.2 节） | 第一段时 `/system` 和 SELinux 策略还没就位，只能做挂载与设备准备；第二段才能读 rc、起服务 |
+| 「电话簿」什么时候必须就位 | `servicemanager/main.cpp` 行 134 的 `becomeContextManager()`（2.3 节） | 它必须先成为 0 号节点，否则 system_server 注册 Binder 服务会失败 |
+| 系统总管是谁生的 | `init.zygote64_32.rc` 行 1 的 `--start-system-server`、`ZygoteInit.java` 行 1002（2.2、2.4 节） | 不是 init 直接起，而是 zygote preload 之后 fork 出来的 |
+
+**本轮过关标准**：合上文档，能用「七个角色 + 谁把谁叫醒 + 每个角色起不来时看哪类日志」讲清整条链路，并说出「为什么 servicemanager 与 zygote 是并列的」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲混的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么不把 init、servicemanager、zygote、system_server 合并成一个进程？
+   - **答**：权限边界、启动顺序依赖与故障隔离三条决定必须拆开；init 以 root 做挂载与策略，zygote fork 出的 App 要降到应用 UID，system_server 崩溃可只重启框架（zygote 还在），init 崩溃则直接重启设备。
+   - **源码证据**：1.1 节「四个不同进程」、1.2 节设计要点；`main.cpp` 行 53、`ZygoteInit.java` 行 883、`SystemServer.java` 行 1092/1387/1455。
+2. **追问**：system_server 和 zygote 都挂了，现象为什么不一样？
+   - **答**：system_server 是 zygote 在 `--start-system-server` 下 fork 的子进程，崩溃后只重启框架；zygote 是所有 Java 进程的祖先，崩溃会带走 App 并触发重启流程；`surfaceflinger.rc` 行 1-6 还写明 `onrestart restart --only-if-running zygote`，显示服务重启也会联动 zygote。
+   - **源码证据**：1.4 节评述、2.7 节、Q5；`Zygote.java:485`、`surfaceflinger.rc:1-6`。
+3. **追问**：logcat 里没有 `boot_progress_ams_ready`，能说明什么？
+   - **答**：说明 AMS 还没走完 `systemReady`，问题在 system_server 服务启动链；若已有 `boot_progress_ams_ready` 却没有 `boot_progress_enable_screen`，问题才转到 WMS/SF/Launcher。
+   - **源码证据**：Q9、2.6 节；`server/EventLogTags.logtags:155` 的 `boot_progress_system_run`、`am/EventLogTags.logtags:9` 与 `:11`、`ActivityManagerService.java:8323-8327`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「init 启动 system_server」→ 错。init.rc 只负责 `start zygote`（`init.rc:1031-1038`），system_server 由 zygote fork（Q5、8.4 节）。
+- **反例 2**：「zygote 负责启动 servicemanager」→ 错。两者在 1.4 图里是并列关系，servicemanager 由 `class_start core`（`init.rc:1176`）拉起。
+- **反例 3**：「有 `boot_progress_ams_ready` 就算开机完成」→ 错。它只代表 AMS 就绪，后面还有 `boot_progress_enable_screen`（Q9、2.6 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出四段入口（`main.cpp:53`、`servicemanager main.cpp:134`、`ZygoteInit.java:1002`、`SystemServer.java:777`）→ 回看 2.1-2.5。
+2. 把 system_server 说成 init 的子进程 → 回看 2.2、2.4、8.4。
+3. 分不清 `boot_progress_ams_ready` 与 `boot_progress_enable_screen` → 回看 2.6、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清七段链路，并能把同一框架迁移到「开机卡住怎么分段定位」。
+
+**三句话压缩版**：
+1. **是什么**：Android 开机是一条七段跨进程链，init、servicemanager、zygote、system_server 是四个独立进程。
+2. **怎么走**：kernel 起 init（`main.cpp:53`）→ 两段式完成挂载与 rc 解析 → `class_start core` 起 servicemanager、`start zygote` 起 zygote（`init.rc:1037/1176`）→ zygote preload 后 fork system_server（`ZygoteInit.java:1002`）→ SystemServer 三段启动（`SystemServer.java:1092/1387/1455`）→ AMS `systemReady` 起 Home。
+3. **为什么/边界**：拆分换来权限边界与故障隔离；bootloader/kernel 内部与厂商私有服务属边界之外；每段都要用自己的证据源。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 横轴画七个方框：Bootloader → Kernel → init → servicemanager / zygote（并列）→ system_server → AMS/Launcher；在 init 与 zygote 之间标 `start zygote`，在 zygote 与 system_server 之间标 `forkSystemServer`，在系统总管下方标三段 `Bootstrap/Core/Other`；每个方框下面写一个证据：`dmesg`、`init: starting service`、`service list`、`Zygote: Forked`、`boot_progress_*`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一台设备「开机黑屏，怀疑是 system_server 崩了」，怎么用七段模型快速收敛范围？
+- 参考思路：先看 `logcat -b events` 有没有 `boot_progress_system_run`（`server/EventLogTags.logtags:155`）判断 system_server 是否起来；再按 1.1 的失败症状表检查 zygote 是否在（`ps -A`）、servicemanager 是否有服务（`service list`）；若 `boot_progress_ams_ready` 已有而无 `boot_progress_enable_screen`，转向 WMS/SF/Launcher。注意 system_server 崩溃只重启框架，不重走 bootloader/kernel。
+- **参考思路的正确性提示**：分段判据与命令均来自本文 1.1、Q9、8.2。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出四段入口与所在文件，并说明 servicemanager 为什么必须先于 system_server 就绪。
+2. 解释 zygote 与 system_server 的父子关系，以及两者崩溃后现象为何不同。
+3. 给定「卡在开机动画、无 `boot_progress_ams_ready`」，按七段模型写出排查顺序与每段证据源。
+
+**回到原文补课路径**：
+- 七段模型与依赖：回看 1.1-1.4。
+- init/servicemanager/zygote/SystemServer 入口：回看 2.1-2.5。
+- AMS 与 SF 启动位置：回看 2.6、2.7、Q7、Q8。
+- 排障命令与版本差异：回看 8.2、8.3；专题细节见 `boot/02_init`、`boot/05_systemserver`、`boot/07_troubleshooting`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

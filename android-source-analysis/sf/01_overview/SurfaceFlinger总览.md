@@ -387,6 +387,97 @@ adb logcat -s SurfaceFlinger
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把总览再抄一遍，而是把「知道 SF 是什么」变成「能脱稿讲清四条边界」。先用 ZPD 定位自己缺哪块脚手架，再用费曼三轮：第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 屏幕只有一个、窗口有多个；App 负责绘制；VSync 与撕裂的基本概念 | 不看本文能说出「为什么需要统一合成器」 | 答不出先补 1.2 的 5 个 Why |
+| 最近发展区（借力可学会） | App/WMS/SF/HWC 四方职责、数据链路 vs 控制链路、commit → composite → present 三阶段、SF 独立进程的意义 | 借助 1.4 类地图与 2.0/3.1 两张图，能口述一帧从 doFrame 到刷屏的完整路径 | 先看 1.4 → 合上文档画两条链路 → 只卡壳处回看 2.1/2.2 |
+| 超出当前区（暂不要求） | Composer HAL 内部叠合、Gralloc 内存分配、DispSync 漂移修正、FrameTimeline 统计实现 | 知道它们分别属于 HAL / Gralloc / Scheduler / FrameTimeline 边界即可 | 读第 6 章边界说明，后续分别看 `05_composition`、`03_vsync_sync`、`04_buffer_queue` |
+
+**先行组织者（读前 30 秒）**：把 SF 想成「舞台总调度」——App 是演员在自己化妆间（Surface）画好妆，BufferQueue 是后台传送带，WMS 是导演助理写节目单（位置/层级/透明度），SF 按节目单把演员拼成一台戏，HWC 是舞台机械负责把最终画面推上真屏幕；VSync 是整台戏共用的节拍器。
+
+**本专题 3 个代码锚点（记住这 3 处，总览的骨架就不会散）**：
+1. `SurfaceFlinger.cpp` 行 2362 的 `onMessageInvalidate` 与行 2709/2718 的 `onMessageRefresh`：数据来了先记账，VSync 到了才干活；真正帧循环入口在 `Scheduler/MessageQueue.cpp` 行 51-61（`handleMessage` → `commit` → `composite`）。
+2. `SurfaceFlinger.cpp` 行 3226 的 `commitTransactions` 与行 2630 的 `composite`：前者更新 Layer 状态，后者把各层画到合成目标（行 395 `setClientTarget` 交给 HWC）。
+3. `Choreographer.java` 行 290 的 `mFrameIntervalNanos` 与行 999 的 `scheduleVsyncLocked`：App 侧与 SF 共用同一根时钟（本基线 App/SF 相位默认各 1ms，`VsyncConfiguration.cpp` 行 119-121）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借类地图起步）**：不用 BufferQueue、Transaction、Fence 这些词，把「手机屏幕上的一帧是怎么拼出来的」讲明白。
+
+**我的 30 秒人话版**：
+> 手机屏幕上同时可能有好几个画面：状态栏、当前 App、弹窗。每个画面由各自的程序画在自己的一块布上，画完放到后台架子上。系统里有一个专门的「拼图工」，它按一张写着「谁在什么位置、盖住谁、有多透明」的节目单，把架子上的布拼成一整张图，再交给屏幕硬件显示。为了不出现上下半屏不同步（撕裂），拼图和画面切换都跟着一个统一的滴答节拍走；没有新画面时它就歇着省电。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「拼图工」凭什么知道新画面来了、什么时候拼 | `SurfaceFlinger.cpp` 行 2362 的 invalidation 只是记账，行 2709/2718 的 refresh 才在 VSync 后执行（2.1 节） | 画面来了只标记，真正合成统一等到下一个 VSync 节拍，一帧内多次更新也只拼一次 |
+| 节目单是谁写的、怎么送到 SF | WMS 侧 `WindowState.java` 行 832 持有 `mSurfaceControl`，通过 Transaction 提交给 SF（7.2/7.3 节） | App 不直接改自己窗口的位置层级，节目单由 WMS 写、经控制链路送到 SF 的 Layer 树 |
+| 为什么画面程序不直接往屏幕上画 | 1.2 节：几十个窗口会互相覆盖且无法做透明度/动画；HWC 的 `setClientTarget` 行 395 才把合成结果交出去 | 屏幕只有一个，必须统一收口做叠加、转场和 HDR，再经硬件刷新 |
+
+**本轮过关标准**：合上文档，能用「化妆间 + 传送带 + 节目单 + 拼图工 + 舞台机械 + 节拍器」讲清一帧从绘制到上屏的角色分工，并说清「数据链路」与「控制链路」各是谁在走。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲混的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：SF 收到 App 的 `queueBuffer` 通知后为什么不立刻合成？
+   - **答**：通知只是 invalidation（行 2362），被标记为有待处理；合成统一在 VSync 到达后的 refresh（行 2709/2718）里批量做，一帧内多次窗口更新只合成一次，省 GPU/HWC 开销，也让节拍对齐。
+   - **源码证据**：2.1 节与 `MessageQueue.cpp` 行 51-61 的 `handleMessage` → `commit` → `composite`。
+2. **追问**：SF 是独立进程，那它和 WMS 怎么「配合」而不互相卡死？
+   - **答**：WMS 在 system_server 里只管窗口策略，通过 `SurfaceControl` / `Transaction`（Binder）把图层属性提交给 SF；SF 在独立进程按自己的 VSync 调度线程合成。WMS 不做绘制与合成，SF 也不决定窗口是否存在与层级。
+   - **源码证据**：1.2 节第 5 条、1.4 类地图（`SurfaceFlinger`、`Client`、`HWComposer`）、7.3 节 WindowManagerService 段。
+3. **追问**：`onMessageRefresh` 到底在 `SurfaceFlinger.cpp` 哪一行？
+   - **答**：本基线行 2709/2718 是 `#ifdef MTK_SF_MSYNC` 的厂商钩子 `mMSyncSfApi->onMessageRefresh`，不是 AOSP 原生的 `SurfaceFlinger::onMessageRefresh`；真正帧循环在 `Scheduler/MessageQueue.cpp` 行 51-61。这是文档开头「本基线校正」明确纠正过的点。
+   - **源码证据**：开头本基线校正段（第 9 行）、2.1 节注释。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「SF 负责绘制内容」→ 错。SF 只做合成；内容由 App（Skia/HWUI/Vulkan）画好（8.1 节第 1 条）。
+- **反例 2**：「App 画完就立刻上屏」→ 错。要等下一次 VSync 驱动的 commit → composite → present，固有约 1 帧链路时延（8.1 节第 2 条）。
+- **反例 3**：「VSync 只发给 App」→ 错。App（Choreographer）与 SF 各有一路 VSync 连接，来自同一时钟源（8.1 节第 5 条）。
+- **反例 4**：「三缓冲就是三个 buffer 这么简单」→ 不完整。价值在于给生产者在途余量，吸收偶尔超过一帧的绘制波动（8.1 节第 4 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `commitTransactions` 行 3226 与 `composite` 行 2630 的分工 → 回看 2.2 与 2.1。
+2. 把「数据链路」和「控制链路」混成一条，或把 WMS 说成承当合成 → 回看 2.0 节末段与 7.3。
+3. 被问到行号时把 `onMessageRefresh` 当成 AOSP 原生入口 → 回看开头的本基线校正与 2.1。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 SF 总览，并能把「数据链路 / 控制链路 / 公共节拍」框架迁移到新场景。
+
+**三句话压缩版**：
+1. **是什么**：SurfaceFlinger 是独立进程里的系统级合成器，接收各 App 经 BufferQueue 提交的缓冲，按 Layer 层级合成后经 HWC 上屏。
+2. **怎么走**：App 侧 `Choreographer` 订阅 VSync（行 290/999）驱动 doFrame 绘制 → `queueBuffer` 通知 SF（行 2362）→ SF 在 VSync 后 refresh（行 2709/2718）→ `commitTransactions` 行 3226 → `composite` 行 2630 → `setClientTarget` 行 395 交给 HWC validate/present。
+3. **为什么/边界**：统一合成解决多窗口叠加与撕裂；独立进程保证图形子系统不被 system_server 拖死；HAL 内部叠合、Gralloc、DispSync、FrameTimeline 实现属各自边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画两条平行横线：上面「数据链路 App → Surface → BufferQueue → SF → HWC → 屏」，下面「控制链路 WMS → SurfaceControl/Transaction → Layer 属性 → SF」；左右各挂一个「节拍器 EventThread」分别指向 App 与 SF，箭头上标 VSync 同源；SF 框内写三阶段 `commit 3226 → composite 2630 → present 395`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果换成「手机投屏到外接显示器 / 车机多屏异显」，本文的三条链路框架还成立吗？哪一环会变？
+- 参考思路：数据链路与三阶段仍成立；变的是合成器要维护多块 `Display`，每块屏各自有 Layer 集合与 HWC 输出，节拍也可能按屏独立；WMS 仍管窗口策略。本基线只核到 `processDisplayAdded` 行 3492 这一入口，多屏细节属延伸，不作实测结论。
+- **参考思路的正确性提示**：多屏合成的具体流程需以 `05_composition` / `08_practice` 与目标代码为准，这里只给机制级迁移方向。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出数据链路与控制链路，并标出 2362 / 2709 / 3226 / 2630 / 395 五个锚点各属哪一环。
+2. 用三句话向面试官解释「为什么 SF 要独立进程、为什么 App 画完不立刻上屏」。
+3. 给定「拖动窗口卡顿」，按「App 绘制 / SF 合成 / HWC 等待」三段说清如何用 `dumpsys SurfaceFlinger` 与 `dumpsys gfxinfo` 初步分段。
+
+**回到原文补课路径**：
+- 职责与边界：重读 1.1-1.3、第 6 章。
+- 三阶段与消息循环：重读 2.1-2.2、3.1。
+- 面试题与易错点：重读第 4 章、8.1、8.4；全链路见 `sf/02_display_pipeline`，VSync 见 `sf/03_vsync_sync`，合成见 `sf/05_composition`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。
 
 ---

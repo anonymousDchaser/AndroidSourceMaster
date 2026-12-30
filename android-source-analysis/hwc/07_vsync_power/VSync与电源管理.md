@@ -653,6 +653,99 @@ adb shell dumpsys SurfaceFlinger | grep -iE "refresh rate|vsync|power mode|HWC"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把 VSync 源头、开关与电源联动从「记混谁产生 VSync」练成「讲得出唯一反向边」：先用 ZPD 定位对回调、三路分发、开合闭环与 setPowerMode 的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道屏幕按固定节奏刷新，知道应用和 SF 要在刷新时合成画面 | 能说出「为什么画面更新要跟屏幕节奏对齐」 | 答不出回看 1.1 完整链路 |
+| 最近发展区（借力可学会） | HWC 是 VSync 唯一硬件源头、`onComposerHalVsync` 三路分发、`HWComposer::onVsync` 去重、`setVsyncEnabled` 按需开合、`setPowerMode` 四态与 DOZE 降级、灭屏先关 VSync 再下电、帧率切换时间线与 `PowerAdvisor` 回灌 | 借助 2.1-2.6 的代码锚点，能复述「硬件上报 → 三路分发 → 模型收敛关源头 → 亮灭屏联动 → 切帧率」 | 先看 2.2/2.3/2.4 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | HAL 内部如何产生 VSync、`VSyncTracker` 回归算法与定时器实现、ADPF 调频与 Java 侧电源链路 | 知道属于 HAL、Scheduler 内部与 power HAL 边界即可 | 读第 6 章边界说明，后续看 `sf/03_vsync_sync` |
+
+**先行组织者（读前 30 秒）**：把 VSync 想成「心跳」——心跳由屏幕硬件自己产生，经底层服务送到 SF 的耳朵里；SF 先用新心跳校准自己的节拍器，节拍器校准好以后就请硬件「别再报心跳了，费电」，以后按节拍器走；但亮屏或换刷新率时又要请硬件重新报一阵，好重新校准。灭屏前必须先把心跳关掉再下电，否则硬件乱报脏数据会让节拍器学歪。
+
+**本专题 3 个代码锚点（记住这 3 处，源头与消费者就散不了）**：
+1. `SurfaceFlinger.cpp:2159-2195` 的 `onComposerHalVsync`：`行 2176` 记时间戳、`行 2179` 去重、`行 2191` 喂 Scheduler、`行 2183` 非活动屏丢弃。
+2. `HWComposer.cpp:152-182` 的 `onVsync` 与 `:372-393` 的 `setVsyncEnabled`：去重闸门与唯一反向开关。
+3. `SurfaceFlinger.cpp:6013` 与 `:6015`：灭屏时先关硬件 VSync、再下电的顺序。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 VSync、Scheduler、Tracker 这些词，讲清「画面节奏从哪来、省电怎么做」。
+
+**我的 30 秒人话版**：
+> 屏幕硬件自己会按固定节奏「滴答」一次，每滴答一次就有机会换一幅新画面。这个滴答声是硬件服务报给 SF 的，SF 自己不产生滴答。SF 收到滴答后先记下时间、过滤掉重复的滴答，再把样本交给内部的节拍器学习节奏；节拍器学稳了就反过来请硬件别再报滴答了，省电，以后靠节拍器定时提醒。屏幕亮起或刷新率改变时，SF 再请硬件重新报一阵以校准。灭屏时必须先请硬件停掉滴答，再把屏幕断电，否则会把脏样本学进节拍器。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么同一次回调里调了两次同名 `onVsync` | `SurfaceFlinger.cpp:2176` 是 `DisplayDevice::onVsync` 只记时间戳，`:2179` 是 `HWComposer::onVsync` 去重校验 | 名字相同对象不同：前者服务时间戳反推，后者是去重闸门 |
+| 重复滴答为什么会出现、会怎样 | `HWComposer.cpp:168-171` 比对 `lastHwVsync`，重复打 `ALOGW` 并返回 false，`SurfaceFlinger.cpp:2180` 直接 return | 厂商 HWC 开关屏时会重发同一 timestamp，不放过去会污染模型 |
+| 硬件不支持的 AOD 模式会怎样 | `HWComposer.cpp:581` 问 `supportsDoze`，`:587` 不支持就把模式降级为 `ON` | AOSP 选择退化为常亮而非报错 |
+
+**本轮过关标准**：合上文档，能用「硬件滴答 + 节拍器学习 + 校准后关源头 + 灭屏先关后断电」讲清 VSync 与电源，并说出「SF 唯一能反过来做的事是什么」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：VSync 到底是谁产生的？SF 的 EventThread 是源头吗？
+   - **答**：源头是 Panel 硬件经 Composer HAL 的 `IComposerCallback.onVsync` 上报；SF 只在 `onComposerHalVsync` 消费。EventThread 消费的是 `DispSyncSource` 的软件定时，而软件模型由硬件采样拟合。
+   - **源码证据**：`AidlComposerHal.cpp:186-189`、`SurfaceFlinger.cpp:2159-2195`、`DispSyncSource.cpp:203`、`VSyncTracker.h:42`。
+2. **追问**：照理说硬件 VSync 是源头，为什么它不能一直开着？
+   - **答**：持续上报耗电；`Scheduler::enableHardwareVsync` 只在需要重建模时先 `resetModel()` 再开，`addResyncSample` 在模型不再需要样本时 `disableHardwareVsync(false)` 关闭。
+   - **源码证据**：`Scheduler.cpp:408-415` 的 `:411-412`、`Scheduler.cpp:492-510` 的 `:508`、1.2 节要点 3。
+3. **追问**：灭屏时为什么 SF 和 HWC 各关一次 VSync，不是重复代码吗？
+   - **答**：SF 侧 `SurfaceFlinger.cpp:6013` 先关、`:6015` 才下电，保证正常路径顺序；HWC 侧 `HWComposer.cpp:558-560` 在 `setPowerMode(OFF)` 入口再兜底一次，因为 `setPowerMode` 也可能被 SF 之外路径直接调用。
+   - **源码证据**：`SurfaceFlinger.cpp:6012-6015` 注释、`HWComposer.cpp:555-560`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「SF 产生 VSync」→ 错。源头是 Panel 与 Composer HAL，SF 只是 `SurfaceFlinger.cpp:2159` 的消费者。
+- **反例 2**：「DOZE 一定生效」→ 错。`HWComposer.cpp:581-587` 先问 `supportsDoze`，不支持降级成 `ON`。
+- **反例 3**：「`getDisplayCapabilities` 启动时全查」→ 错。`HWC2.cpp:503-507` 仅在首次 `PowerMode::ON` 时 `std::call_once` 查询。
+- **反例 4**：「PowerHint 就是 `setVsyncEnabled`」→ 错。前者经 `PowerAdvisor.h:47-53` 做 CPU 提频回灌，后者 `HWComposer.cpp:372` 开关硬件上报，是两个方向。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `行 2176` / `行 2179` / `行 2191` 三路分工 → 回看 2.2 与 Q2。
+2. 把 `setVsyncEnabled` 与 `setHWCVsyncEnabled` 混为一谈 → 回看 2.3 与 Q5。
+3. 把静态配置周期与运行时实时周期混用 → 回看 2.5 与 Q10。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 VSync 与电源，并能把「硬件源头 + 软件模型 + 按需关源」的框架迁移到其他周期事件系统。
+
+**三句话压缩版**：
+1. **是什么**：HWC 是 VSync 唯一硬件源头，SF 只做消费、建模与反向开关请求。
+2. **怎么走**：HAL 回调进 `onComposerHalVsync`（`SurfaceFlinger.cpp:2159`）三路分发 → `行 2179` 去重 → `行 2191` 喂 `addResyncSample` → 模型收敛 `Scheduler.cpp:508` 关硬件 VSync → 灭屏 `SurfaceFlinger.cpp:6013` 关 VSync、`:6015` 下电；开屏 `:5962` 重新 resync；切帧率 `HWComposer.cpp:605-616` 返回时间线。
+3. **为什么/边界**：重学相位才开、收敛即关省电；先关后断电防脏样本；HAL 内部产生方式、Tracker 算法与 Java 侧电源链路属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部从 `Panel` 画箭头到 `Composer HAL` 到 `onComposerHalVsync 行 2159`，从它分出三条箭头：`DisplayDevice::onVsync 行 2176`、`HWComposer::onVsync 行 2179`（标「false 即 return」）、`Scheduler::addResyncSample 行 2191`；Scheduler 后接 `VSyncTracker` → `VSyncDispatch` → `DispSyncSource` → SF 帧循环；从帧循环画一条反向箭头经 `setVsyncEnabled 行 372` 回 HAL，标「唯一反向边」；下方画状态条：`OFF → ON（行 5958 + 行 5962 resync）→ DOZE/DOZE_SUSPEND（行 6020，先问 supportsDoze 行 581）→ OFF（行 6013 关 VSync → 行 6015 下电）`；右下角画 `PowerAdvisor` 框，标 `commitStart 行 2407` → `presentEnd 行 2730` → `sendActualWorkDuration 行 2853`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把「硬件源头 + 软件拟合 + 收敛后关源」的框架迁移到帧率切换，说明切 60 Hz 到 120 Hz 时哪几步会重新打开硬件 VSync。
+- 参考思路：`setActiveModeWithConstraints`（`HWComposer.cpp:605-616`）切 config 后，`addResyncSample` 的 `periodFlushed` 为真触发 `modulateVsync`（`SurfaceFlinger.cpp:2193`）；新周期需要重新采样，Scheduler 会再次 `enableHardwareVsync` 并在 `:411` `resetModel()` 后重学相位；若 HAL 不支持 `RefreshRateSwitching`，走 `HWC2.cpp:446-455` 的 legacy `setActiveConfig` 并保守置 `refreshRequired`。
+- **参考思路的正确性提示**：本文只实测了 `periodFlushed` 与 `isVsyncPeriodSwitchSupported` 分支，具体切帧率后开 VSync 的策略细节见 `sf/03_vsync_sync`。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「硬件回调 → 三路分发 → 建模 → 反向开关」链路并标出 `行 2176`、`行 2179`、`行 2191`、`行 508`。
+2. 解释灭屏为什么必须「先关 VSync 再下电」，并说出两处关闭点。
+3. 给定「亮屏后第一帧时间戳异常/卡顿」，从 `Ignoring duplicate VSYNC` 日志、开屏 resync 顺序、帧率切换时间线三方面给出排查顺序。
+
+**回到原文补课路径**：
+- 源头与回调：回看 2.1 与 1.1、1.4。
+- 消费与去重：回看 2.2、2.3。
+- 电源与帧率：回看 2.4、2.5。
+- 功耗回灌：回看 2.6。
+- 面试巩固：回看第 4 章 Q1-Q10 与第 8 章易错点；上下游读 `hwc/04_validate_present`、`hwc/06_virtual_display` 与 `sf/03_vsync_sync`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

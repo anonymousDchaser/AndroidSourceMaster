@@ -452,6 +452,97 @@ adb shell dumpsys activity processes | head
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 zygote 的流程再复述一遍，而是把「知道它 fork 进程」变成「能讲清为什么 preload、为什么单线程、USAP 是什么」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到 App 启动场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程与 fork 的基本概念；Java 类加载与资源的概念；App 是一个独立进程 | 不看本文能说出「为什么不开机时给每个 App 单独起一套运行时」 | 答不出先补 `boot/01_overview` 的 zygote 阶段 |
+| 最近发展区（借力可学会） | `init.zygote64_32.rc` 参数、`app_process` 参数解析、`AndroidRuntime::start`、`ZygoteInit.main` 的 preload / ZygoteServer / runSelectLoop、`forkAndSpecialize` 与 `forkSystemServer`、单线程约束、USAP 池 | 借助 2.1-2.8 锚点，能复述「rc → app_process → ART → preload → 监听 → fork」全链路 | 先看 1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | ART VM 内部（GC、JIT）、厂商对 preload 列表与 USAP 池的定制 | 知道它们属于运行时与产品配置即可，不要求能改 | 读第 6 章边界说明；后续看 `boot/06_boot_optimization` |
+
+**先行组织者（读前 30 秒）**：把 zygote 想成「复印机 + 母版」——它先把所有 App 都要用的常用类、资源、库印在母版上（preload），然后守着请求窗口（socket）；每来一个 App 请求，就复制一份母版（fork）再按请求改身份（UID/SELinux），复制品天然共享母版里的页。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `system/core/rootdir/init.zygote64_32.rc` 行 1 的 `app_process64 ... --zygote --start-system-server`，行 19 的 secondary 没有 `--start-system-server`。
+2. `frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` 行 883 的 `main`：行 888 `startZygoteNoThreadCreation`、行 954 `preload`、行 981 `new ZygoteServer`、行 1002 `runSelectLoop`。
+3. `frameworks/base/core/java/com/android/internal/os/Zygote.java` 行 357 `forkAndSpecialize` 与行 485 `forkSystemServer`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 ART、COW、socket 这些词，讲清「为什么所有 App 都从一个母体里复制出来」。
+
+**我的 30 秒人话版**：
+> 手机里每个 App 都要用一大堆公共代码和资源。如果每个 App 都自己从头装一遍，又慢又占内存。于是系统先准备一个「母体」，把公共部分一次性装好、摆在手边；以后要开新 App，就从母体复制一份，再把复制品的身份改成那个 App 的权限。系统总管 system_server 也是这么复制出来的，只是复制后保留系统权限、去启动系统服务。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 母体是怎么被叫起来的 | `init.zygote64_32.rc` 行 1、`app_main.cpp` 行 173-202（2.1、2.2 节） | init 按 rc 启动 `app_process64 --zygote --start-system-server`，参数决定进入 zygote 模式 |
+| 公共部分什么时候装、为什么要单线程 | `ZygoteInit.java` 行 888、行 954；`preload` 行 164-185（2.4、2.6 节） | 必须先禁止建线程再 preload，因为 fork 只复制调用线程，母体多线程会让子线程状态不一致 |
+| 母体怎么知道外面要开新 App | `ZygoteServer.java` 行 442 的 `runSelectLoop`、`ZygoteInit.java` 行 1002（2.5 节） | 它在 socket 上轮询等待，收到请求参数后调 `forkAndSpecialize` 或 `forkSystemServer` |
+
+**本轮过关标准**：合上文档，能用「母版 + 复制 + 改身份 + 守窗口」讲清 zygote 的职责，并说出「system_server 和普通 App 在复制方式上的唯一区别」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 zygote 在 fork 前必须是单线程？
+   - **答**：`fork` 只复制调用线程，其他线程在子进程里不存在，锁状态可能不一致；所以 `ZygoteHooks.startZygoteNoThreadCreation()` 在 `main` 开头就执行，preload 阶段也不能起线程池。
+   - **源码证据**：2.6 节、Q6；`ZygoteInit.java:888`。
+2. **追问**：为什么 preload 必须放在 fork 之前？
+   - **答**：fork 后子进程继承已经加载的页；preload 放在 fork 前，所有 App 才能通过写时复制共享这些内存页，既减少启动加载时间也降低总内存。
+   - **源码证据**：2.4 节、Q3；`ZygoteInit.java:954`、`preload` 行 164 与 `preloadClasses` 行 277、`preloadResources` 行 445。
+3. **追问**：`forkAndSpecialize` 和 `forkSystemServer` 到底差在哪？USAP 又属于哪种？
+   - **答**：`forkAndSpecialize` fork 后设置 UID/GID、SELinux context、rlimits、nice name、挂载命名空间等，把子进程变成目标 App；`forkSystemServer` 保留系统权限，fork 后进入 `SystemServer.main`；USAP 是预 fork 的空进程池，AMS 请求启动 App 时若池里有空闲进程就直接「特化」，省掉一次 fork。
+   - **源码证据**：2.6、2.7 节；`Zygote.java:357/485`、`ZygoteServer.java:69/88/100/125`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「zygote 是 system_server 的一部分」→ 错。反过来，system_server 是 zygote fork 出来的子进程（8.4 节）。
+- **反例 2**：「`zygote_secondary` 是主 zygote 的备胎」→ 错。它是 32 位 zygote，不是备份（8.1 节）。
+- **反例 3**：「preload 越多越好」→ 错。preload 会拖慢 zygote 启动并占内存，preload 失败还会让所有 App 起不来（8.4 节、Q3）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `--start-system-server` 只写在主 zygote 上、丢了会怎样 → 回看 2.1、Q2、8.6 表。
+2. 解释不了「fork 只复制调用线程」与单线程约束的关系 → 回看 2.6、Q6。
+3. 把 USAP 当成缓存，说不清「特化」二字 → 回看 2.7、Q7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 zygote，并能把同一框架迁移到「App 启动慢或 32 位 App 起不来」的排障场景。
+
+**三句话压缩版**：
+1. **是什么**：zygote 是所有 Java 进程的祖先，做三件事——preload 类/资源/库、监听 socket、按请求 fork App 或 system_server。
+2. **怎么走**：init 按 `init.zygote64_32.rc:1` 启动 `app_process64` → `app_main.cpp:173` 解析参数 → `AndroidRuntime.cpp:1203` 起 ART → `ZygoteInit.java:883` 禁线程（888）→ preload（954）→ `ZygoteServer`（981）→ 先 `forkSystemServer`（988）再 `runSelectLoop`（1002）→ `Zygote.java:357/485`。
+3. **为什么/边界**：preload 换来 COW 共享与启动速度；fork 前必须单线程；USAP 是预 fork 池；ART 内部与厂商 preload 定制属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条竖线：顶部 `init (init.zygote64_32.rc:1)` → `app_process64` → `AndroidRuntime::start` → `ZygoteInit.main 883`；在 `main` 旁边依次标 `禁线程 888`、`preload 954`（引出 `preloadClasses 277` / `preloadResources 445`）、`ZygoteServer 981`；从 `ZygoteServer` 分出两条箭头：一条 `forkSystemServer 485` → `system_server`，一条进入 `runSelectLoop 1002` → `forkAndSpecialize 357` → App；旁边画一个小方框 `USAP 池` 指向 App 分支。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一台设备「32 位 App 起不来，但 64 位 App 正常」，按 zygote 模型怎么定位？
+- 参考思路：先看 `getprop init.svc.zygote_secondary` 与 `ps -AZ | grep zygote`，确认 32 位 zygote 是否启动；再查 `init.zygote64_32.rc:19` 的 secondary 定义与 ABI 配置、32 位库是否齐全；若 secondary 在但 App 仍起不来，看 `Zygote` fork 日志与 `dumpsys activity processes`；对照 8.6 表的「32 位 App 起不来」一行。
+- **参考思路的正确性提示**：判据与命令来自 8.6 表、8.2 节与 Q9。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出从 `init.zygote64_32.rc` 到 `forkAndSpecialize` 的主链，并标出至少 5 个行号。
+2. 解释「为什么 fork 前必须单线程」「为什么 preload 在 fork 前」，以及丢掉 `--start-system-server` 的后果。
+3. 给定「zygote 反复 restarting」，按 rc 参数、preload、ART 启动、ABI 四步写出排查顺序。
+
+**回到原文补课路径**：
+- 启动定义与参数：回看 2.1、2.2、Q2。
+- preload 与监听：回看 2.4、2.5、Q3。
+- fork 与 USAP：回看 2.6、2.7、Q5、Q7。
+- 失败对照与锚点：回看 8.6、8.7；App 启动细节见 `boot/01_overview`、`boot/05_systemserver`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

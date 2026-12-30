@@ -24,6 +24,44 @@
 | 壁纸 Token | `WallpaperWindowToken.java` | 105 / 166 |
 | 壁纸目标与可见性 | `WallpaperController.java` | 555 / 637 / 643 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant APP as App
+    participant WMS as WindowManagerService
+    participant PWM as PhoneWindowManager
+    participant WS as WindowState
+    participant DP as DisplayPolicy
+    participant WC as WallpaperController
+    participant WT as WallpaperWindowToken
+    participant DBG as adb dumpsys
+
+    APP->>WMS: addWindow 行 1480
+    WMS->>PWM: checkAddPermission 行 1488
+    alt type 不在三个区间
+        PWM-->>WMS: ADD_INVALID_TYPE 行 2526-2530
+    else 权限裁决通过
+        PWM-->>WMS: ADD_OKAY 行 2532 与 2558
+    end
+    WMS->>WS: new WindowState 并计算层级
+    WS->>PWM: getWindowLayerLw 行 500
+    PWM-->>WS: 策略层序号 应用2 状态栏15 导航栏24
+    WS->>WS: mBaseLayer 等于层序号乘10000加1000 行 1212
+    WMS->>DP: addWindowLw 按 type 认领 行 1139
+    DP->>DP: 注册状态栏与导航栏 inset provider 行 1144 与 1165
+    WMS->>WC: adjustWallpaperWindows 行 643
+    WC->>WC: updateWallpaperWindowsTarget 选目标 行 555
+    WC->>WT: updateWallpaperWindows 行 637 与 行 105
+    WT->>WT: setVisibility 行 166
+    WT-->>WC: 转场结束 commitVisibility 行 180
+    DBG->>WMS: dumpsys window windows
+    WMS-->>DBG: 输出各窗口 ty 与 layer
+    Note over APP,DBG: 主链 type 到权限到 layer 到认领到壁纸可见性
+```
+
+**看图要点**：从 App 声明 type 到权限裁决、层级换算、DisplayPolicy 认领、壁纸 Token 可见性，一条链串起 6 个 Stage 的落点。
+
 ---
 
 ## Stage 1：先建坐标系——系统窗口的 type 家族
@@ -43,6 +81,30 @@
 2. 行 1292 `TYPE_STATUS_BAR = FIRST_SYSTEM_WINDOW`（2000）；行 1397 `TYPE_WALLPAPER = FIRST_SYSTEM_WINDOW + 13`（2013）；行 1451 `TYPE_NAVIGATION_BAR = FIRST_SYSTEM_WINDOW + 19`（2019）；行 1574 `TYPE_APPLICATION_OVERLAY = FIRST_SYSTEM_WINDOW + 38`（2038）。
 3. 行 191 `APPLICATION_LAYER = 2`（`WindowManagerPolicyConstants`）——**层的比较基准是「策略层序号」，不是 type 数值**；type 数值只用来查表。
 4. 行 219 `TYPE_LAYER_MULTIPLIER = 10000`，行 225 `TYPE_LAYER_OFFSET = 1000`，行 231 `WINDOW_LAYER_MULTIPLIER = 5`（同一个窗口的多个 surface 预留间隔），行 238 `LAYER_OFFSET_THUMBNAIL = 4`；行 243-252 是冻结屏/水印等特殊层。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant R as 读码者
+    participant WM as WindowManager
+    participant PC as WindowManagerPolicyConstants
+
+    R->>WM: 读 type 区间 行 1284-1610
+    WM-->>R: FIRST_SYSTEM_WINDOW 2000 行 1284 与 LAST_SYSTEM_WINDOW 2999 行 1603
+    Note over WM: 应用窗口 1 到 99 行 1186 与 行 1222 子窗口从 1000 起 行 1230
+    R->>WM: 查四个系统窗口 type
+    WM-->>R: TYPE_STATUS_BAR 2000 行 1292 与 TYPE_WALLPAPER 2013 行 1397
+    WM-->>R: TYPE_NAVIGATION_BAR 2019 行 1451 与 TYPE_APPLICATION_OVERLAY 2038 行 1574
+    R->>PC: 读层常量 行 185-255
+    PC-->>R: APPLICATION_LAYER 2 行 191
+    PC-->>R: TYPE_LAYER_MULTIPLIER 10000 行 219 与 TYPE_LAYER_OFFSET 1000 行 225
+    PC-->>R: WINDOW_LAYER_MULTIPLIER 5 行 231 与 LAYER_OFFSET_THUMBNAIL 4 行 238
+    PC-->>R: 冻结层常量 行 243-252
+    Note over R: 层的比较基准是策略层序号 不是 type 数值
+```
+
+**看图要点**：type 数值只用来查表，层比较基准是策略层序号，记住 2000 起点与 10000 乘数、1000 偏移三组常量。
 
 **自测问题**：
 - 为什么 `TYPE_STATUS_BAR` 与 `TYPE_NAVIGATION_BAR` 的 type 数值相差 19，但层序号只差 9？（提示：层序号是策略表，不是 type 线性映射。）
@@ -67,6 +129,43 @@
 2. 行 2526-2530：type 必须落在「应用窗口 / 子窗口 / 系统窗口」三个区间之一，否则 `ADD_INVALID_TYPE`。
 3. 行 2532-2535：非系统窗口直接 `ADD_OKAY`，交给 WMS 后续的 token/布局检查。
 4. 行 2537 起 `if (!isSystemAlertWindowType(type))`：`TYPE_TOAST` 只记 `OP_TOAST_WINDOW` 放行（行 2539-2545）；IME/壁纸/Presentation 等由 WMS 自己检查；其余系统窗口由行 2558-2559 用 `INTERNAL_SYSTEM_WINDOW` 权限裁决。悬浮窗（alert 类）走行 2563 之后的 `OP_SYSTEM_ALERT_WINDOW` AppOps 分支，system uid 在行 2567-2568 直接放行。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant APP as App
+    participant WMS as WindowManagerService
+    participant PWM as PhoneWindowManager
+
+    APP->>WMS: addWindow 行 1480
+    WMS->>WMS: 计算 isRoundedCornerOverlay 行 1486-1490
+    WMS->>PWM: checkAddPermission 行 1488
+    alt type 不在三个区间
+        PWM-->>WMS: ADD_INVALID_TYPE 行 2526-2530
+    else 非系统窗口
+        PWM-->>WMS: ADD_OKAY 行 2532-2535
+    else 系统窗口分支
+        alt TYPE_TOAST
+            PWM-->>WMS: 记 OP_TOAST_WINDOW 放行 行 2539-2545
+        else 其他系统窗口
+            alt 持有 INTERNAL_SYSTEM_WINDOW
+                PWM-->>WMS: ADD_OKAY 行 2558-2559
+            else 权限不足
+                PWM-->>WMS: 拒绝添加 行 2560 附近
+            else alert 类悬浮窗
+                alt system uid
+                    PWM-->>WMS: 直接放行 行 2567-2568
+                else 普通应用
+                    PWM-->>WMS: 走 OP_SYSTEM_ALERT_WINDOW 分支 行 2563
+                end
+            end
+        end
+    end
+    WMS-->>APP: 不等于 ADD_OKAY 立即返回
+```
+
+**看图要点**：权限裁决全在 PhoneWindowManager，addWindow 只是委托；type 区间、TOAST、INTERNAL_SYSTEM_WINDOW、alert 类 AppOps 是四个关键分流点。
 
 **自测问题**：
 - 一个普通 App 申请 `TYPE_STATUS_BAR` 会在哪一行被拒？（提示：行 2560 附近的 `INTERNAL_SYSTEM_WINDOW` 判断。）
@@ -93,6 +192,39 @@
 3. 行 1199-1200（子窗口，父窗口层）与行 1212-1213（普通窗口）：`mBaseLayer = mPolicy.getWindowLayerLw(...) * TYPE_LAYER_MULTIPLIER + TYPE_LAYER_OFFSET`。**加 1000 是给同层内的多个窗口排序留空间**；只乘 10000 会丢掉这个偏移。
 4. 演算：壁纸 `1×10000+1000=11000`；应用 `2×10000+1000=21000`；状态栏 `15×10000+1000=151000`；导航栏 `24×10000+1000=241000`；冻结层 `10000×200=2000000`（特殊层不走 offset）。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WS as WindowState
+    participant POL as WindowManagerPolicy
+    participant PC as WindowManagerPolicyConstants
+
+    WS->>POL: getWindowLayerLw 行 500
+    alt 应用窗口
+        POL-->>WS: APPLICATION_LAYER 2 行 507
+    else 壁纸
+        POL-->>WS: 返回 1 行 511-513
+    else 状态栏
+        POL-->>WS: 返回 15 行 545-546
+    else 导航栏
+        POL-->>WS: 返回 24 行 570
+    else 拖拽层
+        POL-->>WS: 返回 30 行 587-590
+    end
+    WS->>PC: 读 TYPE_LAYER_MULTIPLIER 与 TYPE_LAYER_OFFSET 行 219 与 行 225
+    PC-->>WS: 10000 与 1000
+    alt 子窗口
+        WS->>WS: mBaseLayer 等于父窗口层乘10000加1000 行 1199-1200
+    else 普通窗口
+        WS->>WS: mBaseLayer 等于策略层序号乘10000加1000 行 1212-1213
+    end
+    Note over WS: 壁纸 11000 应用 21000 状态栏 151000 导航栏 241000
+    Note over POL: getMaxWindowLayer 返回 36 行 618 圆角覆盖层要盖住所有窗口
+```
+
+**看图要点**：策略层序号是小整数，WindowState 构造时乘 10000 再加 1000 才是 mBaseLayer，子窗口走父窗口层分支。
+
 **自测问题**：
 - 两个同 type 的顶层窗口如何决定谁在上？（提示：`mBaseLayer` 相同，按加入顺序；只有子窗口才额外看 `mSubLayer`。）
 - 为什么 `getMaxWindowLayer()` 是 36 而不是 30？（提示：圆角覆盖层要盖住所有窗口。）
@@ -114,6 +246,35 @@
 2. 行 1141-1143 `TYPE_NOTIFICATION_SHADE` 记到 `mNotificationShade`；行 1144-1164 `TYPE_STATUS_BAR` 记到 `mStatusBar`，并向 `mDisplayContent` 注册 `ITYPE_STATUS_BAR`、`ITYPE_TOP_MANDATORY_GESTURES`、`ITYPE_TOP_TAPPABLE_ELEMENT` 三个 inset provider。
 3. 行 1165-1167 `TYPE_NAVIGATION_BAR` 记到 `mNavigationBar`，注册 `ITYPE_NAVIGATION_BAR`、底部/左右手势 inset provider；状态栏高度参与 `getStatusBarHeight(displayFrames)`（行 1148）。
 4. 这些 inset provider 决定状态栏/导航栏占用的「不可用区域」，是 `WindowInsets` 的来源；WMS 只做注册，具体 frame 由 `DisplayFrames` 计算。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WMS as WindowManagerService
+    participant DP as DisplayPolicy
+    participant DC as DisplayContent
+
+    WMS->>DP: addWindowLw win attrs 行 1139
+    DP->>DP: switch attrs.type 行 1140
+    alt TYPE_NOTIFICATION_SHADE
+        DP->>DP: 记到 mNotificationShade 行 1141-1143
+    else TYPE_STATUS_BAR
+        DP->>DP: 记到 mStatusBar 行 1144-1164
+        DP->>DC: 注册 ITYPE_STATUS_BAR 等三个 inset provider
+        DC-->>DP: provider 已登记
+        DP->>DP: 状态栏高度参与 getStatusBarHeight 行 1148
+    else TYPE_NAVIGATION_BAR
+        DP->>DP: 记到 mNavigationBar 行 1165-1167
+        DP->>DC: 注册 ITYPE_NAVIGATION_BAR 与底部左右手势 inset provider
+        DC-->>DP: provider 已登记
+    end
+    DP-->>WMS: 认领完成
+    Note over DP: 只按 type 分派 不认包名 同 type 后添加覆盖前一个
+    Note over DC: frame 由 DisplayFrames 计算 隐藏状态栏不删窗口
+```
+
+**看图要点**：DisplayPolicy 只 switch type 认领状态栏与导航栏并向 DisplayContent 注册 inset provider，同 type 多窗口会互相覆盖引用。
 
 **自测问题**：
 - 两个窗口都声明 `TYPE_STATUS_BAR` 会怎样？（提示：后添加的覆盖 `mStatusBar`。）
@@ -139,6 +300,41 @@
 3. 行 166 `setVisibility(boolean)`：先 `mTransitionController.collect(this)` 参与转场，再 `setVisibleRequested(visible)`；若正在转场且要隐藏，行 174-178 提前返回，等转场结束再行 180 `commitVisibility(visible)`。
 4. `WallpaperController.updateWallpaperWindowsTarget(...)`（行 555）选出壁纸目标窗口；`adjustWallpaperWindows()`（行 643）是统一入口，行 637 调 `token.updateWallpaperWindows(visible)` 逐个 token 应用。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WC as WallpaperController
+    participant WT as WallpaperWindowToken
+    participant TC as TransitionController
+
+    WC->>WC: adjustWallpaperWindows 统一入口 行 643
+    WC->>WC: updateWallpaperWindowsTarget 选目标 行 555
+    WC->>WT: updateWallpaperWindows 行 637 与 行 105
+    alt mVisibleRequested 发生变化
+        WT->>WT: setVisibility 行 166
+        WT->>TC: mTransitionController.collect this
+        TC-->>WT: 参与转场
+        alt Shell 转场开启
+            WT->>WT: 处理固定旋转 行 113-124
+        else 非 Shell 路径
+            WT->>WT: 参考 getWallpaperTarget 与 Recents 动画 行 126-150
+        end
+        WT->>WT: setVisibleRequested visible
+        alt 正在转场且要隐藏
+            WT-->>WC: 提前返回 行 174-178
+        else 无需等待
+            WT->>WT: commitVisibility visible 行 180
+        end
+    else 可见性未变化
+        WT-->>WC: changed 保持 false
+    end
+    WT-->>WC: 可见性处理完成
+    Note over WT: class WallpaperWindowToken extends WindowToken 行 40
+```
+
+**看图要点**：壁纸可见性由 WallpaperController 选目标、Token 统一管理，setVisibility 参与转场并在正在转场且要隐藏时延迟到转场结束再 commitVisibility。
+
 **自测问题**：
 - 壁纸窗口能被 `mCurrentFocus` 选中吗？为什么？（提示：壁纸不可聚焦，焦点在应用窗口。）
 - 为什么壁纸可见性要延迟到转场结束提交？（提示：避免转场中途壁纸闪断。）
@@ -161,6 +357,34 @@ adb shell dumpsys SurfaceFlinger --list | grep -iE "StatusBar|NavigationBar|Wall
 - `dumpsys window windows` 里每个窗口带 `ty=` / `mAttrs`，可与 Stage 1 的常量对照。
 - `dumpsys window policy` 能看到旋转、按键、导航模式等策略状态；不要期望它直接列出 layer 数值。
 - Insets 异常时，先确认 Stage 4 的 provider 是否注册成功（窗口是否存在、type 是否被覆盖）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant DW as dumpsys window
+    participant WS as WindowState
+    participant DP as DisplayPolicy
+    participant SF as SurfaceFlinger
+
+    ADB->>DW: dumpsys window windows 过滤 StatusBar 与 NavigationBar 与 Wallpaper
+    DW->>WS: 遍历窗口输出 ty 与 mAttrs
+    WS-->>DW: type 与 layer 数值
+    DW-->>ADB: 与 Stage 1 常量对照
+    ADB->>DW: dumpsys window policy
+    DW-->>ADB: 旋转 按键 导航模式等策略状态
+    ADB->>DW: dumpsys window displays 查 InsetsState
+    DW->>DP: 读取 inset provider 注册结果 行 1144 与 1165
+    DP-->>DW: provider 与 frame
+    DW-->>ADB: InsetsState 输出
+    ADB->>SF: dumpsys SurfaceFlinger --list
+    SF-->>ADB: 图层列表
+    Note over ADB: 找不到 NavigationBar 先查窗口是否添加与 type 是否正确
+    Note over ADB: layer 150000 而非 151000 多半漏了 TYPE_LAYER_OFFSET
+```
+
+**看图要点**：用 dumpsys 把窗口 type、策略状态、InsetsState 与 SF 图层逐项对照 Stage 1 到 Stage 4 的常量与公式，先从窗口是否存在和 type 是否正确查起。
 
 **自测问题**：`dumpsys window windows` 找不到 `NavigationBar`，可能是哪两步之一没发生？（提示：窗口没添加 / type 不是 `TYPE_NAVIGATION_BAR`。）看到状态栏 layer 是 150000 而不是 151000，最可能漏了哪一项？（提示：`TYPE_LAYER_OFFSET`。）
 

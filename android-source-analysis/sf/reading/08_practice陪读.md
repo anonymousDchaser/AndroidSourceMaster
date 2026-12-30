@@ -21,6 +21,38 @@
 
 **先记住三句话**：①四个实战都在改「图层拓扑」——谁在、排第几、归哪个屏/区域；②显示与输入是两套系统，改显示必须同步改 `touchableRegion`；③SF 不关心「为什么这样归属」，只按 Layer→Display 关系干活。带着这三句话进 Stage 1。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 定制开发者
+    participant SF as SurfaceFlinger.cpp 行5659 2630
+    participant SC as SurfaceControl.java 行1192 3244
+    participant WMS as WindowState.java 行832 5828
+    participant DAP as DisplayAreaPolicy.java 行166-186
+    participant Demo as sf demos
+    participant ADB as adb dumpsys 与 input
+    Dev->>SF: 读官方底座 commit 行2343 与 composite 行2630
+    SF->>SF: 行2662 mDrawingState.traverseInZOrder 决定层序
+    SF->>SF: 行5659 createLayer 创建入口
+    SF->>SF: 行3492 processDisplayAdded 行1421 1448 1563 遍历 mDisplays
+    SF->>SF: 行2727 mCompositionEngine present 各 Display 进入合成链
+    Dev->>WMS: 实战一 全局水印看官方置顶惯用例 行5828 t.setLayer Integer.MAX_VALUE
+    WMS->>WMS: 行832-833 检查 mSurfaceControl 并 t.setPosition
+    Dev->>SC: 实战一 建层 Builder 行1192 Transaction 行2793 setLayer 行3068
+    SC->>SF: nativeCreate 行105 nativeSetLayer 行129
+    Dev->>SC: 实战二 区域独占 setCrop 行3244 与 setSecure 行1337 3391
+    Dev->>DAP: 实战二 层重定向 DefaultProvider instantiate 行97 行117
+    Dev->>SF: 实战三 多屏注册 与实战四 一屏多显 setCrop
+    DAP-->>Dev: 行166-186 config_deviceSpecificDisplayAreaPolicyProvider 厂商扩展点
+    Dev->>Demo: 对照四个 demo 的 API 与属性开关
+    Demo-->>Dev: 水印 persist.sys.demo.watermark 默认 false 行371
+    Dev->>ADB: 验证 --list 与 dumpsys display 与 dumpsys window displays 与 dumpsys input
+    ADB->>SF: dumpsys SurfaceFlinger --list 行6082 行6155-6157
+    SF-->>ADB: Z 序层名 确认 watermark 存在
+    ADB-->>Dev: 对齐显示 窗口 输入三方 含 touchableRegion 与 setCrop
+```
+**看图要点**：四个实战共用同一条底座，即 createLayer 行 5659、traverseInZOrder 行 2662、processDisplayAdded 行 3492 与 mDisplays 遍历行 1421 到 1563，差异在 hook 落在 SurfaceControl、WindowState 还是 DisplayAreaPolicy，验证必须显示与输入三方对齐。
+
 ---
 
 ## Stage 1：先读官方实现——四个实战共用的底座
@@ -37,6 +69,25 @@
   1. `SurfaceFlinger.cpp` 行 2343 `commit` → 行 2630 `composite`；行 2662 `mDrawingState.traverseInZOrder` 决定层序——**「谁盖谁」完全由 layer 值决定，这正是水印/置顶的理论依据**；行 5659 `createLayer` 是 SF 侧创建入口。
   2. 行 3492 `processDisplayAdded` 注册显示，行 1421/1448/1563 遍历 `mDisplays`；行 2727 `mCompositionEngine->present(refreshArgs)` 对每个输出执行合成。多屏的「独立合成」在代码里就是**多个 Display 各自进入这条链**。
   3. 最小落点是「用 `SurfaceControl.Builder` 建一个句柄 + `Transaction.setLayer` 设层级」——不需要改 `composite`（见 07 陪读的「能加层就不改合成引擎」）。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 定制开发者
+    participant SF as SurfaceFlinger.cpp
+    participant SC as SurfaceControl
+    SF->>SF: 行2343 commit 行2630 composite
+    SF->>SF: 行2662 mDrawingState.traverseInZOrder 决定谁盖谁
+    SF->>SF: 行5659 createLayer SF 侧创建入口
+    SF->>SF: 行3492 processDisplayAdded 注册显示
+    SF->>SF: 行1421 1448 1563 遍历 mDisplays 多屏各自独立进入合成链
+    SF->>SF: 行2727 mCompositionEngine present refreshArgs
+    Dev->>SF: 读底座 行2343 2630 2662 2727 5659 3492
+    Dev->>SC: 加层最小落点 Builder 建句柄 加 Transaction.setLayer 设层级
+    Note over Dev: 不需要改 composite 能加层就不改合成引擎
+    Note over SF: 水印层 Integer.MAX_VALUE 在 traverseInZOrder 最后遍历即最上层
+```
+**看图要点**：四个实战共用的底座是行 2343 commit、行 2630 composite、行 2662 Z 序遍历、行 5659 createLayer 与行 3492 显示注册，多屏的独立合成体现为行 1421 到 1563 遍历 mDisplays 后各自走到行 2727 的 present。
+
 - **自测问题**：把水印层设为 `Integer.MAX_VALUE` 后，它在 `traverseInZOrder` 的遍历里排第几个？（最后一个，即最上层。）
 
 ---
@@ -56,6 +107,30 @@
   1. `SurfaceControl.java` 行 105 `nativeCreate`、行 129 `nativeSetLayer`；行 1192 `Builder`、行 1461 `setBLASTLayer()`、行 2793 `Transaction`、行 3068 `setLayer` ——专题的「创建 + 置顶」逐行都能对上。行 1337 `Builder.setSecure` / 行 3391 `Transaction.setSecure` 对应「水印要不要出现在截屏里」的产品决策。
   2. 有：`WindowState.java` 行 5828 `t.setLayer(mSurfaceControl, Integer.MAX_VALUE)`（启动窗口场景）。水印层照抄这个惯用法即可，但要补 `FLAG_NOT_TOUCHABLE`。
   3. 区域独占 = `Transaction.setLayer` + `setPosition` + `SurfaceControl.java:3244 setCrop`；通道独占 = `VirtualDisplay` + 显示归属；层重定向 = `DisplayAreaPolicy.java:49/95/97/117`（`DefaultProvider.instantiate` → `build(wmService)`）。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 定制开发者
+    participant SC as SurfaceControl.java
+    participant SF as SurfaceFlinger
+    participant WMS as WindowState.java
+    participant DAP as DisplayAreaPolicy.java
+    Dev->>SC: 读 SurfaceControl.java 行105 nativeCreate 行129 nativeSetLayer
+    SC->>SC: 行1192 Builder 行1461 setBLASTLayer 行2793 Transaction 行3068 setLayer
+    SC->>SF: nativeSetLayer 设层级
+    SC->>SF: 行3244 setCrop 区域裁剪
+    SC->>SF: 行1337 Builder.setSecure 行3391 Transaction.setSecure 截屏可见性
+    WMS->>WMS: 行5828 t.setLayer mSurfaceControl Integer.MAX_VALUE 启动窗口用例
+    WMS->>SC: 行832-833 检查有效性并 t.setPosition
+    alt 实战二 三种方案
+        Dev->>SC: 区域独占 setLayer 加 setPosition 加 setCrop 行3244
+        Dev->>SF: 通道独占 VirtualDisplay 加显示归属
+        Dev->>DAP: 层重定向 DisplayAreaPolicy 行49 95 97 117
+    end
+    Note over Dev: 水印置顶要补 FLAG_NOT_TOUCHABLE 且 setCrop 后同步 touchableRegion
+```
+**看图要点**：水印层走行 1192 Builder 与行 3068 setLayer，置顶照抄 WindowState 行 5828，setCrop 行 3244 与 setSecure 行 1337 和 3391 分别是区域与截屏策略，实战二的三种方案落在区域、通道、层重定向三个 API 上。
+
 - **自测问题**：`setCrop` 之后触摸区域会自动跟着变吗？（不会。必须同步 `InputWindowHandle.touchableRegion`，否则「画一块、摸一块」——见卡点清单第 3 条。）
 
 ---
@@ -76,6 +151,27 @@
   1. `SurfaceFlinger.cpp` 行 3492 `processDisplayAdded` 注册；行 3625 `mDisplays.try_emplace` 插入、行 3647 `mDisplays.erase` 移除；调用点在行 3695/3781（显示热插拔事件路径）。遍历合成在行 1421/1448/1563。
   2. `DisplayAreaPolicy.java` 行 166–186：通过 `config_deviceSpecificDisplayAreaPolicyProvider` 字符串反射加载厂商实现（行 184 读 string、行 186 默认 `DefaultProvider`、行 192–194 错误处理）——这是官方留给厂商的**多屏/分屏归属扩展点**，不必改 framework 主干。
   3. `SurfaceControl.java:3244 setCrop` 是「只显示层的某区域」，不会改变物理屏属性；一块物理屏只有一个刷新率，PiP/副屏低帧率要用「隔帧更新」，不是给同一屏设两个刷新率。`HWComposer.cpp:395/516` 说明叠加显示最终仍走同一 HWC 提交与 fence 收尾。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 定制开发者
+    participant SF as SurfaceFlinger.cpp
+    participant DAP as DisplayAreaPolicy.java
+    participant SC as SurfaceControl.java
+    Dev->>SF: 读显示加入与移除
+    SF->>SF: 行3492 processDisplayAdded 注册
+    SF->>SF: 行3625 mDisplays.try_emplace 插入 行3647 mDisplays.erase 移除
+    SF->>SF: 调用点行3695 3781 显示热插拔事件路径
+    SF->>SF: 行1421 1448 1563 遍历 mDisplays
+    DAP->>DAP: 行166-186 config_deviceSpecificDisplayAreaPolicyProvider 行184 读 string 行186 默认 DefaultProvider
+    DAP-->>Dev: 行192-194 错误处理 官方留给厂商的归属扩展点 不改 framework 主干
+    Dev->>SC: 读 setCrop 行3244 只显示层的某区域 不改物理屏属性
+    SC-->>Dev: 一块物理屏只有一个刷新率 PiP 低帧率用隔帧更新
+    Dev->>SF: 行2248 setVsyncEnabled 与行2727 present 都走同一 HWC 提交与 fence 收尾
+    Note over SF: 三屏异显排查多屏卡顿看行1421 1448 1563 遍历是否引入跨 Display 全局长锁
+```
+**看图要点**：显示加入与移除在行 3492 与行 3625 插入和行 3647 移除，热插拔调用点在行 3695 与 3781，多屏归属的厂商扩展点是 DisplayAreaPolicy 行 166 到 186，setCrop 行 3244 不会改变物理屏属性。
+
 - **自测问题**：三屏异显里仪表屏被中控卡顿拖慢，应该从哪个源码点排查？（行 1421/1448/1563 的遍历与各 Display 独立合成路径，重点查是否引入跨 Display 的 SF 全局长锁。）
 
 ---
@@ -96,6 +192,27 @@
   1. 水印用 `SurfaceControl.Builder` / `Transaction.setLayer`（`SurfaceControl.java:1192/3068`）；专属 Surface 用 `setLayer`/`setPosition`/`setCrop`（行 3068/2983/3244）与 VirtualDisplay；多屏用 `DisplayAreaPolicy`（`DisplayAreaPolicy.java:49/117`）与 `processDisplayAdded`（`SurfaceFlinger.cpp:3492`）；一屏多显用 `setCrop`（行 3244）。**API 全部可核实**。
   2. `persist.sys.demo.watermark`，行 371 默认 `false`——默认关、可回退；同时行 339 用 `persist.sys.demo.employee` 读员工号（随用户切换更新内容）。
   3. 有：demo 的实现要点里把裁剪与 `InputWindowHandle.touchableRegion` 同步列出，对应专题 5.4 的要点 2 与卡点清单第 3 条——**这是 demo 可信的关键证据**，缺这一步的方案不要照抄。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 定制开发者
+    participant Demo as sf demos
+    participant SC as SurfaceControl.java
+    participant SF as SurfaceFlinger.cpp
+    Dev->>Demo: 读四个 demo 对照 Stage 2 与 Stage 3 源码行号
+    Demo-->>Dev: demo01 水印 persist.sys.demo.watermark 行371 默认 false 与行339 员工号
+    Demo-->>Dev: demo02 专属 Surface 用 setLayer setPosition setCrop 行3068 2983 3244 与 VirtualDisplay
+    Demo-->>Dev: demo03 多屏用 DisplayAreaPolicy 行49 117 与 processDisplayAdded 行3492
+    Demo-->>Dev: demo04 一屏多显用 setCrop 行3244
+    Dev->>SC: 核对 API 是否都在官方源码可 Grep
+    SC-->>Dev: Builder 行1192 Transaction 行3068 setPosition 行2983 setCrop 行3244
+    Dev->>SF: 核对 processDisplayAdded 行3492
+    SF-->>Dev: 对应官方显示注册入口
+    Demo-->>Dev: demo04 把 setCrop 与 InputWindowHandle.touchableRegion 同步列出 缺此步不要照抄
+    Note over Dev: 多屏异显必须同时出现 DisplayAreaPolicy 与 InputManagerService 前者定归属后者定触摸路由
+```
+**看图要点**：四个 demo 引用的 API 都能回到 SurfaceControl 行 1192、2983、3068、3244 与 SurfaceFlinger 行 3492 核实，其中 demo04 同步列出 setCrop 与 touchableRegion 是可信关键证据。
+
 - **自测问题**：为什么「多屏异显 demo」必须同时出现 `DisplayAreaPolicy` 和 `InputManagerService`？（前者定归属、后者定触摸路由；只改前者会得到「显示对了但摸错了」的系统。）
 
 ---
@@ -112,6 +229,29 @@
   1. `adb shell dumpsys SurfaceFlinger --list` → 行 6082 注册、行 6155–6157 按 Z 序输出层名；`adb shell dumpsys display` 看物理屏与 DisplayId；`adb shell dumpsys window displays` 看窗口归属。
   2. `adb shell dumpsys input | grep -i touchable` 看 `touchableRegion`；把它和 `setCrop` 的区域对照——不一致就是典型 bug。
   3. **不可用**：`SurfaceFlinger.cpp:6074-6096` 的 dumpers 表没有 `--layer`，参数落到行 6118 `dumpAllLocked`，后者只识别 `--color`（行 6418）。用 `--list` + `grep` 代替。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 定制开发者
+    participant ADB as adb shell
+    participant SF as SurfaceFlinger
+    Dev->>ADB: dumpsys SurfaceFlinger --list 并 grep watermark
+    ADB->>SF: 请求 --list 行6082 注册
+    SF->>SF: 行6155-6157 listLayersLocked 按 Z 序输出层名
+    SF-->>ADB: 返回层名
+    ADB-->>Dev: 确认层存在 归 Display 与裁剪区域需继续查
+    Dev->>ADB: dumpsys display 与 dumpsys window displays
+    ADB-->>Dev: 物理屏 DisplayId 与窗口归属
+    Dev->>ADB: dumpsys input 并 grep touchable
+    ADB-->>Dev: 返回 touchableRegion 与 setCrop 区域对照 不一致即典型 bug
+    opt 尝试 --layer 名称
+        ADB->>SF: dumpsys SurfaceFlinger --layer 名称
+        SF-->>ADB: dumpers 表行6074-6096 无此项 落到行6118 dumpAllLocked 只识别 --color 行6418 全量输出
+    end
+    Note over Dev: 水印层存在但截屏看不到 可能是 setSecure true 在 captureDisplay 被排除
+```
+**看图要点**：--list 走行 6082 与 6155 到 6157 按 Z 序输出层名，归属与输入区域要靠 dumpsys display、dumpsys window displays、dumpsys input 三方对齐，--layer 未在行 6074 到 6096 注册会落到行 6118 全量 dump。
+
 - **自测问题**：水印层在 `--list` 里存在但截屏里看不到，可能是什么原因？（水印层被 `setSecure(true)`——secure 层在 `captureDisplay` 路径里被排除；这是专题提到的产品策略取舍，不是技术故障。）
 
 ```bash

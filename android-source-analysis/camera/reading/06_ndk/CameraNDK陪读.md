@@ -44,6 +44,43 @@ graph LR
 
 **看图要点**：NDK 只是把 Java 对象换成 C 结构，`ICameraService` 之后的链路与 Camera2 完全相同；不要指望 NDK 能绕过相机服务。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as Native App
+    participant ACM as ACameraManager C接口
+    participant ACI as ACameraManager impl
+    participant SVC as ICameraService
+    participant HAL as CameraHAL
+    participant Sess as ACameraCaptureSession
+    participant AIR as AImageReader
+    App->>ACM: ACameraManager_getCameraIdList 行50
+    App->>ACM: ACameraManager_registerAvailabilityCallback 行70
+    ACM->>ACI: 转调 CameraManagerGlobal 单例
+    ACI->>SVC: getCameraService 行74
+    App->>ACM: ACameraManager_getCameraCharacteristics 行162
+    ACM->>ACI: getCameraCharacteristics 行686
+    ACI->>SVC: cs 调 getCameraCharacteristics 行697
+    SVC-->>ACI: 返回静态 metadata
+    App->>ACM: ACameraManager_openCamera 行181
+    ACM->>ACI: openCamera 行720
+    ACI->>SVC: cs 调 connectDevice 行747
+    SVC-->>ACI: 返回设备与回调
+    App->>App: ACameraDevice_createCaptureRequest 行59
+    App->>AIR: AImageReader_new 行677 转 newWithUsage 行699
+    AIR-->>App: AImageReader_getWindow 行761
+    App->>Sess: ACameraDevice_createCaptureSession 行261
+    App->>Sess: ACameraCaptureSession_capture 行71 或 setRepeatingRequest 行118
+    Sess->>SVC: 经设备下发请求
+    HAL-->>SVC: 返回帧 buffer 经回调上送
+    SVC->>AIR: 帧 buffer 到达 AImageReader
+    AIR-->>App: setImageListener 行857 或 acquireLatestImage 行827
+    App->>AIR: AImage_delete 回收 buffer
+    Note over ACM,SVC: NDK 只换调用语言与对象模型 服务链路不变
+```
+
+**看图要点**：时序图把 C 接口到 `ICameraService` 的映射串成主线：`getCameraCharacteristics` 行 686 与 `openCamera` 行 720 都落到 `ACameraManager` 内部实现并经 `ICameraService` 行 697 / 747 与服务端通信；请求经 `ACameraCaptureSession` 下发，帧由 `AImageReader` 取用，`AImage_delete` 才回收 buffer；关闭顺序是先停重复、再关 session、再关 device、最后关 ImageReader。
+
 ---
 
 ## Stage 1：NDK 管理器与 Java 管理器是同一套服务
@@ -59,6 +96,32 @@ graph LR
 3. `ACameraManager::getCameraCharacteristics`（行 686）通过 `cs->getCameraCharacteristics`（行 697）同步拿 metadata。
 4. `ACameraManager::openCamera`（行 720）先查能力，再 `cs->connectDevice`（行 747）打开设备。
 5. 所以「CameraNDK 绕过 Camera2」是误解：NDK 只替换了调用语言与对象模型，**框架、服务、HAL 一条没少**。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as Native App
+    participant NCM as NdkCameraManager
+    participant ACM as ACameraManager
+    participant CMG as CameraManagerGlobal
+    participant SVC as ICameraService
+    App->>NCM: ACameraManager_getCameraIdList 行50
+    NCM->>ACM: 转调底层实现
+    ACM->>CMG: getInstance 行44
+    CMG->>SVC: getCameraService 行74 获取代理
+    CMG->>SVC: 注册 ICameraServiceListener
+    App->>NCM: ACameraManager_registerAvailabilityCallback 行70
+    App->>NCM: ACameraManager_getCameraCharacteristics 行162 同步查询
+    NCM->>ACM: getCameraCharacteristics 行686
+    ACM->>SVC: cs 调 getCameraCharacteristics 行697
+    SVC-->>ACM: 返回 metadata
+    App->>NCM: ACameraManager_openCamera 行181
+    NCM->>ACM: openCamera 行720 先查能力
+    ACM->>SVC: cs 调 connectDevice 行747
+    Note over NCM,SVC: NDK 不绕过服务 只是 C 接口
+```
+
+**看图要点**：NDK 通过 `CameraManagerGlobal` 的 `getCameraService` 行 74 拿到同一个 `ICameraService`，`getCameraCharacteristics` 行 686 与 `openCamera` 行 720 最终落到 `ICameraService` 的同步查询与 `connectDevice`。
 
 **自测问题**：
 - NDK 与 Java Camera2 在 Binder 调用上有什么本质区别？
@@ -80,6 +143,29 @@ graph LR
 4. `ACameraCaptureSession_capture`（行 71）与 `setRepeatingRequest`（行 118）把请求下发；`stopRepeating`（行 149）停止重复。
 5. 回调通过 `ACameraCaptureSession_captureCallbacks` 注册；回调线程由 NDK 内部管理，不是调用线程。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as Native App
+    participant Dev as ACameraDevice
+    participant Sess as ACameraCaptureSession
+    participant SVC as ICameraService
+    App->>Dev: ACameraDevice_createCaptureRequest 行59 用模板
+    opt 逻辑多摄指定物理相机
+        App->>Dev: ACameraDevice_createCaptureRequest_withPhysicalIds 行85
+    end
+    App->>Sess: ACameraDevice_createCaptureSession 行261
+    Note over App,Sess: 输出窗口来自 AImageReader_getWindow 或 ANativeWindow_fromSurface
+    App->>Sess: ACameraCaptureSession_capture 行71
+    App->>Sess: ACameraCaptureSession_setRepeatingRequest 行118
+    Sess->>SVC: 经设备向下游下发请求
+    App->>Sess: ACameraCaptureSession_stopRepeating 行149
+    SVC-->>Sess: 结果经 ACameraCaptureSession_captureCallbacks 回调
+    Note over Sess,App: 回调线程由 NDK 内部管理 不是调用线程
+```
+
+**看图要点**：请求模板、物理相机 ID 与输出窗口数组都对应 Java 侧概念，`capture`、`setRepeatingRequest`、`stopRepeating` 各自下发或停止请求，回调统一通过 `ACameraCaptureSession_captureCallbacks` 在 NDK 内部线程触发。
+
 **自测问题**：
 - NDK 的 `ACameraCaptureSession` 与 Java 的 `CameraCaptureSession` 是否一一对应？
 - 为什么 `createCaptureSession` 要传窗口数组而不是 `Surface` 对象？
@@ -100,6 +186,31 @@ graph LR
 4. `AImageReader_setImageListener`（行 857）注册回调；回调里拿到的 `AImage*` 必须 `AImage_delete`，否则 buffer 不回收。
 5. `AImage` 的 plane 数据可能是 YUV_420_888、PRIVATE 或 JPEG；格式在创建 reader 时指定，不能临时改。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as Native App
+    participant AIR as AImageReader
+    participant WIN as ANativeWindow
+    participant Sess as ACameraCaptureSession
+    App->>AIR: AImageReader_new 行677
+    AIR->>AIR: 内部转调 AImageReader_newWithUsage 行699 指定 usage
+    App->>AIR: AImageReader_getWindow 行761
+    AIR-->>App: 返回 ANativeWindow
+    App->>Sess: 把窗口传给 ACameraDevice_createCaptureSession
+    Sess-->>AIR: buffer 到达 触发回调
+    App->>AIR: AImageReader_setImageListener 行857 注册回调
+    alt 预览低延迟
+        App->>AIR: AImageReader_acquireLatestImage 行827 只取最新
+    else 逐帧处理
+        App->>AIR: AImageReader_acquireNextImage 按序取
+    end
+    App->>AIR: AImage_delete 回收 buffer
+    Note over App,AIR: 回调里不 AImage_delete 会卡住后续帧
+```
+
+**看图要点**：`AImageReader_getWindow` 行 761 的输出窗口交给 `ACameraDevice_createCaptureSession`，取帧在 `acquireLatestImage` 行 827 与 `acquireNextImage` 之间按场景取舍，`AImage_delete` 是必做的 buffer 回收点。
+
 **自测问题**：
 - 为什么 `acquireLatestImage` 会丢帧？什么场景应该用 `acquireNextImage`？
 - `AImage_delete` 之前把 buffer 交给编码器，会发生什么？
@@ -119,6 +230,27 @@ graph LR
 3. JNI 侧通常把 `ACameraManager`、`ACameraDevice`、`ACameraCaptureSession`、`AImageReader` 的生命周期绑定到 Java 对象的 native 句柄；在 `finalize`/`close` 中释放。
 4. 回调线程不是 Java 线程；如果要回调 Java，需要 `AttachCurrentThread` 并遵守 JNI 线程规则。
 5. 权限与 Camera2 相同：`CAMERA` 权限、后台限制、相机占用仲裁都在服务端。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as Native App
+    participant Dev as ACameraDevice
+    participant Sess as ACameraCaptureSession
+    participant AIR as AImageReader
+    participant JNI as JNI回调线程
+    App->>Dev: 失败时按 ACameraDevice.cpp 行160 258 319-329 映射 ACAMERA_ERROR
+    App->>Dev: ACameraDevice_close 行38 释放设备
+    Note over App,Dev: 关闭后不可再用 session 与 request 指针
+    JNI->>JNI: AttachCurrentThread 后回调 Java
+    JNI->>JNI: 使用 NewGlobalRef 保存的对象
+    App->>Sess: 关闭顺序先停重复再关 session
+    App->>Dev: 再关 device
+    App->>AIR: 最后关 ImageReader 避免 use-after-free
+    Note over Sess,AIR: finalize 或 close 中释放 native 句柄
+```
+
+**看图要点**：错误码在 `ACameraDevice.cpp` 映射为 `ACAMERA_ERROR`，JNI 回调线程要 `AttachCurrentThread` 并用全局引用，关闭顺序是停重复、关 session、关 device、最后关 ImageReader。
 
 **自测问题**：
 - 为什么 NDK 回调里不能直接调用 Java 的 `Camera2` 对象？

@@ -455,3 +455,103 @@ Proc # 0: fore  T/A/TOP  LCMN  t: 0 12345:com.example/u0a123
 | `log.tag.ActivityManager` | AMS 日志级别 | DEBUG 有开销 |
 | `log.tag.ActivityTaskManager` | ATMS 日志级别 | 同上 |
 | `dumpsys activity settings` | 查看 AMS 配置 | 只读 |
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节把「会敲几条 dumpsys 命令」推进到「能把事件、状态、现场三条证据对齐并说出根因」：先用 ZPD 定位缺口，再用费曼三轮逐层压实；每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+| --- | --- | --- | --- |
+| 已会区（独立完成） | 会用 `dumpsys` 看状态、用 `logcat` 看日志；知道 ANR 时要去 `/data/anr` 找栈 | 不看本文能说出「为什么不能只看 logcat」 | 答不出先回 1.2 与 1.3 |
+| 最近发展区（借力可学会） | EventLog 五个关键事件号与字段（`am_anr` / `am_proc_died` / `am_proc_start` / `am_kill` / `am_crash`）、`logcat -b events -v threadtime` 读法、`dumpsys activity` 子命令表、`/data/anr` 现场四步读法、进程被杀来源表、FGS / 广播超时证据链、8.7 日志字段解析、8.8 dumpsys 片段、8.10 取证清单 | 能借第 2 章的字段表与命令，对一个现象说出「先敲哪条命令、看哪几个字段」 | 先读 2.1-2.6 与 8.10 → 合上口述 → 卡壳处只回看对应小节 |
+| 超出当前区（暂不要求） | `dumpsys activity -a` 全量输出、LMK 内核参数调优、厂商私有扩展、`am hang` / `am watchdog` 等高风险命令的完整后果 | 知道它们属于「诊断工具 / 内核 / 厂商 / 破坏性命令」边界即可 | 读第 6 章与 8.12；工具类看 8.6 的 `perf_debug/02_tools` |
+
+**先行组织者（读前 30 秒）**：把 AMS 调试想成「破案」——EventLog 是时间线（谁在何时干了什么），`dumpsys` 是现场快照（现在什么样），`/data/anr` 是当事人当时的陈述（卡在哪一行），`dumpsys meminfo` / `cpuinfo` 是环境压力记录；先看时间线，再对快照，最后看现场栈。
+
+**本专题 3 个「命令 / 字段锚点」（记住这 3 处，主线就散不了）**：
+1. `EventLogTags.logtags` 行 17-56 的五个事件：`30008 am_anr`、`30011 am_proc_died`、`30014 am_proc_start`、`30023 am_kill`、`30039 am_crash`（2.3）。
+2. `ActivityManagerService.java` 行 9405 的 `dump` 与行 9409 的 `dumpEverything`：`dumpsys activity` 各子命令的总入口（2.1）。
+3. `am_anr` 的 reason 取值（`Input dispatching timed out` / `Broadcast of Intent` / `Service execution` / `ContentProvider publish` / FGS did not start，Q4）与 `am_kill` 的 Reason 取值（`low memory` / `stop` / `remove task` / `user request` / `force stop`，2.5 表）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借时间线 + 快照 + 现场三步起步）**：不用「结构化事件」这类词，把「查一个系统卡死/被杀问题，为什么不能只盯一种日志」讲明白。
+
+**我的 30 秒人话版**：
+> 查系统问题不能只盯普通日志：普通日志是抽样的，事件记录才是完整的时间线，`dumpsys` 给的是此刻的状态，`/data/anr` 给的是当时卡住的函数栈，`dumpsys meminfo` 给的是内存压力。方法是先用事件时间线知道「谁在什么时候干了什么」，再用状态快照核对，最后看现场栈定根因。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+| --- | --- | --- |
+| ANR 日志在哪、怎么看 | `/data/anr/traces.txt`（或按属性分文件）与 `am_anr` 摘要（2.4、Q2）；`----- pid XXXX at ... -----`、`"main" prio`、`State: RUNNABLE/BLOCKED/WAITING` | 先按 pid 找到目标进程，看 `"main"` 线程的 State 与栈顶；再用 `dumpsys activity processes` 对照、`dumpsys meminfo` 排除内存压力 |
+| 进程被杀是谁干的 | 2.5 来源表：`am_kill` 的 Reason 为 `low memory` 是 LMK，`stop` / `remove task` 是 AMS，`user request` / `force stop` 是用户；`am_crash` + tombstone 是崩溃；`Watchdog` 日志 + system_server 重启（Q3） | 先读 `am_kill` 的 Reason 定责任方，再看 `am_proc_died` 的 OomAdj / ProcState 死前优先级 |
+| `dumpsys activity` 该看哪几段 | 2.1 子命令表与 8.8 片段：`activities` 看栈与 `mResumedActivity`、`processes` 看 `Proc #` 与 `oom: cur=`、`services` 看 FGS、`broadcasts` 看队列 | `state=RESUMED` 才是真正可见可交互；`visible=false` 但 `state=RESUMED` 说明可见性/窗口层有问题 |
+| system_server 重启怎么找元凶 | Q8：`logcat` 搜 `Watchdog`、`Blocked in`、`*** WATCHDOG KILLING SYSTEM PROCESS`；`/data/anr` 看 system_server 各线程栈 | 常见是锁持有、Binder 阻塞、Handler 消息过长；优先看现场，恢复后的 `dumpsys` 不可靠 |
+
+**本轮过关标准**：合上文档，能说出「事件 / 状态 / 现场」三类证据各用什么命令拿、`am_kill` 的 Reason 怎么分责任人、`/data/anr` 的四步读法。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 5 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：EventLog 与 logcat 的时间基准不一样，怎么对齐？PID 能当进程身份吗？
+   - **答**：8.9 第 5 条指出 EventLog 用 uptime，logcat 用现实时间，要换算后再对齐；8.7 的注意与 8.9 第 2 条指出 EventLog 的 PID 会复用，跨时间对齐要用「时间 + 进程名 + UID」，不能只看 PID。
+   - **源码证据**：8.7 的「注意」、8.9 第 2 与第 5 条；2.3 的事件字段表。
+2. **追问**：`dumpsys activity processes` 里的 adj 与 `am_proc_died` 的 OomAdj 为什么不一定一样？
+   - **答**：`dumpsys` 是当前快照，`am_proc_died` 是死前优先级；且 OomAdjuster 的计算依赖 Activity / Service / Provider / 广播，要看 `Proc #` 的 `adj` 与 `state` 并与业务状态一起看，不要只盯数值（Q5）。
+   - **源码证据**：2.2 字段表（`Proc #N: adj=... state=...`、`oom: max=... cur=...`）、Q5、第 5 章第 2 步自测。
+3. **追问**：`am_anr` 的 reason 有哪些？拿到 reason 之后还要看什么？
+   - **答**：常见 reason 有 `Input dispatching timed out`、`Broadcast of Intent`、`Service execution`、`ContentProvider publish`、FGS did not start（Q4）；不同 reason 指向不同证据：输入看 InputDispatcher 与 `dumpsys input` 的 `FocusedWindow`（8.1 案例一），广播看 `BroadcastQueue` 与 `dumpsys activity broadcasts`，Service 看 `ActiveServices`。reason 只是入口，最终仍要看 `/data/anr` 主线程栈。
+   - **源码证据**：Q4、2.5、2.6、8.1 案例一。
+4. **追问**：FGS 超时与广播超时的证据链怎么分别追？
+   - **答**：FGS 超时看 `ActiveServices` 日志与 `am_anr` 的 reason 含 `ForegroundServiceDidNotStartInTime`；广播超时看 `BroadcastQueue` 日志与 `am_anr` 的 reason 含 `Broadcast of Intent`。两者都不是「主线程卡」的唯一解释，要结合 `/data/anr` 主线程栈（2.6），并注意 FGS 超时可能是 Android 14+ 类型/权限更严（Q6）。
+   - **源码证据**：2.6 知识点六、Q6、8.3 案例三的三组命令。
+5. **追问**：哪些命令高风险？调试后怎么回退验收？
+   - **答**：Q10：`am force-stop` / `am kill` 会杀进程，量产慎用；`am hang` / `am watchdog` 会制造故障；`dumpsys activity -a` 输出巨大，先重定向。8.11 的流程是固定最小复现、打开 EventLog、一次只改一个变量、用 `am force-stop`/恢复属性回退，同一操作重复 10 次验收。
+   - **源码证据**：Q10、8.11 步骤与 8.12 开关表。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`am_anr` 就是根因」→ 错，它只是 ANR 类型，根因在 `/data/anr` 主线程栈（8.9 第 1 条、8.5 第 1 条）。
+- **反例 2**：「两次事件 PID 一样就是同一进程」→ 错，PID 会复用（8.9 第 2 条）。
+- **反例 3**：「`dumpsys` 看到的就是故障现场」→ 错，进程可能已重启，快照是恢复后的状态（8.9 第 3 条、8.5 第 2 条）。
+- **反例 4**：「只看 adj 就行」→ 错，要 adj 与 `procState` 一起看（8.9 第 4 条）。
+- **反例 5**：「所有 `am_kill` 都是 LMK 干的」→ 错，Reason 不同责任方不同（8.5 第 3 条、2.5 表）。
+- **反例 6**：「ANR 只加大超时就能好」→ 错，不修根因会复发（8.5 第 4 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 记不住 5 个 EventLog 事件号与字段含义 → 回看 2.3 与 8.7。
+2. 不知道 EventLog 用 uptime、不知道 PID 会复用 → 回看 8.7 注意与 8.9。
+3. 说不出先 EventLog 后 dumpsys 再 `/data/anr` 的取证顺序 → 回看第 3 章时序与 8.10 清单。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 AMS 调试，并能把「事件时间线 → 状态快照 → 现场栈 → 资源」迁移到任意一次线上/线下故障取证。
+
+**三句话压缩版**：
+1. **是什么**：AMS 调试是把「状态（`dumpsys activity`）+ 事件（EventLog）+ 现场（`/data/anr`、tombstone、`dumpsys meminfo`）」三条证据对齐。
+2. **怎么走**：先 `logcat -b events -v threadtime` 看 `am_anr` / `am_kill` / `am_crash` / `am_proc_died` 时间线（事件号 30008 / 30011 / 30014 / 30023 / 30039，行 17-56）→ 再看 `dumpsys activity` 各子命令快照（`dump` 行 9405 与 `dumpEverything` 行 9409）→ 最后拉 `/data/anr` 的 `"main"` 线程栈与 `dumpsys meminfo`。
+3. **为什么/边界**：logcat 是采样、EventLog 是结构化事件、ANR 栈只在 `/data/anr`；PID 会复用、时间基准不同；高风险命令要留回退；厂商私有扩展只给排查入口（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画三条竖线：左「事件 `logcat -b events`：30008 / 30011 / 30014 / 30023 / 30039」→ 中「状态 `dumpsys activity activities/processes/services/broadcasts`」→ 右「现场 `/data/anr/traces.txt` 的 `"main"` + `dumpsys meminfo`」；底部写取证顺序 1-8（8.10 清单）：事件时间线 → 进程快照 → Activity 栈 → Service/FGS → 广播队列 → ANR 现场 → 内存 → CPU。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：线上报「应用卡死弹 ANR」，只有截图没有日志，怎么还原？
+- 参考思路：先 `adb logcat -b events -v threadtime` 过滤 `am_anr` 拿 User / PID / Package / Flags / Reason；按 Reason 分流——`Input dispatching timed out` 看 `dumpsys input` 的 `FocusedWindow`（8.1 案例一），`Broadcast of Intent` 看 `dumpsys activity broadcasts`，`Service execution` 看 `dumpsys activity services`，FGS 看 `ActiveServices` 日志与 `ForegroundServiceDidNotStartInTime`（2.6）；再拉 `/data/anr/traces.txt` 的 `"main"` 线程看 State 与栈顶，对照 `dumpsys activity processes` 的 adj/procState 与 `dumpsys meminfo`。注意 PID 复用要用「时间 + 进程名 + UID」对齐（8.7）；现场若已被覆盖，按 8.11 做最小复现，不要只加超时（8.5 第 4 条）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档写出五个 EventLog 事件号与字段含义。
+2. 说明 `am_kill` 的 Reason 各对应谁杀的，并说出 `/data/anr` 的四步读法。
+3. 给定「FGS 启动后崩溃」，按 8.3 案例三的三组命令给出取证顺序。
+
+**回到原文补课路径**：
+- 调试入口与字段：回看 2.1-2.5、8.7、8.8。
+- 现场与证据链：回看 2.4、2.6、第 3 章时序。
+- 命令与开关：回看 8.4 命令速查表、8.10 取证清单、8.12 开关表。
+- 误判与流程：回看 8.5、8.9、8.11。

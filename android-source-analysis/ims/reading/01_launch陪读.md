@@ -32,6 +32,42 @@
 | reader 线程创建 | `frameworks/native/services/inputflinger/reader/InputReader.cpp` | 63 / 67-68 |
 | dispatcher 线程创建 | `frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` | 612 / 616-617 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant WMS as WindowManagerService
+    participant IMS as InputManagerService
+    participant NIMS as NativeInputManagerService
+    participant JNI as NativeInputManager
+    participant IM as InputManager
+    participant DISP as InputDispatcher
+    participant RD as InputReader
+    SS->>IMS: new InputManagerService 行 1626 不走 SystemServiceManager
+    IMS->>IMS: 构造使用 DisplayThread Looper 行 415-416
+    IMS->>IMS: registerLocalService 行 439
+    IMS->>NIMS: init 行 427
+    NIMS->>JNI: nativeInit 行 1498 传入 MessageQueue
+    JNI->>JNI: incStrong 保住 native 对象 行 1508
+    JNI->>IM: new InputManager this this 行 424
+    IM->>DISP: createInputDispatcher 行 63
+    IM->>IM: 链式装配 blocker 与 classifier 行 63-66
+    IM->>RD: 最后创建 InputReader 抓住 blocker 行 66
+    JNI-->>NIMS: 返回 native 指针 mPtr 行 1506
+    SS->>WMS: main 传入 IMS 实例 行 1642
+    WMS-->>IMS: 回填 InputManagerCallback 行 1675
+    SS->>IMS: start 行 1676
+    IMS->>NIMS: nativeStart 行 1512
+    NIMS->>IM: getInputManager start 行 1512
+    IM->>DISP: mDispatcher start 行 74
+    DISP->>DISP: 创建 InputThread 行 616-617
+    IM->>RD: mReader start 行 80
+    RD->>RD: 创建 InputThread 行 67-68
+    SS->>IMS: systemRunning 行 3075
+    IMS-->>IMS: mSystemReady 置位 补发 Lid Switch
+```
+**看图要点**：横跨 Java 门面、JNI 策略适配器、native 管线装配者三层——构造时先往下建到 `InputManager` 并完成四级管线装配，再由 SystemServer 回填 WMS 回调后 `start` 起两条 native 线程，最后 `systemRunning` 才置就绪。
+
 ---
 
 ## Stage 1：SystemServer 的四个时刻——IMS 不是「被启动的服务」
@@ -51,6 +87,26 @@
 3. 行 1646 用 `Context.INPUT_SERVICE`，其值就是字符串 `"input"`；`allowIsolated=false`，dump 优先级 `DUMP_FLAG_PRIORITY_CRITICAL`。
 4. 不能。`start()` 一执行就拉起 native reader 线程，第一个按键可能立刻触发 `interceptKeyBeforeQueueing` 回调 WMS；没回填回调会拿不到 Java 侧对象。
 5. 不是。`start()`（1676）只启动两个 native 线程；`systemRunning()`（3075）才置 `mSystemReady`、补发盖板（Lid Switch）初始状态。**线程先跑，系统后就绪**。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant SM as ServiceManager
+    participant IMS as InputManagerService
+    participant WMS as WindowManagerService
+    SS->>IMS: new InputManagerService 行 1626
+    SS->>SM: addService input 行 1646-1647
+    Note over SS: 服务名 Context.INPUT_SERVICE 即 input
+    SS->>WMS: WindowManagerService.main 传 inputManager 行 1642-1643
+    WMS-->>IMS: 回填 InputManagerCallback 行 1675
+    Note over SS,WMS: 顺序被依赖钉死 WMS 构造需要 IMS 实例
+    SS->>IMS: start 行 1676
+    IMS->>IMS: 拉起 native reader 与 dispatcher 线程
+    SS->>IMS: systemRunning 行 3075
+    IMS-->>IMS: 置 mSystemReady 补发 Lid Switch
+```
+**看图要点**：SystemServer 的四个时刻各司其职——`new`、注册 `input`、回填回调后 `start`、最后 `systemRunning`，其中 1675 必须早于 1676。
 
 **自测问题**：
 - 若把 1646 的注册挪到 1676 之后，App 侧 `InputManager.getInstance()` 会怎样？（提示：服务名在构造之后就可注册，与 start 无关；真正不能挪的是 1675。）
@@ -78,6 +134,26 @@
 4. 行 439 的 `registerLocalService(new LocalService())` 把 `InputManagerInternal` 放进 `LocalServices`——**同进程直调**，供 WMS/DMS 使用；行 1646 的 `"input"` 是跨进程 Binder，供 App 使用。
 5. 只有 `init`（203）、`start`（207）、`setDisplayViewports`（210）等少数几个是 `native`。`mPtr` 标了 `@SuppressWarnings("unused")`，语义完全在 native。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant IMS as InputManagerService
+    participant NIMS as NativeInputManagerService
+    participant NAT as native 层
+    SS->>IMS: new InputManagerService context
+    IMS->>IMS: Injector 固定 DisplayThread Looper 行 415-416
+    IMS->>IMS: 加载 mStaticAssociations 行 421-423
+    IMS->>NIMS: 构造 NativeImpl 行 426
+    NIMS->>NAT: native init 行 427
+    NAT-->>NIMS: 返回 native 指针 存 mPtr 行 203-204
+    Note over NIMS: mPtr 是 long 行 197 Java 只保管不解释
+    IMS->>IMS: registerLocalService 注册 LocalService 行 439
+    Note over IMS: LocalServices 同进程直调 供 WMS DMS 使用
+    IMS-->>SS: 返回 IMS 实例
+```
+**看图要点**：Java 构造只做三件事——把 Handler 钉在 DisplayThread、先加载静态关联表再初始化 native 服务、注册同进程 `LocalService`；`mPtr` 只是 native 指针的保管位。
+
 **自测问题**：
 - IMS 的 Handler 消息（如设备变化）跑在哪条线程？为什么不能放主线程？（提示：行 416；设备热插拔/键盘布局查询会阻塞。）
 - `mPtr == 0` 意味着什么？（提示：`nativeInit` 在 MessageQueue 为空时返回 0，后续还原空指针会崩。）
@@ -102,6 +178,27 @@
 4. 行 426 `addService(String16("inputflinger"), im)`，供 dumpsys 与 native 测试直接访问；与 Java 的 `"input"` 是两套入口。
 5. **还在原线程**。`nativeInit` 由 Java 构造（system_server 主线程）同步调用，`NativeInputManager` 构造函数里 `new InputManager` 也只是建对象、装配指针，**没有起线程**。线程要等 `nativeStart`。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IMS as InputManagerService
+    participant JNI as NativeInputManager
+    participant IM as InputManager
+    participant SM as ServiceManager
+    IMS->>JNI: nativeInit 行 1498
+    JNI->>JNI: android_os_MessageQueue_getMessageQueue 行 1500
+    JNI->>JNI: im 执行 incStrong 0 行 1508
+    JNI->>JNI: new NativeInputManager 实现三套策略接口 行 251-254
+    JNI->>IM: new InputManager this this 行 424
+    IM->>IM: 只装配指针 不起线程 行 63-66
+    JNI->>SM: addService inputflinger 行 426
+    JNI-->>IMS: 返回 native 对象指针 行 1506
+    IMS->>JNI: nativeStart 行 1512
+    JNI->>IM: getInputManager start 行 1512-1519
+    Note over IMS,IM: 仍在 system_server 主线程同步执行
+```
+**看图要点**：`nativeInit` 只是在原线程上同步造出 `NativeInputManager` 与整棵 native 对象树并注册 `inputflinger`，真正的线程启动要等 `nativeStart`。
+
 **自测问题**：
 - `nativeStart`（行 1512-1519）自己做了什么业务？（答：只转发 `im->getInputManager()->start()`，并在失败时抛 Java 异常。）
 - 为什么策略回调必须回 Java，而事件处理不回 Java？（提示：高频路径避免 JNI 往返与 GC；策略要复用 WMS/Settings。）
@@ -125,6 +222,34 @@
 3. 行 74 先 `mDispatcher->start()`；行 80 再 `mReader->start()`；reader 失败时行 84 `mDispatcher->stop()` 回滚，不留半启动状态。
 4. 相反：行 94 先停 reader，行 100 再停 dispatcher——先断事件源，再停消费者。
 5. `InputThreadImpl : public Thread`（行 24），构造时 `run(mName, ANDROID_PRIORITY_URGENT_DISPLAY)`（行 45）——属显示关键路径优先级；循环体与唤醒函数用 `std::function` 注入（行 42）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IM as InputManager
+    participant DISP as InputDispatcher
+    participant CLS as InputClassifier
+    participant BLK as UnwantedInteractionBlocker
+    participant RD as InputReader
+    IM->>DISP: createInputDispatcher 行 63
+    IM->>CLS: 构造 classifier 持有 dispatcher 引用 行 64
+    IM->>BLK: 构造 blocker 持有 classifier 引用 行 65
+    IM->>RD: createInputReader 持有 blocker 引用 行 66
+    Note over IM: 下游先存在 上游才能拿引用 行 56-66
+    IM->>DISP: start 行 74
+    DISP->>DISP: 创建 InputThread 行 616-617
+    IM->>RD: start 行 80
+    RD->>RD: 创建 InputThread 行 67-68
+    alt reader start 失败
+        IM->>DISP: stop 回滚 行 84
+    end
+    opt stop 顺序
+        IM->>RD: 先停 reader 行 94
+        IM->>DISP: 再停 dispatcher 行 100
+    end
+    Note over IM: InputThread 优先级 ANDROID_PRIORITY_URGENT_DISPLAY 行 45
+```
+**看图要点**：装配从下游往上游链式构造，启动从上游往下游先 dispatcher 后 reader，停止则相反先断事件源；reader 失败要回滚已启动的 dispatcher。
 
 **自测问题**：
 - 如果把行 74 和 80 对调，会有什么后果？（提示：reader 先产出事件，dispatcher 未启动，事件在 inbound 侧堆积/唤醒丢失。）
@@ -153,6 +278,38 @@
 4. reader 阻塞在 `epoll_wait`（EventHub 内部），只能写唤醒管道打断；dispatcher 阻塞在 `Looper::pollOnce`，用 Looper 自己的 `wake()`。
 5. `InputReader::stop()`（行 72-79）先检查「不能从自己线程停自己」，再 `mThread.reset()`；dispatcher 同理。`InputManager::~InputManager()` 调 `stop()`。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IM as InputManager
+    participant IT as InputThread
+    participant RD as InputReader
+    participant EH as EventHub
+    participant DISP as InputDispatcher
+    participant LOOP as Looper
+    IM->>RD: createInputReader 行 63-70
+    RD->>IT: new InputThread 名字 InputReader 行 67-68
+    IT->>IT: run 设置 URGENT_DISPLAY 优先级 行 45
+    loop reader 线程循环
+        IT->>RD: loopOnce
+        RD->>EH: getEvents 阻塞在 epoll_wait
+        EH-->>RD: 返回 RawEvent
+        RD->>EH: mEventHub wake 写唤醒管道
+    end
+    IM->>DISP: createInputDispatcher 行 612-620
+    DISP->>IT: new InputThread 名字 InputDispatcher 行 616-617
+    loop dispatcher 线程循环
+        IT->>DISP: dispatchOnce
+        DISP->>LOOP: pollOnce
+        DISP->>LOOP: wake 打断等待
+    end
+    IM->>RD: stop 先检查 isCallingThread 行 72-79
+    Note over RD: 不能从自己线程停自己 否则 join 死锁
+    IM->>DISP: stop
+    IM->>IM: 析构 ~InputManager 调 stop
+```
+**看图要点**：本基线没有独立的 `InputReaderThread` 类，两条线程都用 `InputThread` 加 lambda 生成，差异只在名字、循环体与唤醒函数三处。
+
 **自测问题**：
 - 为什么本基线要改成通用 `InputThread`？（提示：线程骨架一致，用 `std::function` 消除重复。）
 - `ANDROID_PRIORITY_URGENT_DISPLAY` 在哪一行设置？（答：`InputThread.cpp` 行 45。）
@@ -171,6 +328,29 @@ adb logcat -d -s InputManager                            # TAG 见 IMS.java 行 
 ```
 
 **观察重点**：`service list` 能同时看到 `input`（Java）与 `inputflinger`（native）；`ps -T` 的两条线程名就是 Stage 5 传入的字符串，**不存在** `InputReaderThread` 这种名字。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DEV as 开发者
+    participant ADB as adb shell
+    participant SS as system_server
+    participant IMS as InputManagerService
+    participant NIM as NativeInputManager
+    DEV->>ADB: service list grep input inputflinger
+    ADB->>SS: 查询已注册服务
+    SS-->>ADB: 返回 input 与 inputflinger
+    ADB-->>DEV: 对应 SystemServer 行 1646 与 JNI 行 426
+    DEV->>ADB: ps -T -A grep InputReader InputDispatcher
+    ADB->>SS: 列出线程
+    SS-->>ADB: 线程名 InputReader 与 InputDispatcher
+    ADB-->>DEV: 对应 InputReader.cpp 行 67 与 InputDispatcher.cpp 行 616
+    DEV->>ADB: dumpsys input 截取 Input Manager State
+    ADB->>NIM: NativeInputManager dump 行 435
+    NIM-->>ADB: 返回 Input Manager State 段
+    ADB-->>DEV: 与源码落点对上号
+```
+**看图要点**：adb 四条命令把服务名、线程名、`Input Manager State` 与 logcat TAG 分别对回 SystemServer、`InputThread` 创建行与 `NativeInputManager::dump`。
 
 **自测问题**：`dumpsys input` 的 `Input Manager State` 段是哪一层打印的？（提示：`NativeInputManager::dump`，JNI cpp 行 435 起。）
 

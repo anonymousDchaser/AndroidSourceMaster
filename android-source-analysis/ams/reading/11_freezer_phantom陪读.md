@@ -8,6 +8,41 @@
 > **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先分清压缩/冻结/幽灵进程三件事 → 看 adj 触发点 → 走压缩降级 → 走冻结与 Binder 冲突 → 扫 cgroup 看幽灵进程。
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant OA as OomAdjuster
+    participant CAO as CachedAppOptimizer
+    participant FH as FreezeHandler
+    participant NAT as Native
+    participant PPL as PhantomProcessList
+    participant PPR as PhantomProcessRecord
+    OA->>CAO: onOomAdjustChanged 行 2594
+    CAO->>CAO: compactAppFull 行 1242
+    CAO->>NAT: JNI 压缩入口 cpp 行 470
+    NAT-->>CAO: compactProcess 与 compactProcessProcfs
+    OA->>CAO: updateAppFreezeStateLSP 行 3096
+    CAO->>CAO: freezeAppAsyncLSP 行 1045
+    CAO->>FH: sendMessageDelayed SET_FROZEN_PROCESS_MSG 行 1052-1055
+    FH->>CAO: freezeProcess 行 1649
+    CAO->>NAT: freezeBinder 行 1689
+    NAT-->>CAO: 返回结果
+    CAO->>CAO: Process.setProcessFrozen 行 1707
+    CAO->>CAO: unfreezeAppInternalLSP 行 1063
+    CAO->>NAT: getBinderFreezeInfo 行 1085
+    alt SYNC_RECEIVED_WHILE_FROZEN 命中
+        CAO->>CAO: app.killLocked 行 1087-1093
+    end
+    PPL->>PPL: lookForPhantomProcessesLocked 行 136
+    PPL->>PPL: trimPhantomProcessesIfNecessary 行 423
+    alt 超过 MAX_PHANTOM_PROCESSES 行 431
+        PPL->>PPR: killLocked 行 109
+    end
+```
+
+**看图要点**：压缩与冻结是 `OomAdjuster` 触发、`CachedAppOptimizer` 执行的两段；幽灵进程是完全独立的另一条线，靠 cgroup 扫描补账，不经过 `ProcessRecord` 状态机。
+
 ---
 
 ## Stage 1：地基——动作常量、默认值与冲突位
@@ -27,6 +62,25 @@
 3. **去抖默认值 `DEFAULT_FREEZER_DEBOUNCE_TIMEOUT = 600_000L`（行 134），即 10 分钟，不是 600ms**；运行时值在 `mFreezerDebounceTimeout`（行 328），由 DeviceConfig 更新（行 1000-1003）。
 4. 冲突位：`SYNC_RECEIVED_WHILE_FROZEN = 1`（行 172）、`ASYNC_RECEIVED_WHILE_FROZEN = 2`（行 173）、`TXNS_PENDING_WHILE_FROZEN = 4`（行 176）。
 5. `enableFreezer`（行 681）用引用计数管理开关，避免多使用者互相覆盖；`isFreezerSupported`（行 768）确认内核 freezer 支持；配置更新时行 815-827 会重新 `enableFreezer(true/false)`。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant CAO as CachedAppOptimizer
+    participant DC as DeviceConfig
+    participant KER as Kernel
+    CAO->>CAO: 定义动作枚举 FILE ANON FULL 行 99-102
+    Note over CAO: DEFAULT_FREEZER_DEBOUNCE_TIMEOUT 600000 毫秒 行 134
+    CAO->>CAO: enableFreezer 引用计数 行 681
+    CAO->>KER: isFreezerSupported 确认内核支持 行 768
+    KER-->>CAO: 返回内核 freezer 支持结果
+    DC->>CAO: 更新 mFreezerDebounceTimeout 行 1000-1003
+    CAO->>CAO: 配置更新时重新 enableFreezer 行 815-827
+    Note over CAO: 冲突位 SYNC 1 ASYNC 2 TXNS_PENDING 4 行 172-176
+```
+
+**看图要点**：去抖默认值是 600000ms 即 10 分钟；`enableFreezer` 用引用计数防多使用者互相覆盖，冲突位是三个互不相同的标志位。
 
 **自测问题**：
 - Q1-1：冻结默认去抖是多久？（600000ms = 10 分钟）
@@ -51,6 +105,37 @@
 3. `updateAppFreezeStateLSP`（OomAdjuster 行 3096）：行 3097 未启用 freezer 直接 return；行 3101 `isFreezeExempt` 跳过；行 3107-3109 已冻结且 `shouldNotFreeze` 立即解冻；行 3114-3116 **`curAdj >= CACHED_APP_MIN_ADJ`** 且未冻结时 `freezeAppAsyncLSP`；行 3117-3118 用 **`setAdj < CACHED_APP_MIN_ADJ`** 解冻。冻结看 cur、解冻看 set，别记反。
 4. 行 2735 是 `updateAppFreezeStateLSP(app)` 的调用点，说明冻结决策随 adj 更新一起走。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant OA as OomAdjuster
+    participant CAO as CachedAppOptimizer
+    OA->>CAO: onOomAdjustChanged setAdj curAdj app 行 2594
+    alt 进程离开 cached
+        CAO->>CAO: 取消正在进行的压缩 行 1229-1232
+    end
+    alt 可感知降到 PREVIOUS_APP_ADJ 或 HOME_APP_ADJ
+        CAO->>CAO: compactAppSome app false 行 1234-1237
+    end
+    alt 从非 cached 进入 CACHED_APP_MIN_ADJ 到 CACHED_APP_MAX_ADJ
+        CAO->>CAO: compactAppFull app false 行 1238-1242
+    end
+    OA->>OA: updateAppFreezeStateLSP 行 3096
+    alt 未启用 freezer
+        OA-->>OA: return 行 3097
+    end
+    OA->>OA: isFreezeExempt 跳过 行 3101
+    alt curAdj 大于等于 CACHED_APP_MIN_ADJ 且未冻结 行 3114-3116
+        OA->>CAO: freezeAppAsyncLSP 行 2735 调用点
+    else setAdj 小于 CACHED_APP_MIN_ADJ 行 3117-3118
+        OA->>CAO: 解冻
+    end
+    Note over OA: 冻结看 curAdj 解冻看 setAdj
+```
+
+**看图要点**：`onOomAdjustChanged` 定义在 `CachedAppOptimizer`，OomAdjuster 只是调用方；冻结判定用 `curAdj`、解冻用 `setAdj`，方向别记反。
+
 **自测问题**：
 - Q2-1：进入 cached 时做哪种压缩？（`compactAppFull`，行 1242）
 - Q2-2：冻结判断用 curAdj 还是 setAdj？（curAdj，行 3114）
@@ -73,6 +158,35 @@
 2. `resolveCompactionAction`（行 1249）：SOME → FILE（行 1253-1254）；FULL/PERSISTENT/BFGS → FULL（行 1257-1260）；其他 → NONE（行 1262-1263）。**降级**：行 1268-1277 若空闲 swap 百分比低于阈值，FULL 降级为 FILE，避免压缩反而加重 IO。
 3. native：`compactProcessProcfs`（cpp 行 262）写 `/proc/<pid>/reclaim`（行 263）；另一条通道是 `compactProcess`（cpp 行 346）的 madvise 路径，行 410-412 在 forced 或 `-ENOSYS` 时回退到 procfs；JNI 入口在 cpp 行 470。
 4. 边界：本文只描述 Java 侧调用点与 native 接口作用，**不展开 madvise/reclaim 内核实现**。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant CAO as CachedAppOptimizer
+    participant MCH as MemCompactionHandler
+    participant NAT as Native
+    CAO->>MCH: compactAppSome 行 516 与 compactAppFull 行 549
+    Note over CAO: compactAppPersistent 行 574 与 compactAppBfgs 行 614
+    MCH->>MCH: resolveCompactionAction 行 1546
+    alt SOME
+        MCH->>MCH: 映射 FILE 行 1253-1254
+    else FULL 或 PERSISTENT 或 BFGS
+        MCH->>MCH: 映射 FULL 行 1257-1260
+    else 其他
+        MCH->>MCH: 映射 NONE 行 1262-1263
+    end
+    alt 空闲 swap 低于阈值 行 1268-1277
+        MCH->>MCH: FULL 降级为 FILE
+    end
+    MCH->>NAT: compactProcess madvise 路径 cpp 行 346
+    alt forced 或返回 ENOSYS 行 410-412
+        MCH->>NAT: compactProcessProcfs 写 /proc/pid/reclaim cpp 行 262-263
+    end
+    Note over MCH: JNI 入口 cpp 行 470
+```
+
+**看图要点**：动作映射在 `resolveCompactionAction` 完成，swap 不足时 FULL 自动降级成 FILE；native 走 madvise 路径，失败或 forced 时回退到 procfs 的 reclaim。
 
 **自测问题**：
 - Q3-1：swap 不足时 FULL 会降级成什么？（FILE，行 1268-1271）
@@ -99,6 +213,40 @@
 4. `unfreezeAppInternalLSP`（行 1063）：行 1066-1073 先撤销 pending 冻结消息；行 1085 取 `getBinderFreezeInfo(pid)`；**行 1087-1093** 若有 `SYNC_RECEIVED_WHILE_FROZEN` 则 `app.killLocked("Sync transaction while in frozen state", REASON_FREEZER, SUBREASON_FREEZER_BINDER_TRANSACTION, true)`；行 1096-1099 对 async 事务只打日志；行 1100-1106 查询异常则以 `SUBREASON_FREEZER_BINDER_IOCTL` 杀进程。
 5. JNI 边界：cpp 行 475 `freezeBinder`、行 486 `getBinderFreezeInfo`、行 508-512 `getFreezerCheckPath` 读 `FreezerState` 属性；Binder 驱动内部行为不在本文展开。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant OA as OomAdjuster
+    participant CAO as CachedAppOptimizer
+    participant FH as FreezeHandler
+    participant NAT as Native
+    OA->>CAO: freezeAppAsyncLSP 行 1045
+    alt isPendingFreeze
+        CAO-->>OA: 跳过重复消息 行 1047
+    end
+    CAO->>FH: sendMessageDelayed SET_FROZEN_PROCESS_MSG 行 1052-1055
+    FH->>CAO: freezeProcess 行 1649
+    alt curAdj 小于 CACHED_APP_MIN_ADJ 或 shouldNotFreeze
+        CAO-->>FH: 跳过 行 1660-1667
+    end
+    CAO->>NAT: freezeBinder pid true 行 1689
+    alt 返回非 0
+        CAO->>CAO: rescheduleFreeze outstanding txns 行 1690
+    else 异常
+        CAO->>CAO: 杀进程 SUBREASON_FREEZER_BINDER_IOCTL 行 1697
+    else 成功
+        CAO->>CAO: Process.setProcessFrozen 行 1707
+        CAO->>CAO: 加入 mFrozenProcesses 行 1710-1711
+        alt TXNS_PENDING_WHILE_FROZEN 行 1737-1743
+            CAO->>CAO: 解冻并重新调度冻结
+        end
+    end
+    Note over CAO: 解冻先撤销消息 行 1066-1073 再 getBinderFreezeInfo 行 1085
+```
+
+**看图要点**：`freezeBinder` 返回非 0 时只重新调度冻结而不硬冻，冻结完成后还要 post-check 一次 `TXNS_PENDING_WHILE_FROZEN`；解冻时命中 `SYNC_RECEIVED_WHILE_FROZEN` 会直接 `killLocked`。
+
 **自测问题**：
 - Q4-1：冻结前 `freezeBinder` 返回非 0 会怎样？（重新调度冻结，不立即冻进程）
 - Q4-2：解冻时杀进程用的 SUBREASON 是什么？（`SUBREASON_FREEZER_BINDER_TRANSACTION`；ioctl 异常则是 `..._IOCTL`）
@@ -124,6 +272,34 @@
 4. `trimPhantomProcessesIfNecessary`（行 423）：受 `mSystemReady` 与 feature flag 控制（行 424-427）；上限 `mService.mConstants.MAX_PHANTOM_PROCESSES`（行 431），常量定义在 `ActivityManagerConstants` 行 791、默认 32（行 184），可通过 DeviceConfig `max_phantom_processes`（行 247、1648-1651）改。按父进程 `curAdj` 排序（行 436-455），adj 大者先被杀（行 457-460）。
 5. `PhantomProcessRecord.killLocked`（行 109）带 `mProcKillTimer`（行 124-135）超时兜底；`updateAdjLocked`（行 151）读 `/proc/<pid>/oom_score_adj`；`onProcDied`（行 159）负责收割。
 6. `updateProcessCpuStatesLocked`（行 539）会重新扫描（行 545）并 `pruneStaleProcessesLocked`（行 561）；`onAppDied`（行 277）处理父进程死亡。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant PPL as PhantomProcessList
+    participant PPR as PhantomProcessRecord
+    participant C as ActivityManagerConstants
+    PPL->>PPL: lookForPhantomProcessesLocked 行 136
+    PPL->>PPL: 遍历 mPidsSelfLocked 逐进程重载 行 152
+    alt appZygote 进程 行 153-156
+        PPL->>PPL: 跳过
+    end
+    PPR->>PPR: 构造以 NATIVE_ADJ 记账 行 81
+    PPR->>PPR: Process.openPidFd 行 90
+    PPL->>PPL: trimPhantomProcessesIfNecessary 行 423
+    PPL->>C: 读 MAX_PHANTOM_PROCESSES 行 431
+    alt 超过上限 行 431
+        PPL->>PPL: 按父进程 curAdj 排序 行 436-455
+        PPL->>PPR: killLocked 行 109 与 mProcKillTimer 行 124-135
+    end
+    PPR->>PPR: updateAdjLocked 读 oom_score_adj 行 151
+    PPR->>PPL: onProcDied 收割 行 159
+    PPL->>PPL: updateProcessCpuStatesLocked 重新扫描 行 539-545
+    Note over C: 默认 32 行 184 可 DeviceConfig max_phantom_processes 修改 行 247
+```
+
+**看图要点**：幽灵进程靠 cgroup 扫描补账，上限 32 来自 `ActivityManagerConstants`；裁剪按父进程 `curAdj` 排序，adj 大的先杀。
 
 **自测问题**：
 - Q5-1：`MAX_PHANTOM_PROCESSES` 默认值是多少、定义在哪？（32，ActivityManagerConstants 行 184）

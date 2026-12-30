@@ -601,6 +601,97 @@ adb shell dumpsys SurfaceFlinger --list
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把 Display 与 Layer 生命周期从「记住函数名」练成「讲得出顺序」：先用 ZPD 定位对 handle、三层对象与析构链的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 C++ 对象有构造与析构，知道资源要在析构时释放 | 能说出「创建与销毁顺序应该相反」 | 答不出回看 1.4 生命周期总图 |
+| 最近发展区（借力可学会） | Display/Layer 是 HAL 数字句柄、生命周期方法立即调用不走命令队列、`bufferSlotCount` 与 BufferQueue 对齐、`swap(mLayers)` 析构链、物理屏与虚拟屏销毁分支、热插拔两阶段清理与 layerStack 映射 | 借助 2.1-2.6 的代码锚点，能复述「HAL 分配 handle → 包 `HWC2::impl` 对象 → 存 `mDisplayData`/`mLayers` → 析构先摘链再释放 handle」 | 先看 2.2/2.3/2.4 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | HAL 服务端如何建硬件 layer、DRM KMS plane 对应关系、Binder 线程调度细节 | 知道属于厂商 HAL 与内核边界即可 | 读第 6 章边界说明，不猜测服务端内部 |
+
+**先行组织者（读前 30 秒）**：把 HWC 的 Display 和 Layer 想成「物业发的门牌号」——真正管房子的是 HAL，SF 拿到的只是号码；建房子时先让物业发号，再在 SF 这边建台账；拆房子时先把台账划掉、逐户通知（`onOwningDisplayDestroyed`），最后才让物业注销号码；退租（断开）时只贴「暂停营业」标签，真正清台账是后面的事。
+
+**本专题 3 个代码锚点（记住这 3 处，生命周期就散不了）**：
+1. `AidlComposerHal.cpp:349-360` 与 `:362-370`：`createLayer`/`destroyLayer` 直接调 client，与旁边 `:345` 写 Writer 的 `acceptDisplayChanges` 形成对照。
+2. `HWC2.cpp:82-118` 的 `Display::~Display()`：`行 90` swap `mLayers`、`行 93` 通知 Layer、`行 99-112` 按物理/虚拟分支。
+3. `HWComposer.cpp:643-657` 的 `disconnectDisplay`：擦两表并在 `:654-656` 重置主屏 ID。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 handle、Composer、BufferQueue 这些词，讲清「一块屏和它上面的每一层是怎么建出来又怎么拆掉的」。
+
+**我的 30 秒人话版**：
+> 底层显示服务给每块屏、每一层发一个数字编号，SF 自己不造这些编号。要建一块虚拟屏或一层画面，SF 立刻让底层发号，拿到号后在本地登记：屏记在设备账本里，层记在这块屏的层列表里。拆掉时顺序反过来——先把层从列表里摘掉、通知每个层「你所属的屏没了」，再让底层注销编号。物理屏和虚拟屏收尾不一样：虚拟屏要通知底层销毁，物理屏只关一下同步信号；物理屏断开也只是先记「断开」，真正清账等后面统一做。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么造层不能像设属性那样攒着一起发 | `AidlComposerHal.cpp:351` 直接调 `mAidlComposerClient->createLayer`，而 `:345` 的 `acceptDisplayChanges` 只写 Writer | 属性命令需要目标 handle 先存在，所以生命周期方法必须立即同步调用 |
+| 层能缓存多少块画布由谁定 | `AidlComposerHal.cpp:352` 传 `kMaxLayerBufferCount`（`AidlComposerHal.h:250`、`HidlComposerHal.h:373` 为 `BufferQueue::NUM_BUFFER_SLOTS + 1`） | 与 BufferQueue 最大槽数对齐，多出的 1 个给 layer caching 预留 |
+| 为什么析构里要 swap 一份局部容器 | `HWC2.cpp:89-93` 先 `std::swap(mLayers, destroyingLayers)` 再遍历调 `onOwningDisplayDestroyed` | 回调里会 `mLayers.erase`，直接遍历会迭代器失效 |
+
+**本轮过关标准**：合上文档，能用「发号 + 台账 + 先摘链后注销 + 物理虚拟两分支」讲清创建与销毁，并说出「为什么断开不等于销毁」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：本基线到底有没有 `destroyDisplay` 这个方法？
+   - **答**：没有同名方法。HAL 接口只有 `destroyVirtualDisplay` 管虚拟屏；物理屏析构不调 HAL 销毁，清理走 `HWComposer::disconnectDisplay`。
+   - **源码证据**：`ComposerHal.h:120`、`HWC2.cpp:99-108` 的 PHYSICAL 分支只 `setVsyncEnabled(DISABLE)`、`HWComposer.cpp:643-657`。
+2. **追问**：Layer 销毁为什么先 `onLayerDestroyed` 再 `destroyLayer`，反过来不行吗？
+   - **答**：先摘 `mLayers` 再让 HAL 释放，避免回调中以「仍在表里」的层去访问已释放 handle；`HWC2.cpp:707-709` 还说明 Display 已断开时仍要调 `destroyLayer`。
+   - **源码证据**：`HWC2.cpp:705` 调 `mDisplay->onLayerDestroyed(mId)`（实现 `HWC2.cpp:140-142` 的 `mLayers.erase`），`行 710` 才调 `mComposer.destroyLayer`。
+3. **追问**：`layerStack` 和 HWC 的 `HWDisplayId` 是同一套标识吗？
+   - **答**：不是。`layerStack` 是 SF 侧属性，由 WMS 经 Transaction 设置，用来决定 Layer 归属哪块屏；`HWDisplayId` 是 HAL 分配的号码，只用于调 HAL。
+   - **源码证据**：`Layer.h:157`、`DisplayDevice.h:327`、`SurfaceFlinger.cpp:3822` 与 `:3828` 的 `includesLayer`、`HWComposer.cpp:210-211`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「断开连接就立刻销毁 Display」→ 错。`HWComposer.cpp:960-983` 的 `onHotplugDisconnect` 只 `setConnected(false)`，清理延后到 SF 回调。
+- **反例 2**：「`createLayer` 也走命令队列」→ 错。`AidlComposerHal.cpp:351` 直接调 client，只有 setLayerXxx 攒批。
+- **反例 3**：「主屏也能断开后重建」→ 错。`HWComposer.cpp:962-963` 对主屏 `LOG_ALWAYS_FATAL_IF`。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把创建顺序说成「先建 C++ 对象再找 HAL 要号」→ 回看 1.4 与 2.2。
+2. 说不出物理屏与虚拟屏析构分支的差异 → 回看 2.4 与 `HWC2.cpp:99-112`。
+3. 解释不了 `bufferSlotCount` 为什么是 `NUM_BUFFER_SLOTS + 1` → 回看 Q5 与 `AidlComposerHal.h:250`。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清生命周期，并能把「HAL 发号、对象析构只收尾」的职责划分迁移到虚拟屏与物理屏两条路径的对比。
+
+**三句话压缩版**：
+1. **是什么**：HWC 侧 Display 与 Layer 是 HAL 分配的数字句柄，SF 用 `HWC2::Display`/`HWC2::Layer` 包成对象并存进 `mDisplayData` 与 `mLayers`。
+2. **怎么走**：创建时 `HWComposer.cpp:192-236` 调 `createVirtualDisplay` 或登记物理 handle，`createLayer` 经 `HWC2.cpp:127-138` 入表；销毁时 `HWC2.cpp:82-118` 先 swap 并逐个 `onOwningDisplayDestroyed`（`行 93`），虚拟屏 `行 106` 调 `destroyVirtualDisplay`，物理屏 `行 101` 只关 VSYNC 并由 `disconnectDisplay` 清表。
+3. **为什么/边界**：生命周期立即调用保证 handle 先存在；析构反向摘链防野句柄；HAL 服务端分配与驱动映射属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画 `Composer HAL` 发号口，箭头指向 `HWC2::impl::Display`（标 `行 214`）与 `impl::Layer`（标 `HWC2.cpp:135`），再把两者放进 `mDisplayData`/`mLayers` 大框；右边画析构箭头：`~Display`（`行 82`）→ `swap mLayers`（`行 90`）→ `onOwningDisplayDestroyed`（`行 93`）→ `destroyLayer`（`行 710`）→ 分叉「PHYSICAL 关 VSYNC（`行 101`）/ VIRTUAL destroyVirtualDisplay（`行 106`）」→ `disconnectDisplay`（`HWComposer.cpp:643`）；底部补一条热插拔箭头：入队 `行 2213` → `processDisplayHotplugEventsLocked`（`行 3316`）→ 新建/重建/移除 → `行 3373`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：虚拟屏与物理屏都走 `HWC2::impl::Display`，为什么销毁路径差这么多？把同一「谁分配、谁释放」框架用到两者对比。
+- 参考思路：虚拟屏由 SF 主动请求创建、HAL 专门有 `destroyVirtualDisplay` 对称释放（`AidlComposerHal.cpp:314-342`）；物理屏由热插拔事件推上来，HAL 没有销毁物理屏的接口，SF 只能在断开后擦映射表（`HWComposer.cpp:648-649`），因此析构只关 VSYNC。
+- **参考思路的正确性提示**：该结论基于本基线源码实测，跨基线时需核实是否存在新的物理屏销毁接口。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「HAL 发号 → 对象入表 → 析构摘链 → 释放 handle」全链并标出 `行 90`、`行 93`、`行 106`。
+2. 解释热插拔断开为什么要「先置连接态、后清映射表」两步。
+3. 给定「外接屏退出后句柄仍被访问导致崩溃」，从销毁顺序、`mPhysicalDisplayIdMap` 清理、主屏保护三方面给出排查顺序。
+
+**回到原文补课路径**：
+- 创建主链：回看 2.1-2.3 与第 3 章时序图。
+- 析构与断开：回看 2.4、2.5。
+- 热插拔与 layerStack：回看 2.6。
+- 面试巩固：回看第 4 章 Q1-Q10 与第 8 章易错点；上下游读 `hwc/01_architecture`、`hwc/02_composer_hal`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

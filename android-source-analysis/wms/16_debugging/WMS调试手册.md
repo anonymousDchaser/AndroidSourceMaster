@@ -470,3 +470,103 @@ adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp"
 - 故障树：`wms/14_troubleshooting`。
 - 工具：`perf_debug/02_tools`、`perf_debug/03_jank_cases`。
 - 新版差异：`wms/15_version_diff`。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把调试命令再列一遍，而是把「会敲」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 会用 adb 执行 `dumpsys`、`logcat`、`getevent`；知道窗口问题可能出在 WMS/SF/Input/App | 不看本文能说出「静态快照回答现在，时间线回答怎么变成这样」 | 答不出先补 `wms/14_troubleshooting` 的故障树与三快照 |
+| 最近发展区（借力可学会） | `dumpsys window` 子命令与关键字段、`wm tracing` 与 `.winscope`、`wm logging` 与 ProtoLog 分组、`dumpsys SurfaceFlinger`/`dumpsys input` 交叉验证、三份快照对齐时间线 | 借助 2.1-2.6 与 8.1-8.3 案例，能对黑屏/Dialog 被盖/点击无反应给出取证命令与判断路径 | 先看 2.1/2.2 → 用 8.1-8.3 案例照做 → 只卡壳处回看对应命令段 |
+| 超出当前区（暂不要求） | WinScope/Perfetto 内部实现、厂商私有窗口类型/层级策略、`WindowTracing` 文件格式细节 | 知道它们属工具/厂商/文件格式边界即可，不要求能改 | 读第 6 章边界说明；后续看 `perf_debug/02_tools`、`perf_debug/03_jank_cases` |
+
+**先行组织者（读前 30 秒）**：把 WMS 调试想成「破案要三张同刻照片 + 一段监控」：窗口树照片（WMS 认为谁在、谁有 Surface、谁有焦点）、Layer 照片（SF 实际合成谁、有没有内容）、输入照片（事件最后给了谁），再加 `.winscope`/ProtoLog 这段「监控」回答谁先变、谁后变。
+
+**本专题 3 个命令/代码锚点（记住这 3 处，取证主链就散不了）**：
+1. `WindowManagerService.java` 行 6926 `dump` → 行 6941 `doDump`，配合 `WindowState.java` 行 4395 的窗口字段输出。
+2. `WindowTracing.java` 行 57/58 的 `WINSCOPE_EXT` 与 `TRACE_FILENAME`（`/data/misc/wmtrace/wm_trace.winscope`），行 99 `startTrace`/行 117 `stopTrace`。
+3. `BaseProtoLogImpl.java` 行 295-341 的 `enable-text`（行 301/333）+ 组表 `WM_DEBUG_FOCUS`、`WM_DEBUG_APP_TRANSITIONS`、`WM_DEBUG_WINDOW_MOVEMENT`、`WM_ERROR`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `WindowContainer`、`InputWindowHandle`、ProtoLog 这些词，把「系统界面出问题怎么取到能定案的证据」讲明白。
+
+**我的 30 秒人话版**：
+> 界面不对时，先别猜。同时抓三份记录：系统认为哪些窗口存在、哪些有画面、谁有焦点；画图的模块实际合成出了哪些层、层里有没有内容；最后触摸事件发给了谁。三份记录对不上，差的那一环就是问题。静态记录只能告诉你「现在这样」，还要开一个时间记录开关重现一次，看是「先没登记、后有画布」还是「先有画布、后没内容」。注意这些开关有开销，抓到就关，全量输出很大要存文件再挑关键段。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「系统认为哪些窗口存在」看哪条命令 | `dumpsys window` 子命令表：`windows`、`tokens`、`displays`、`policy`、`containers`、`-a`；字段表：`Window #N Window{hash u0 package/Activity}`、`mHasSurface`、`isVisible`、`mViewVisibility`、`mFrame`、`mAttrs`、`mSurfaceControl`、`mToken`、`mBaseLayer`/`mSubLayer`、`mCurrentFocus`/`mFocusedApp`（2.1/2.2 节） | 字段来自 `WindowState.java` 行 4395 的 `dump`；`mViewVisibility=0x8` 是 GONE，不等于 `isVisible=false` |
+| 「时间记录开关」怎么开 | `wm tracing start` → 复现 → `wm tracing stop` → `adb pull /data/misc/wmtrace/wm_trace.winscope`；入口在 `WindowManagerShellCommand.java` 行 85-89，文件常量在 `WindowTracing.java` 行 57/58 | `.winscope` 用 WinScope 按时间轴看 add/remove/relayout/visibility/transition |
+| 「细粒度日志」怎么开 | `wm logging enable-text WM_DEBUG_FOCUS`（`BaseProtoLogImpl.java` 行 301/333）；`WindowManagerShellCommand.java` 行 90-105 转 `ProtoLogImpl`；`start/stop` 写 `/data/misc/wmtrace/wm_log.winscope` | `enable-text` 进 logcat，`start/stop` 写 winscope 文件，`status` 看当前组 |
+| 「画面有没有真的合成」看什么 | `dumpsys SurfaceFlinger` 看 Layer 是否存在、`isVisible`/`alpha`/`z`、`queued-frames`、`Composition type`（2.5 节）；`--list`、`--latency <Layer名>` | WMS 有窗口不代表 SF 有 Layer，SF 有 Layer 不代表有 buffer |
+| 「事件到底给谁」看什么 | `dumpsys input` 的 `FocusedApplications`/`FocusedWindows` 段，与 `dumpsys window` 的 `mCurrentFocus` 必须一致（2.6 节） | 不一致时看 `InputMonitor` 是否把焦点写进 SurfaceControl 事务、是否有 `InputChannel` broken |
+
+**本轮过关标准**：合上文档，能对一个黑屏现象写出三份快照命令（2.1/2.5/2.6）、开一次 `wm tracing`（`WindowTracing.java` 行 57/58/99/117）、并按 8.1 案例的四层判断给出下一步。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`wm tracing` 和 `wm logging` 有什么区别？各自抓什么？
+   - **答**：`tracing` 抓 `WindowContainer` 时间线（add/remove/relayout/visibility/alpha/transition）到 `wm_trace.winscope`（`WindowTracing.java` 行 58）；`logging` 是 ProtoLog 开关，`enable-text` 输出指定组到 logcat，`start/stop` 写 `wm_log.winscope`（2.3/2.4 节、Q3）。
+   - **源码证据**：`WindowManagerShellCommand.java` 行 85-89/90-105；`WindowTracing.java` 行 57-58/99/117；`BaseProtoLogImpl.java` 行 295-341。
+2. **追问**：`mHasSurface=false` 时下一步该看 SF 还是 App？`mHasSurface=true` 但 SF 无 Layer 说明什么？
+   - **答**：`mHasSurface=false` 说明 WMS 没 Surface，查 `relayout`/`createSurfaceControl`；`mHasSurface=true` 但 SF 无 Layer 说明 Surface 创建后未 reparent/被移除（8.1 案例一）。
+   - **源码证据**：2.2 字段表；8.1 判断清单。
+3. **追问**：为什么不能只看静态快照？Transition 被 abort 时前一个动画的事务去哪了？
+   - **答**：静态快照无法回答「谁先变」；要按时间轴对齐 add/relayout/visibility/transition（2.3、Q2、5 第 4 步），看 `Transition` 的 collect/start/finish/abort 判断是否被新 transition 打断（Q2）。
+   - **源码证据**：2.3 节 WinScope 时间线；Q2；第 3 章读法。
+4. **追问**：`wm logging enable-text WM_ERROR` 和 `WM_DEBUG_FOCUS` 为什么要分开看？
+   - **答**：`WM_ERROR` 是错误路径组，优先级更高；`WM_DEBUG_*` 组按需开避免全量刷屏，Q3 建议错误组与调试组分开看。
+   - **源码证据**：ProtoLog 组表（`ProtoLogGroup.java`：`WM_DEBUG_STARTING_WINDOW`、`WM_DEBUG_FOCUS`、`WM_DEBUG_APP_TRANSITIONS`、`WM_DEBUG_WINDOW_MOVEMENT`、`WM_ERROR`）；Q3、Q8。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「只看 WMS 不看 SF」→ 错，窗口存在不等于 Layer 存在（8.5 第 1 条）。
+- **反例 2**：「把 `mViewVisibility` 当 `isVisible`」→ 错，前者是 App View 可见性，后者是 WMS 计算后的可见性（8.5 第 3 条）。
+- **反例 3**：「`dumpsys window` 和 SF/Input 分别抓能拼在一起」→ 错，三份快照必须同一时刻，否则会得出矛盾结论（第 3 章读法）。
+- **反例 4**：「量产机长期开着 tracing/logging 没关系」→ 错，有性能开销，复现后立即 stop（Q10、第 6 章）。
+- **反例 5**：「`dumpsys window -a` 全文贴进问题单」→ 错，输出很大先重定向文件再提取关键段（Q10、8.5 第 5 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出三份快照命令或只会其中一份 → 回看 1.2、2.1、2.5、2.6。
+2. 分不清 `wm tracing`（行 57/58/99/117）与 `wm logging`（行 90-105、`BaseProtoLogImpl` 行 301/333）的产物 → 回看 2.3、2.4、Q3。
+3. 判断现场时把 `mHasSurface`、`isVisible`、`queued-frames`、`FocusedWindow` 混在一起说 → 回看 2.2、2.5、2.6、8.1。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一套取证方法迁移到新问题。
+
+**三句话压缩版**：
+1. **是什么**：WMS 调试 = 同时取窗口树、SurfaceFlinger Layer、输入焦点三份快照，再用 `wm tracing`/`wm logging`/Perfetto 时间线把它们对齐。
+2. **怎么走**：`dumpsys window windows` 看 `mHasSurface`/`isVisible`/`mFrame`/`mCurrentFocus` → `dumpsys SurfaceFlinger` 看 Layer/buffer/composition → `dumpsys input` 看 `FocusedWindow` → `wm tracing start` 复现 `stop` 拉 `wm_trace.winscope`（`WindowTracing.java` 行 57/58）→ 必要时 `wm logging enable-text` 指定组。
+3. **为什么/边界**：静态快照与时间线缺一不可；`dumpsys -a`/长期 tracing 有风险；WinScope/Perfetto 细节与厂商私有窗口策略属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画症状框，向下分三列：左列 `dumpsys window windows`（标 `mHasSurface`、`isVisible`、`mViewVisibility`、`mFrame`、`mAttrs`、`mCurrentFocus`、`mBaseLayer`）；中列 `dumpsys SurfaceFlinger`（标 `Layer`、`queued-frames`、`Composition type`、`--latency`）；右列 `dumpsys input`（标 `FocusedWindow`、`TouchStates`）。
+- 三列下方画一条时间轴：`wm tracing start → 复现 → stop → adb pull /data/misc/wmtrace/wm_trace.winscope`，旁注 `WindowManagerService.doDump 行 6941` 与 `WindowState.dump 行 4395`；右下角写 `wm logging enable-text WM_DEBUG_FOCUS`、`WM_ERROR` 分开看，以及禁用项 `wm size reset`、`wm density reset`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：用户报「Dialog 被应用窗口盖住」，用本专题方法给出完整取证与判断步骤。
+- 参考思路：按 8.2 案例二：`dumpsys window windows | grep -E "Window #|mBaseLayer|mAttrs"` 看 Dialog 的 `mBaseLayer` 是否小于 Activity、token/type 是否正确；`dumpsys SurfaceFlinger | grep -E "Layer|z="` 看 SF 层 z 序；结合 2.2 字段表与 `mAttrs.flags` 判断；处理是确认 Window type 与 token，必要时调整层级/改用子窗口，不要盲目 `setLayer` 提层。
+- **参考思路的正确性提示**：需以同一时刻的两份快照为准；若处于动画中，先等动画结束再看稳定态（2.2、8.2）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出三份快照命令与各自至少 4 个关键字段，并说明「WMS 有窗口但 SF 无 Layer」意味着什么。
+2. 写出开/关 `wm tracing`、`wm logging` 的完整命令与产物路径（`/data/misc/wmtrace/wm_trace.winscope`、`wm_log.winscope`），说明各自看什么。
+3. 给定「点击无反应但 `getevent` 有事件」，用 `FocusedWindow`、`mCurrentFocus`、`TouchStates`、`FLAG_NOT_TOUCHABLE`、`touchableRegion` 给出排查顺序（8.3 案例三）。
+
+**回到原文补课路径**：
+- 三快照与字段：回看 1.2、2.1、2.2、2.5、2.6。
+- 时间线工具：回看 2.3、2.4、Q2、Q3。
+- 案例与判断：回看 8.1-8.3。
+- 命令速查与易错点：回看 8.4、8.5、Q10。
+- 故障树与三快照交叉表见 `wms/14_troubleshooting`；新版差异见 `wms/15_version_diff`。

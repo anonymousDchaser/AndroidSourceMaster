@@ -24,6 +24,38 @@
 
 **一句话总纲**：**状态在 Core，操作分两端**。Producer 只管 dequeue/queue/cancel，Consumer 只管 acquire/release，两边都通过 Core 的槽位数组和队列见面。下面按「核心状态 → 生产者 → 消费者 → 门面」走。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant Surface as Surface.java 行456
+    participant Prod as BufferQueueProducer.cpp
+    participant Core as BufferQueueCore.cpp 行120 到 122
+    participant Cons as BufferQueueConsumer.cpp
+    participant SF as SurfaceFlinger Layer
+    participant ADB as adb dumpsys
+    App->>Surface: lockCanvas 行456
+    Surface->>Prod: dequeueBuffer 行454 对应 Surface.cpp 行680
+    Prod->>Core: 行289 检查 mFreeSlots 行292 取空闲槽 行293 移除
+    Core-->>Prod: 返回 slot 与 fence 行681
+    Prod-->>App: 行622 尺寸不匹配则重新分配
+    App->>Prod: queueBuffer 行882 fence 不可为 NULL 行903
+    Prod->>Core: 行1041 mQueue.push_back 入帧队列
+    SF->>Cons: 取走新帧合成
+    Cons->>Core: acquireBuffer 行78 等待 fence
+    Cons->>Core: releaseBuffer 行442 归还槽位
+    Core-->>Prod: 槽回到 mFreeSlots 行742 可再 dequeue
+    App->>Surface: unlockCanvasAndPost 行484 对应 Surface.cpp 行2610
+    alt 生产者取消
+        App->>Prod: cancelBuffer 行1165
+        Prod->>Core: 行742 mFreeSlots.insert 不进队列
+    end
+    Note over Core: 行255 到 262 实际槽数由两个 1 加分支收紧为 2 或 3
+    ADB->>SF: dumpsys SurfaceFlinger --layer 窗口名
+    SF-->>ADB: 观察槽状态随 queueBuffer 流转
+```
+**看图要点**：状态集中在 BufferQueueCore 的槽位集合与 mQueue，生产者只做 dequeue、queue、cancel，消费者只做 acquire、release，cancel 行 742 直接回空闲槽而不进队列。
+
 ---
 
 ## Stage 1：状态核心——槽、队列、计数都在 Core
@@ -40,6 +72,27 @@
   1. `BufferQueueCore.cpp:120` `mMaxBufferCount(BufferQueueDefs::NUM_BUFFER_SLOTS)`；`BufferQueueDefs.h:25` 定义 `NUM_BUFFER_SLOTS = 64`；`gui/BufferQueueDefs.h:26-27` 用它声明 `SlotsType`。**64 是硬上限，不是默认实际槽数**。
   2. `BufferQueueCore.cpp:121` `mMaxAcquiredBufferCount(1)`、行 122 `mMaxDequeuedBufferCount(1)`。行 255–262 `getMaxBufferCountLocked()` 计算 `1 + 1 + (async||cannotBlock ? 1 : 0)`，再在行 259–260 `std::min(mMaxBufferCount, ...)` 收紧——这才是常见的 2–3 个槽的来源。
   3. 行 233–241 `getMinUndequeuedBufferCountLocked()`：同步模式下返回 `mMaxAcquiredBufferCount`（1），异步或不可阻塞时返回 `+1`；行 243–245 `getMinMaxBufferCountLocked()` 再加 1。这保证生产者不会把消费者正在读的槽抢走。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 读码者
+    participant Core as BufferQueueCore.cpp
+    participant Defs as BufferQueueDefs.h
+    Core->>Defs: 行120 mMaxBufferCount 初值取 NUM_BUFFER_SLOTS
+    Defs-->>Core: 行25 NUM_BUFFER_SLOTS 等于 64
+    Core->>Core: 行121 mMaxAcquiredBufferCount 等于 1 行122 mMaxDequeuedBufferCount 等于 1
+    Core->>Core: 行255 getMaxBufferCountLocked 计算 1 加 1 加 async 或 cannotBlock 分支
+    Core->>Core: 行259 用 std min 与 mMaxBufferCount 收紧
+    alt 同步模式
+        Core-->>Dev: 得到 2 个槽 双缓冲
+    else 异步或不可阻塞
+        Core-->>Dev: 得到 3 个槽 三缓冲
+    end
+    Core->>Core: 行233 getMinUndequeuedBufferCountLocked 留槽 行243 getMinMaxBufferCountLocked 再加 1
+    Note over Core: 状态集中在 Core 槽位数组与队列
+```
+**看图要点**：mMaxBufferCount 行 120 初值是 64 而非 2 或 3，实际可用槽数由行 255 到 262 的公式收紧，getMinUndequeuedBufferCountLocked 行 233 保证不抢消费者正在读的槽。
+
 - **自测问题**：`mMaxBufferCount` 初值是 2、3 还是 64？（64；实际可用数由行 255–262 计算后收紧。）
 
 ---
@@ -57,6 +110,34 @@
   2. 行 622 `allocating a new buffer for slot`，说明尺寸/格式不匹配时会重新走分配（Gralloc 属 HAL 边界，本陪读不展开）；行 647 处理分配失败。
   3. 行 673/676 是 `waiting for fence` / `timeout waiting for fence` 的错误分支；行 681 打印 `returning slot=... flags=...`。**即使拿到槽，也要等返回的 fence 就绪才能写**——这就是「可写」与「已拿到槽」的区别。
   4. 行 94 `requestBuffer(int slot, sp<GraphicBuffer>* buf)` 是 App 拿到槽后取真实 buffer 对象的入口。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant Prod as BufferQueueProducer.cpp
+    participant Core as BufferQueueCore
+    App->>Prod: dequeueBuffer 行454
+    Prod->>Core: 行289 判断 mFreeSlots.empty
+    alt 有空闲槽
+        Prod->>Core: 行292 取 begin 槽 行293 从 free 集合移除
+    else 无空闲槽
+        Prod->>Prod: 行412 判断 mDequeueBufferCannotBlock 或 mAsyncMode
+        alt 可阻塞
+            Prod-->>App: 等待槽可用
+        else 不可阻塞
+            Prod-->>App: 行524 打日志 no available buffer slots
+        end
+    end
+    Prod->>Prod: 行622 尺寸或格式变化 重新分配 allocating a new buffer for slot
+    Prod->>Prod: 行681 打印 returning slot 与 flags
+    alt fence 超时
+        Prod->>Prod: 行673 waiting for fence 行676 timeout waiting for fence
+    end
+    Prod-->>App: 行94 requestBuffer 取真实 buffer 对象
+    Note over App: 拿到槽不等于可立刻画 需等 fence 就绪
+```
+**看图要点**：无空闲槽时行 412 按 mDequeueBufferCannotBlock 或 mAsyncMode 决定阻塞还是打日志行 524，行 673 与 676 提醒即使拿到槽也要等 fence 就绪。
+
 - **自测问题**：`dequeueBuffer` 返回成功等于「可以立刻画」吗？（不等于，还要等 acquire fence 就绪，见行 673。）
 
 ---
@@ -74,6 +155,29 @@
   2. 行 939/943/947 分别校验队列已弃用、无生产者、槽不属于生产者、`queued without requesting`；行 1041 与 1081 `mCore->mQueue.push_back(item)`——**进的是帧队列，不是空闲槽**。
   3. 行 1165 `cancelBuffer(int slot, const sp<Fence>& fence)`；行 742 `mCore->mFreeSlots.insert(slot)` 把槽直接放回空闲集合，**不进队列**。这是「画到一半不要了」的异常路径。
   4. 行 960 的 `queueBuffer` 日志含 slot / frameNumber / time / dataSpace，是 `dumpsys` 槽状态的信息来源。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant Prod as BufferQueueProducer.cpp
+    participant Core as BufferQueueCore
+    App->>Prod: queueBuffer slot 行882
+    alt fence 为 NULL
+        Prod-->>App: 行903 直接报错
+    else fence 有效
+        Prod->>Prod: 行939 到 947 校验队列与生产者及槽归属
+        Prod->>Core: 行1041 与 1081 mQueue.push_back 进帧队列
+        Prod-->>App: 行960 日志 slot frameNumber time dataSpace
+    end
+    alt 放弃这块 buffer
+        App->>Prod: cancelBuffer 行1165
+        Prod->>Core: 行742 mFreeSlots.insert 直接回空闲集合
+        Note over Core: 不进 mQueue 消费者看不到
+    end
+    Note over Prod: queueBuffer 的 fence 是 App 画完的 release fence 交回后由消费者等待
+```
+**看图要点**：queueBuffer 行 882 在行 903 拒绝 NULL fence 并经行 1041 与 1081 进 mQueue，cancelBuffer 行 1165 经行 742 直接回 mFreeSlots 不进队列。
+
 - **自测问题**：`cancelBuffer` 会让 SF 看到新的一帧吗？（不会，它没有 push 到 mQueue，只是归还槽位。）
 
 ---
@@ -90,6 +194,33 @@
   1. 行 78 `acquireBuffer(BufferItem* outBuffer, ...)`；行 270 日志 `acquiring { slot=... }`。取帧时等待的是队列里 buffer 携带的 fence（生产者侧叫 release，消费者侧叫 acquire）。
   2. 行 101 `max acquired buffer count reached`——消费者持有上限；行 166/174 `nodrop` / `drop` 策略；行 213 `defer`，行 224 `accept`，行 261 `front buffer is not droppable`。**不是有帧就一定取**，策略由消费者配置决定。
   3. 行 442 `releaseBuffer(int slot, uint64_t frameNumber, ...)`；行 450 校验 fence 非空、行 470 防止重复释放、行 496 日志 `releasing slot`。归还后槽回到空闲集合，下一轮 `dequeueBuffer`（Stage 2）可复用。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger Layer
+    participant Cons as BufferQueueConsumer.cpp
+    participant Core as BufferQueueCore
+    participant Prod as BufferQueueProducer.cpp
+    SF->>Cons: 取新帧
+    Cons->>Core: acquireBuffer 行78
+    alt 消费者持有已达上限
+        Cons-->>SF: 行101 max acquired buffer count reached
+    else 有帧可取
+        Cons->>Cons: 行166 行174 nodrop 或 drop 策略
+        alt defer
+            Cons-->>SF: 行213 defer 暂不取
+        else accept
+            Cons->>Cons: 行224 accept 行261 front buffer is not droppable
+            Cons-->>SF: 行270 acquiring 日志 slot
+        end
+    end
+    SF->>Cons: 合成完成归还
+    Cons->>Cons: releaseBuffer 行442 行450 校验 fence 非空 行470 防重复释放
+    Cons->>Core: 行496 releasing slot 槽回空闲集合
+    Core-->>Prod: 下一轮 dequeueBuffer 可复用
+```
+**看图要点**：acquireBuffer 行 78 有行 101 的持有上限、行 166 与 174 的 drop 策略、行 213 的 defer 与行 224 的 accept 分支，releaseBuffer 行 442 经行 450 与 470 校验后在行 496 还原槽位。
+
 - **自测问题**：acquire 与 release 的成员方法定义在哪个文件？（`BufferQueueConsumer.cpp`，与 Producer 分离——「状态在 Core、操作分两端」。）
 
 ---
@@ -107,6 +238,26 @@
   1. `Surface.java:456 lockCanvas(Rect)`、`484 unlockCanvasAndPost`、`510 nativeUnlockCanvasAndPost`；native 侧 `Surface.cpp:2515 Surface::lock`、`2610 Surface::unlockAndPost`。**「画布」是 BufferQueue 生产者端的语法糖**。
   2. `Surface.cpp:680 Surface::dequeueBuffer`、`1229 Surface::queueBuffer`；另有 `dequeueBuffers` / `queueBuffers` 批量路径（方法级，未逐行核实）。
   3. 多半是复用槽（Stage 2 行 622 才重新分配），所以 `lockCanvas` 返回的脏区域未必是空的——需要重绘或用 damage 区域标注。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant Java as Surface.java
+    participant Native as Surface.cpp
+    participant Prod as BufferQueueProducer
+    App->>Java: lockCanvas 行456
+    Java->>Native: 经 JNI 到 Surface.cpp lock 行2515
+    Native->>Prod: dequeueBuffer 行680
+    Prod-->>Native: 多半复用槽 行622 才重新分配
+    Native-->>App: 返回 Canvas 可绘制
+    App->>Java: unlockCanvasAndPost 行484
+    Java->>Native: nativeUnlockCanvasAndPost 行510
+    Native->>Prod: unlockAndPost 行2610 内部走 queueBuffer
+    Native->>Native: Surface.cpp queueBuffer 行1229
+    Note over App: 脏区域未必为空 需重绘或用 damage 标注
+```
+**看图要点**：Java 侧 Surface.java 行 456、484、510 对应 native 侧 Surface.cpp 行 2515、2610，最终落到行 680 的 dequeueBuffer 与行 1229 的 queueBuffer，画布只是 BufferQueue 生产者端的语法糖。
+
 - **自测问题**：一个 Surface 背后有几个 BufferQueue？（一个；Surface 持生产者端，SF 的 Layer 持消费者端。）
 
 ---
@@ -141,6 +292,31 @@
 
 **演算题**：双缓冲（2 槽）与三缓冲（3 槽）分别怎样？
 **答案**：双缓冲下 20ms > 16.67ms，画完时另一槽仍被 SF 占用 → 无空闲槽可写，本帧丢。三缓冲多一个在途槽（任务 A 的第 2 种情况），App 画完 20ms 时仍有槽可复用 → 不丢，但显示时间晚一帧（约 16.67ms）。**结论：三缓冲把「丢帧」换成「延迟一帧」；持续超帧照样丢。**
+
+**缓冲槽数演算时序图**：
+```mermaid
+sequenceDiagram
+    participant Calc as 槽数演算
+    participant Core as BufferQueueCore.cpp 行120 到 122 行233 到 263
+    participant Defs as BufferQueueDefs.h 行25
+    Calc->>Defs: 取 NUM_BUFFER_SLOTS 等于 64
+    Calc->>Core: 取 mMaxAcquiredBufferCount 等于 1 与 mMaxDequeuedBufferCount 等于 1
+    Calc->>Core: 按行255 getMaxBufferCountLocked 公式计算
+    alt 同步模式
+        Core-->>Calc: 1 加 1 加 0 得 2 再 min 64 得 2 个槽
+    else 异步或不可阻塞
+        Core-->>Calc: 1 加 1 加 1 得 3 再 min 64 得 3 个槽
+    end
+    Calc->>Calc: 任务B 槽0 DEQUEUED 槽1 QUEUED 槽2 ACQUIRED
+    Note over Calc: mQueue 只有槽1 一项 空闲槽为 0
+    Calc->>Calc: 任务C 60Hz 预算 16.67ms 绘制耗时 20ms
+    alt 双缓冲 2 槽
+        Calc-->>Calc: 无空闲槽 本帧丢
+    else 三缓冲 3 槽
+        Calc-->>Calc: 多一个在途槽 不丢但晚一帧约 16.67ms
+    end
+```
+**看图要点**：槽数演算从行 120 到 122 的初值与行 255 到 262 的收紧公式出发，任务 B 区分物理槽与 mQueue，任务 C 说明三缓冲把丢帧换成延迟一帧。
 
 ---
 

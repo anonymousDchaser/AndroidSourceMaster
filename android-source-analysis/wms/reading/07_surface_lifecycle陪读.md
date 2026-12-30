@@ -24,6 +24,46 @@
 | BLAST 队列 update | `BLASTBufferQueue.java` | 127 |
 | 同 Control 判定 | 同上 | 177 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant App as ViewRootImpl
+    participant Session as Session
+    participant WMS as WindowManagerService
+    participant WSA as WindowStateAnimator
+    participant WSC as WindowSurfaceController
+    participant BBQ as BLASTBufferQueue
+    participant SF as SurfaceFlinger
+    App->>App: relayoutWindow 行 8179 与 computeSurfaceSize 行 8278
+    App->>Session: relayout 行 8252
+    Session->>WMS: relayoutWindow 行 267 与 2333
+    WMS->>WMS: createSurfaceControl 早于布局 行 2516 与 2743
+    alt 非 win.mHasSurface
+        WMS->>WMS: result 置 RELAYOUT_RES_SURFACE_CHANGED 行 2745-2746
+    end
+    WMS->>WSA: createSurfaceLocked 行 2752 与 296
+    WSA->>WSC: new WindowSurfaceController 行 335
+    WSC->>WSC: 判定 useBLAST 行 101 与 setBLASTLayer
+    WSC-->>WMS: getSurfaceControl 回填 行 2757
+    WMS->>WMS: performSurfacePlacement force 行 2530
+    WMS-->>Session: 返回 relayout 结果
+    Session-->>App: 回填 SurfaceControl 与 insets
+    App->>App: updateBlastSurfaceIfNeeded 行 2177
+    alt isSameSurfaceControl 为真 行 2182
+        App->>BBQ: update sc width height format 行 2183-2185
+    else SurfaceControl 换了
+        App->>BBQ: destroy 旧队列 行 2192 与 new 行 2194
+        App->>BBQ: createSurface 行 2197 与 transferFrom 行 2200
+    end
+    App->>App: destroySurface 行 2235 先 release Surface 行 2240 与 SurfaceControl 行 2241
+    App->>BBQ: destroy 行 2243-2245
+    WSC->>WSC: destroy 事务 remove mSurfaceControl 行 137 与 142
+    WSC->>SF: 提交事务删除图层
+```
+
+**看图要点**：SurfaceControl 由 WMS 侧经 `WindowSurfaceController` 创建并回填，Surface 与 BLASTBufferQueue 由 App 侧 `ViewRootImpl` 创建；同 Control 只 `update`，换 Control 才销毁重建，销毁统一走事务。
+
 ---
 
 ## Stage 1：从 App 侧看——relayout 到底要什么
@@ -41,6 +81,27 @@
 2. 行 8252 `mWindowSession.relayout(mWindow, params, ...)`——这是 App → system_server 的 Binder 往返；回填的 `mSurfaceControl` 就是 WMS 创建的图层句柄。
 3. 行 8278 `WindowLayout.computeSurfaceSize(...)` 在拿到 WMS 回的 frame 后计算 buffer 尺寸，结果写入 `mSurfaceSize`；后续 BLAST 队列的 width/height 用它。
 4. `relayoutResult & RELAYOUT_RES_SURFACE_CHANGED` 表示图层换了，App 侧要重建 BBQ / 重新绑定 `ThreadedRenderer`；对应 WMS 侧行 2746 置位。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant VR as ViewRootImpl
+    participant Session as IWindowSession
+    participant WMS as WindowManagerService
+    VR->>VR: relayoutWindow 行 8179 入口
+    VR->>Session: relayout 行 8252 传 params 与 requestedWidth
+    Session->>WMS: 跨进程往返到 system_server
+    WMS-->>Session: 回填 frame 与 mSurfaceControl 与 insets
+    Session-->>VR: 返回 relayoutResult
+    alt relayoutResult 含 RELAYOUT_RES_SURFACE_CHANGED
+        VR->>VR: 重建 BBQ 与 ThreadedRenderer
+    end
+    VR->>VR: computeSurfaceSize 行 8278 写 mSurfaceSize
+    Note over VR: 一次往返保证同一布局代际一致
+```
+
+**看图要点**：`relayoutWindow` 用一次 Binder 往返拿回 frame、SurfaceControl 与 insets，再用回填的 frame 计算 `mSurfaceSize`，并通过结果位判断是否需要重建 BBQ。
 
 **自测问题**：
 - 为什么 `relayout` 要一次往返拿回「frame + SurfaceControl + insets」而不是分多次 Binder？（提示：保证同一布局代际的一致性。）
@@ -66,6 +127,32 @@
 3. 行 2743 `createSurfaceControl(...)`：行 2745-2747 若 `!win.mHasSurface` 则 `result |= RELAYOUT_RES_SURFACE_CHANGED`；行 2752 `winAnimator.createSurfaceLocked()`；行 2757 `surfaceController.getSurfaceControl(outSurfaceControl)` 把句柄拷进回填对象。
 4. relayout 结束前（行 2530）调 `mWindowPlacerLocked.performSurfacePlacement(true /* force */)`，注释说明「客户端现在就要新的 out 值，必须强制布局」——保证本帧布局用上新图层。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Session as Session
+    participant WMS as WindowManagerService
+    participant WSA as WindowStateAnimator
+    participant WSC as WindowSurfaceController
+    Session->>WMS: relayoutWindow 行 267 与 2333
+    WMS->>WMS: createSurfaceControl 早于 surface placement 行 2516
+    WMS->>WMS: 调用 createSurfaceControl 行 2743
+    alt !win.mHasSurface
+        WMS->>WMS: result 置 RELAYOUT_RES_SURFACE_CHANGED 行 2745-2747
+    end
+    WMS->>WSA: createSurfaceLocked 行 2752
+    WSA-->>WMS: 返回 surfaceController
+    WMS->>WSC: getSurfaceControl 拷进 out 行 2757
+    WMS->>WMS: performSurfacePlacement true 行 2530
+    opt createSurfaceLocked 返回 null
+        WMS->>WMS: 释放 outSurfaceControl 行 2760 起
+    end
+    WMS-->>Session: 返回 out 值
+```
+
+**看图要点**：`createSurfaceControl` 必须早于 `performSurfacePlacement`，否则没有 Surface 时布局会被跳过；`RELAYOUT_RES_SURFACE_CHANGED` 只在原本没有 Surface 时置位。
+
 **自测问题**：
 - 如果 `createSurfaceLocked` 返回 null，App 会收到什么？（提示：行 2760 起释放 `outSurfaceControl` 并打错误日志，App 侧 Surface 无效。）
 - 为什么 `mHasSurface` 的判断要放在创建之前？（提示：区分「首次创建」与「重建」的 result 位。）
@@ -88,6 +175,34 @@
 3. 行 311 `flags = SurfaceControl.HIDDEN`；行 314-316 安全窗口加 `SECURE`；行 318-320 圆角覆盖层加 `SKIP_SCREENSHOT`。
 4. 行 335 `mSurfaceController = new WindowSurfaceController(attrs.getTitle().toString(), format, flags, this, attrs.type)`；行 340 `w.setHasSurface(true)`；行 343 `w.mInputWindowHandle.forceChange()` 让输入信息重新写到新 Surface。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WSA as WindowStateAnimator
+    participant W as WindowState
+    participant WSC as WindowSurfaceController
+    participant IN as InputWindowHandle
+    WSA->>WSA: createSurfaceLocked 行 296
+    alt mSurfaceController 非空
+        WSA-->>WSA: 直接复用返回 行 298-300
+    end
+    WSA->>W: setHasSurface false 行 303
+    WSA->>W: resetDrawState 行 307
+    WSA->>WSA: flags 初始 SurfaceControl.HIDDEN 行 311
+    opt 安全窗口
+        WSA->>WSA: flags 加 SECURE 行 314-316
+    end
+    opt 圆角覆盖层
+        WSA->>WSA: flags 加 SKIP_SCREENSHOT 行 318-320
+    end
+    WSA->>WSC: new WindowSurfaceController 行 335
+    WSA->>W: setHasSurface true 行 340
+    WSA->>IN: forceChange 行 343
+```
+
+**看图要点**：已有控制器直接复用保持幂等，创建前先把 `mHasSurface` 置 false 防止误用旧图层，建好后立刻 `forceChange` 让输入信息重写到新 Surface。
+
 **自测问题**：
 - 为什么安全窗口要加 `SECURE`？（提示：禁止截屏/录屏把内容带出。）
 - `forceChange()` 和 06 专题的输入刷新是什么关系？（提示：图层换了，输入信息必须重写。）
@@ -109,6 +224,28 @@
 2. 行 96-99 写入 `METADATA_WINDOW_TYPE`、`METADATA_OWNER_UID`、`METADATA_OWNER_PID` 与 `setCallsite("WindowSurfaceController")`，供 SF 统计与调试定位。
 3. 行 101 `final boolean useBLAST = mService.mUseBLAST && ((win.getAttrs().privateFlags & PRIVATE_FLAG_USE_BLAST) != 0);`——**全局开关 + 窗口私有标志**同时满足才走 BLAST。
 4. 行 101-106 区间 `if (useBLAST) b.setBLASTLayer();` 然后 `mSurfaceControl = b.build()`。BLAST 图层由 SF 侧用 BLAST 队列消费 buffer；非 BLAST 仍走传统 BufferQueue。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WSC as WindowSurfaceController
+    participant B as SurfaceControl.Builder
+    participant W as WindowState
+    WSC->>W: makeSurface 行 91
+    WSC->>B: setParent win.getSurfaceControl 行 92
+    WSC->>B: 写 METADATA_WINDOW_TYPE 与 OWNER_UID 与 OWNER_PID 行 96-99
+    WSC->>B: setCallsite WindowSurfaceController
+    WSC->>WSC: 计算 useBLAST 行 101 全局开关与 PRIVATE_FLAG_USE_BLAST
+    alt useBLAST 为真
+        WSC->>B: setBLASTLayer
+    end
+    WSC->>B: build 行 101-106
+    B-->>WSC: 返回 mSurfaceControl
+    Note over WSC: 非 BLAST 仍走传统 BufferQueue
+```
+
+**看图要点**：新图层挂在窗口自己的 SurfaceControl 下保证层级传播，`useBLAST` 由全局开关与窗口私有标志共同决定，缺一不可。
 
 **自测问题**：
 - 为什么 BLAST 要做成「开关 + 私有标志」而不是全量强制？（提示：兼容旧 App / 旧路径，便于回退。）
@@ -133,6 +270,31 @@
 2. 只有 SurfaceControl 真换了（窗口重建）才走行 2192 `destroy()`、行 2194 `new BLASTBufferQueue(...)`；注释写明要重置 BQ/BBQ 状态。
 3. 行 2197 `createSurface()` 拿到 `Surface`，行 2200 `mSurface.transferFrom(blastSurface)` 把它桥接成 App 的绘制入口；注释强调只在 Surface 变了才 transfer，避免 generation ID 自增导致 EGL 资源重建。
 4. `BLASTBufferQueue.java` 行 27 类声明；行 54 带尺寸的构造器；行 72 `createSurface()` 直接走 `nativeGetSurface`（行 73）；行 127 `update` 走 `nativeUpdate`（行 128）；行 177 `isSameSurfaceControl` 走 native 比较。**Java 层是壳，队列实现在 `frameworks/native/libs/gui/BLASTBufferQueue.cpp`**。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant VR as ViewRootImpl
+    participant SC as SurfaceControl
+    participant BBQ as BLASTBufferQueue
+    participant S as Surface
+    VR->>VR: updateBlastSurfaceIfNeeded 行 2177
+    alt isSameSurfaceControl 为真 行 2182
+        VR->>BBQ: update sc width height format 行 2183-2185
+        Note over VR: 尺寸或旋转变化不重建
+    else SurfaceControl 换了
+        VR->>BBQ: destroy 旧队列 行 2192
+        VR->>BBQ: new BLASTBufferQueue 行 2194
+        VR->>BBQ: createSurface 走 nativeGetSurface 行 2197 与 72-73
+        BBQ-->>VR: 返回 blastSurface
+        VR->>S: mSurface.transferFrom blastSurface 行 2200
+    end
+    VR->>VR: 标记需要重新绑定渲染入口
+    Note over BBQ: Java 层是壳 队列实现在 native BLASTBufferQueue.cpp
+```
+
+**看图要点**：同 SurfaceControl 只 `update` 不重建，只有真正换了 Control 才 `destroy` 后新建 BBQ，并且只在 Surface 变化时 `transferFrom` 以免 generation ID 自增。
 
 **自测问题**：
 - 分屏拖动改变窗口大小，BBQ 会重建吗？（提示：行 2182 的同 Control 判定。）
@@ -165,6 +327,36 @@ adb shell settings get global use_blast_adapter_vr   # 常量 DEVELOPMENT_USE_BL
 ```
 - `mHasSurface=true` 但 SF 列表里没有对应 layer，说明图层已销毁或事务未提交。
 - 若怀疑 BLAST 事务挂起，看 `dumpsys SurfaceFlinger --timestats` 与 `BLASTSyncEngine` 相关日志。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant VR as ViewRootImpl
+    participant S as Surface
+    participant SC as SurfaceControl
+    participant BBQ as BLASTBufferQueue
+    participant WSC as WindowSurfaceController
+    participant adb as adb shell
+    participant WMS as WindowManagerService
+    participant SF as SurfaceFlinger
+    VR->>S: mSurface.release 行 2240
+    VR->>SC: mSurfaceControl.release 行 2241
+    VR->>BBQ: destroy 并置 null 行 2243-2245
+    VR->>VR: 清 ThreadedRenderer 引用 行 2248-2250
+    WSC->>WSC: destroy t 行 137
+    WSC->>SC: t.remove mSurfaceControl 行 142
+    WSC->>WSC: 复位显示状态置空引用 行 147-148
+    adb->>WMS: dumpsys window windows grep mHasSurface
+    WMS-->>adb: mHasSurface 状态 行 303 与 340
+    adb->>SF: dumpsys SurfaceFlinger --list grep 窗口名
+    SF-->>adb: 图层列表
+    adb->>WMS: settings get global use_blast_adapter_vr
+    WMS-->>adb: 默认值 1 对应 行 1264-1265
+    Note over adb: mHasSurface 为 true 但 SF 无图层说明已销毁或事务未提交
+```
+
+**看图要点**：App 侧先断开绘制入口再拆队列，WMS 侧销毁走事务与同帧变更原子生效；验证时用 `mHasSurface` 与 SF 图层列表交叉确认，并可查 `use_blast_adapter_vr` 确认 BLAST 开关。
 
 **自测问题**：
 - 为什么 App 侧先 release Surface 再 destroy BBQ？（提示：先断开绘制入口，再拆队列。）

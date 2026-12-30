@@ -698,6 +698,105 @@ adb logcat -d | grep -iE "DisplayArea|checkChild|WindowContainer"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂层级树」变成「讲得出、画得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛同事追问、第 3 轮讲给面试官并迁移到「任意容器树结构」场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道树结构、父子节点、列表末端通常是上层；知道 WMS 里有 WindowState、WindowToken、DisplayArea 这些名字 | 不看本文能说出「树可以用来表达包含关系，遍历顺序可以表达优先级」 | 答不出先补基本数据结构与 `wms/01_launch` 中 `mRoot` 的来历 |
+| 最近发展区（借力可学会） | `WindowContainer` 基类与 `mChildren` 尾部最顶、`addChild` 比较器插入与 `compareTo` 索引比较、`WindowToken.addWindow` 桥接、`DisplayArea` 三种 Type 约束、`isVisible`/`isVisibleRequested` 双态、`DisplayAreaPolicyBuilder.build` 流程 | 借助 2.1-2.8 的代码锚点与 1.4 总览图，能画出五层树并复述「挂载 → 排序 → 可见性」 | 先看 1.4 图 → 顺 2.1-2.5 读码 → 合上文档手画树 → 卡壳处只回看对应行 |
+| 超出当前区（暂不要求） | SurfaceFlinger 图层合成细节、OEM 通过资源替换 `DisplayAreaPolicy.Provider` 的具体配置、`Task`/`ActivityRecord` 在 ATMS 中的完整生命周期、配置分发计算细节 | 知道属于 SF/策略配置/ATMS 边界即可，不要求改 | 读第 6 章边界说明；后续看 `wms/04_display_content`、`wms/05_animation`、`ams/02_activity_lifecycle` |
+
+**先行组织者（读前 30 秒）**：把窗口层级想成一栋「多层写字楼」——`RootWindowContainer` 是整栋楼，`DisplayContent` 是每一层楼面（每块屏一层），`DisplayArea` 是按楼层规矩划出的功能区（任务区上方/下方），`WindowToken` 是一间间办公室（一组相关窗口），`WindowState` 是办公桌（具体窗口）。楼里越靠后（列表尾部）的办公室越靠近前台，遮住后面的；物业规定任务区下方只能放壁纸类功能区，不能乱塞。
+
+**本专题 3 个代码锚点（记住这 3 处，层级主链就散不了）**：
+1. `WindowContainer.java` 行 175 的 `mChildren`（按 z-order，最顶在尾部）与行 696-721 的 `addChild`：树结构维护的唯一入口。
+2. `WindowToken.java` 行 284 的 `addWindow` 与行 302 `addChild(win, mWindowComparator)`：专题 02 的 `WMS.addWindow` 行 1843 通过这里挂树。
+3. `WindowState.java` 行 2003 的 `isVisible` 与行 2008 的 `isVisibleRequested`：实际可见性与目标可见性的分离。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `WindowContainer`、`Z 序`、`Insets` 这些词，讲清「窗口在系统里是怎么排座位的」。
+
+**我的 30 秒人话版**：
+> 系统把所有窗口放进一棵像公司组织架构的树：最上面是整台设备的根，下面每块屏幕是一个部门，部门里再按「任务区上面/下面」分区，每个分区里有一间间办公室（同一类窗口），办公室里摆着具体窗口。座位前后怎么排？就看同一间办公室里名单的顺序——排在名单最后面的座位最靠前，会挡住前面的。想显示某个窗口，要一路检查：它自己有没有画布、有没有正在退出或销毁、它所属的办公室是不是可见。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「名单最后面就是最前面」有依据吗 | `WindowContainer.java` 行 175 注释「按屏幕上的 z-order 排列，最顶的在列表尾部」；`addChild` 行 714 默认加到最后 | 树用列表顺序代替单独字段表示 Z 序；插入时用比较器找位置，找不到就加到尾部即置顶 |
+| 「分区的上下规矩谁定」 | `DisplayArea.java` 行 679-685 的 `ABOVE_TASKS`/`BELOW_TASKS`/`ANY`；`Type.checkChild` 行 694-702 | 规则不是靠运行时 if，而是 `onChildPositionChanged`（行 104-108）调 `checkChild` 断言，放错直接抛异常 |
+| 「可见到底看几个条件」 | `WindowState.java` 行 2003-2005 `isVisible()`、行 2053-2058 `wouldBeVisibleIfPolicyIgnored()` | 自身可见 = 忽略策略时可见（有 Surface、父不隐藏、非退出/销毁、壁纸要求 token 可见）&& 策略/Insets 允许；目标态另有 `isVisibleRequested`（行 2008-2019） |
+
+**本轮过关标准**：合上文档，能在纸上画出「根 → 屏 → 分区 → 办公室 → 座位」五层，并说出「Z 序在哪存」「怎么插入」「可见性看哪几个条件」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`WindowState` 的子窗口为什么不在它的 `mChildren` 里？
+   - **答**：`WindowToken.addWindow` 行 288-291 对 `win.isChildWindow()` 直接 return；子窗口由 `mParentWindow` 关联、仍挂在同一 token 下，避免重复挂载。
+   - **源码证据**：第 2.4 节、Q1 追问、8.1 节。
+2. **追问**：两个窗口不在同一父节点下，`compareTo` 还能比较吗？
+   - **答**：同父时行 2356 直接比 `mParent.mChildren` 中的索引；不同父时用 `getParents`（行 2362-2363）找共同祖先再比。
+   - **源码证据**：第 2.3 节、Q2。
+3. **追问**：`addChild` 为什么先加入 `mChildren`，最后才 `child.setParent(this)`？
+   - **答**：行 721 放在最后，注释（行 720）说明子类可能依赖「父节点已包含自己」；行 697-700 还防一个容器有两个父节点（`mReparenting` 除外）。
+   - **源码证据**：第 2.3 节、Q3。
+4. **追问**：`DisplayAreaPolicyBuilder` 为什么先 `validate()`，不直接构建？
+   - **答**：`build()` 行 330 先 `validate()`（实现行 209），检查根已设置、id 唯一、IME 容器与默认 TaskDisplayArea 恰好一个、id 不超过 `FEATURE_VENDOR_LAST` 等；层级策略常由 OEM 配置，提前报错比半构建更易排查。
+   - **源码证据**：第 2.8 节、Q6。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`mChildren` 尾部是下层」→ 错。行 175 注释明确尾部是最顶层。
+- **反例 2**：「`isVisible` 只看自己」→ 对 `WindowState` 对、对基类错。基类行 1234 递归子节点，`WindowState` 行 2003 重写为自身判据。
+- **反例 3**：「`DisplayArea` 的 Type 只是标记」→ 错。`checkChild`（行 694）在子节点变化时断言，非法层级直接抛异常。
+- **反例 4**：「WMS 构造时整棵树都建好」→ 不准确。构造只建根（`WindowManagerService.java` 行 1261），DisplayContent 与 DisplayArea 在 Display 添加时才构建。
+- **边界**：`WindowState.attach()` 行 1298-1307 的 MSync 扩展只增加帧率查询，不改变行 1309 `mSession.windowAddedLocked()` 的会话记账核心。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出五层结构或把 `mChildren` 顺序说反 → 回看 1.4 图、2.2、Q1。
+2. 把 `isVisible` 与 `isVisibleRequested` 混为一谈，或漏掉 `mAnimatingExit`/`mDestroying` → 回看 2.5、2.6、Q7。
+3. 解释不了 `WindowToken.addWindow` 在专题 02 与 03 之间的桥接作用 → 回看 2.4、第 3.1 节、Q8。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用三句话 + 一张手绘板书讲清窗口层级树，并能迁移到其他「树形容器 + 列表序优先级」的设计。
+
+**三句话压缩版**：
+1. **是什么**：WMS 用一棵以 `RootWindowContainer`（行 169）为根、`DisplayContent`（行 263）分屏、`DisplayArea`/`Task`/`WindowToken`（行 66）为中间层、`WindowState`（行 278）为叶子的 `WindowContainer`（行 134）树组织所有窗口。
+2. **怎么走**：`WindowToken.addWindow` 行 284 → 子窗口跳过（行 288-291）→ 首次建 SurfaceControl（行 295）→ `addChild(win, mWindowComparator)` 行 302 用比较器（行 280-281 `mBaseLayer`）插入 `mChildren`（行 175，尾部最顶）→ `setParent`（行 721）；DisplayArea 层级由 `DisplayAreaPolicyBuilder.build`（行 329）生成；可见性由 `isVisible`（行 2003）/`isVisibleRequested`（行 2008）自顶向下计算。
+3. **为什么/边界**：树让移动/隐藏整组窗口变成父节点操作，列表顺序即 Z 序省去额外字段，Type 断言把分区规则固化到结构；SF 合成与 OEM 策略配置属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画 `RootWindowContainer 169`，下挂两个 `DisplayContent 263` 方框标「每屏一个」。
+- 每个屏下画三层横条：`BELOW_TASKS`（壁纸）、`ANY`/`TaskDisplayArea`（任务）、`ABOVE_TASKS`（状态栏），标 `checkChild 694`。
+- 在中间层下画 `WindowToken 66`（标 `token 70 / windowType 73`），再挂 `WindowState 278` 叶子，并在 `mChildren` 列表尾部画箭头标「最顶」。
+- 右侧写三步挂载：`addWindow 284 → addChild 302 → setParent 721`；底部写可见性两问：`isVisible 2003` / `isVisibleRequested 2008`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果让你给一个「自定义的多屏窗口策略」排查「状态栏跑到任务下面」或「壁纸盖住应用」的层级错乱，按本文树模型怎么定位？
+- 参考思路：先用 `dumpsys window displays` 看树的缩进与层级顺序（与 1.4 图对照），确认 `DisplayArea` 的 Type 是否合法（`checkChild` 行 694 会拦截非法组合），再查 `WindowToken.mWindowComparator` 行 180/280-281 的 `mBaseLayer` 排序与 `DisplayArea.Tokens` 行 559-560 的 `getWindowLayerFromType`，最后看 `isVisible`/`isVisibleRequested`（行 2003/2008）与 `mHasSurface`/`mAnimatingExit`（行 2054）判断实际显示。
+- **参考思路的正确性提示**：具体故障需以现场 dumpsys 与日志为准，本文行号只对应本基线。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五层树并标出 `WindowToken.addWindow`（行 284）、`addChild`（行 696/721）、`compareTo`（行 2356）三个点。
+2. 解释 Z 序为什么不用独立字段，以及 `WindowToken` 与 `DisplayArea.Tokens` 两级比较器各按什么排序。
+3. 给定「某个 WindowState 的 `isVisible` 为 false 但 `isVisibleRequested` 为 true」，列出 `wouldBeVisibleIfPolicyIgnored`（行 2053-2058）里的排查项与 token 检查点（行 2012）。
+
+**回到原文补课路径**：
+- 基类与树维护：回看 2.1、2.3、第 4 章 Q2/Q3。
+- 中间层与策略：回看 2.4、2.7、2.8、Q4/Q5/Q6。
+- 叶子与可见性：回看 2.5、2.6、Q7/Q8。
+- 边界与调试：回看第 6、8 章；衔接 `wms/02_window_add`、`wms/04_display_content`、`wms/05_animation`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

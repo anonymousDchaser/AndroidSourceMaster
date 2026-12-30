@@ -516,6 +516,96 @@ adb shell bootstat
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 SystemServer 的启动步骤再列一遍，而是把「知道它分三段」变成「能讲清依赖顺序与 BootPhase 订阅机制」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到「开机慢 / system_server 重启」场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Java 进程与 Context 的概念；系统服务是 Java 对象；服务需要「启动顺序」 | 不看本文能说出「为什么有些服务必须等别的服务先起来」 | 答不出先补 `boot/01_overview` 的 system_server 阶段 |
+| 最近发展区（借力可学会） | `main` 与 `run` 的分工、`createSystemContext`、Bootstrap/Core/Other 三段与关键顺序（Watchdog → SystemConfig → ATMS/AMS → PKMS → WMS）、六个 `BootPhase`、`SystemServiceManager.startBootPhase`、AMS `systemReady` 与 `sys.boot_completed`、Watchdog 与并行线程池 | 借助 2.1-2.7 锚点，能复述「谁先谁后、为什么、谁回调谁」 | 先看 1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 各具体 `SystemService` 的内部实现（AMS/WMS/PKMS 细节）、厂商私有扩展（如 MTK 的 `sMtkSystemServerIns`） | 知道它们属于各自专题与厂商代码即可 | 读第 6 章边界说明；后续看 `boot/06_boot_optimization` 与 `ams/01_launch` |
+
+**先行组织者（读前 30 秒）**：把 SystemServer 想成「开公司」——先请保安（Watchdog）并让行政去读制度（SystemConfig，可并行），再把核心业务部门（ATMS、AMS、PKMS）按依赖建起来，接着开基础部门（Core 段），最后开对外窗口与前台（Other 段）；每到一个里程碑，就在公告栏广播一次「公司开到第几步了」（`startBootPhase`），最后由 AMS 宣布开业（`sys.boot_completed=1`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `frameworks/base/services/java/com/android/server/SystemServer.java` 行 664 的 `main`、行 777 的 `run`、行 1092 `startBootstrapServices`、行 1387 `startCoreServices`、行 1455 `startOtherServices`。
+2. `frameworks/base/services/core/java/com/android/server/SystemServiceManager.java` 行 279-313 的 `startBootPhase`：遍历 `mServices` 逐个回调 `onBootPhase`，`PHASE_BOOT_COMPLETED` 后关闭 `SystemServerInitThreadPool`（行 311）。
+3. `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java` 行 5238 的 `startBootPhase(PHASE_BOOT_COMPLETED)` 与行 5268 的 `SystemProperties.set("sys.boot_completed", "1")`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、BootPhase、Watchdog 这些词，讲清「系统总管为什么不能一口气把所有部门都开起来」。
+
+**我的 30 秒人话版**：
+> 系统总管是一个大 Java 程序，它要拉起一百多个部门。部门之间互相依赖：管包的部门要先知道有哪些 App，管窗口的部门要先知道包和权限，所以只能按顺序分三批开工——先建不可缺的核心部门，再建基础部门，最后建窗口、网络、界面这些长尾部门。每开一批，总管就在公告栏上写「现在到第几步」，需要知道进度的部门自己去听；等所有部门都好了，才宣布「系统启动完成」。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 系统总管是谁拉起来的 | `ZygoteInit.java:987-988` 调 `forkSystemServer`、`Zygote.java:485`（Q1、2.1 节） | 它是 zygote 在 `--start-system-server` 下 fork 的 Java 子进程，不是 init 直接起的 |
+| 为什么 Watchdog 要第一个启动 | `SystemServer.java:1097-1099`、Q8（2.3 节） | 越早越好，早期启动万一死锁也能被看门狗抓到并 dump 线程栈 |
+| 公告栏上的「第几步」是什么 | `SystemService.java:77-121` 的六个 `PHASE_*`、`SystemServiceManager.java:279-313`（2.6 节） | 那是 `BootPhase` 常量，服务实现 `onBootPhase` 后按阶段统一被回调，不需要互相持有引用 |
+
+**本轮过关标准**：合上文档，能用「保安 + 三批部门 + 公告栏 + 开业」讲清 SystemServer 的启动模型，并说出「为什么 ATMS 在 AMS 之前、PKMS 在 AMS 之后」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 ATMS 必须先于 AMS 启动？
+   - **答**：AMS 持有 ATMS 的引用，并且要拿 ATMS 的全局锁（`mWindowManagerGlobalLock = atm.getGlobalLock()`）；所以先 `startService` 出 ATMS，再启动持有它的 AMS。
+   - **源码证据**：2.3 节、Q4；`SystemServer.java:1160-1168`。
+2. **追问**：PKMS 启动时为什么 Watchdog 要暂停盯当前线程？
+   - **答**：PKMS 启动要扫描包、解析 Manifest、校验签名，耗时很长；`pauseWatchingCurrentThread("packagemanagermain")` 避免这段正常的长耗时被误判为死锁。
+   - **源码证据**：2.3 节、Q5；`SystemServer.java:1270-1277`。
+3. **追问**：`PHASE_BOOT_COMPLETED` 和 `sys.boot_completed=1` 谁先，顺序能反吗？
+   - **答**：先 `startBootPhase(PHASE_BOOT_COMPLETED)` 回调所有服务，再 `SystemProperties.set("sys.boot_completed", "1")`；顺序反了，App 可能在服务未就绪时收到 `BOOT_COMPLETED` 广播。
+   - **源码证据**：2.7 节、Q7；`ActivityManagerService.java:5238/5268`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「system_server 崩溃会重启手机」→ 错。只会触发 runtime restart，由 zygote 重新 fork 一个 system_server，内核与 init 不重启（8.4 节、1.1 节）。
+- **反例 2**：「AMS 先于 ATMS」→ 错。ATMS 先创建，AMS 持有 ATMS 引用（8.4 节、Q4）。
+- **反例 3**：「所有服务都在 Bootstrap 段启动」→ 错。WMS/Input/SystemUI 在 Other 段，PKMS 在 Bootstrap 后段（8.1 节、2.3 表）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出三段各自的入口行与代表服务 → 回看 2.3-2.5、Q2。
+2. 解释不了「`startBootPhase` 只调一次」的误解 → 回看 1.4 评述、2.6、Q3。
+3. 分不清「runtime restart」与「冷启动」的现象 → 回看 Q10、8.1 节第 5 条。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 SystemServer，并能把同一框架迁移到「判断是冷启动还是 system_server 重启」。
+
+**三句话压缩版**：
+1. **是什么**：system_server 是 zygote fork 出来的 Java 系统服务容器，按 Bootstrap → Core → Other 三段启动上百个服务，并用 `BootPhase` 逐级通知所有 `SystemService`。
+2. **怎么走**：`SystemServer.main`（664）→ `run`（777）→ `createSystemContext`（1077）→ Bootstrap（1092，Watchdog 1097、SystemConfig 1106、ATMS/AMS 1160-1168、PKMS 1273）→ Core（1387）→ Other（1455，WMS 1642、SystemUI 3152）→ `startBootPhase`（`SystemServiceManager.java:279`）→ AMS `systemReady`（2883）→ `PHASE_BOOT_COMPLETED`（5238）→ `sys.boot_completed=1`（5268）。
+3. **为什么/边界**：三段解决依赖环，阶段回调解耦服务；具体服务实现与厂商扩展属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部写 `Zygote forkSystemServer`，下面一柱三个方框：`Bootstrap 1092`（在框内写 Watchdog 1097 → SystemConfig 1106 → ATMS/AMS 1160 → PKMS 1273）、`Core 1387`、`Other 1455`（写 WMS 1642、SystemUI 3152）；右侧画一条竖轴，标 100 → 480 → 500 → 550 → 600 → 1000 六个刻度（`SystemService.java:77-121`）；最底部写 `AMS.systemReady 2883 → startBootPhase 5238 → set sys.boot_completed 5268`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：设备中台「系统界面卡死、随后自动恢复」，怎么判断是冷启动重启还是 system_server 的 runtime restart？
+- 参考思路：`SystemServer` 构造里读 `sys.boot_completed`，已为 1 说明是 runtime restart（`SystemServer.java:685`）；看 `SYSPROP_START_COUNT` 是否递增、`EventLog SYSTEM_SERVER_START` 是否再记一次；冷启动会有 `boot_progress_start` 与内核 / init 阶段事件，runtime restart 没有内核 / init 阶段事件。
+- **参考思路的正确性提示**：判据来自 Q10、2.1 节与 1.2 节故障隔离说明。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出三段入口、关键服务顺序与六个 `BootPhase` 刻度。
+2. 解释为什么「ATMS 先于 AMS、PKMS 在 AMS 后、WMS 在 Other 段」，并各给一个行号。
+3. 给定「`sys.boot_completed` 迟迟不置 1」，按 `boot_progress_system_run`、三段启动、BootPhase、AMS `systemReady` 写出定位顺序。
+
+**回到原文补课路径**：
+- 入口与三段：回看 2.1-2.5、1.4 图。
+- BootPhase 与 systemReady：回看 2.6、2.7、Q3、Q7。
+- 调试与版本差异：回看 8.2、8.3；`boot/04_zygote`、`boot/06_boot_optimization`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

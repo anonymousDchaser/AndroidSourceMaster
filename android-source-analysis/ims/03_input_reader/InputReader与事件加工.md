@@ -695,6 +695,101 @@ adb shell dumpsys input | grep -i "Generation"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | `RawEvent` 的 `type/code/value` 三元组、队列与缓冲的基本概念、锁与死锁的基本直觉 | 不看本文能说出「原始事件和语义事件不是一回事」 | 答不出先补 02 篇 `RawEvent` 契约（`EventHub.h` 行 52-64） |
+| 最近发展区（借力可学会） | `loopOnce` 主循环、真实/合成事件分流与 batch、descriptor 复用与 mapper 装配、`InputDevice::process` 逐事件与 `SYN_DROPPED` 恢复、policyFlags 两层来源、`QueuedInputListener` 锁外 flush | 借助 2.1-2.6 的代码锚点，能复述「RawEvent → mapper → NotifyArgs → flush」的加工链 | 先看 2.2/2.3/2.4 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 各 mapper 内部算法（触摸坐标校准、手势）、`.kl`/`.kcm` 解析细节、Java/WMS 策略如何判定 `PASS_TO_USER` | 知道它们属于 mapper 实现、EventHub 或 04 篇边界即可 | 读第 6 章边界说明；后续看 `ims/04_input_dispatcher` |
+
+**先行组织者（读前 30 秒）**：把 InputReader 想成「翻译车间」——EventHub 送来一堆原文（原始码），车间按设备类型分给对应的翻译（mapper）；键盘翻译把扫描码译成 keyCode 并贴好「是否唤醒」便签（policyFlags），触摸翻译把坐标译成触摸事件；译好的稿件先放进收件盘（`QueuedInputListener`），等车间放下锁后再统一送出（`flush`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `InputReader.cpp` 行 103 / 110 / 142：`loopOnce` 的 `getEvents` → `processEventsLocked` → 锁外 `flush()`。
+2. `InputReader.cpp` 行 272-285：`createDeviceLocked` 按 descriptor 复用（272-275/279），再 `addEventHubDevice` 挂 mapper（285）。
+3. `InputDevice.cpp` 行 376-411 与 `KeyboardInputMapper.cpp` 行 353-357：逐事件 `mapper.process`（405-407）、`NotifyKeyArgs` 入队（357）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 mapper、descriptor、policyFlags 这些词，把「原始码怎么变成 App 能懂的事件」讲明白。
+
+**我的 30 秒人话版**：
+> 门卫（EventHub）送来的纸条只写了「几号、什么码、值多少」（原始三元组），机器看不懂。翻译车间（InputReader）先看纸条来自哪种设备，分给对应的翻译：键盘翻译查字典把码翻成「字母 A / 电源键」，还在纸条边上贴便签「这个键要不要点亮屏幕」；触摸翻译把坐标整理成点击事件。车间干活时锁着门，所以先把译好的稿件放进收件盘，下班开门时再一次性送出去（`flush`）。设备插拔的通知也混在纸条里，车间顺手把名单更新。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么翻译完不立刻送出去 | `InputReader.cpp` 行 135-141 注释 + 行 142 `mQueuedListener.flush()`；`InputListener.cpp` 行 345-353 入队 | 车间持锁时下游可能反过来查询状态，持锁回调会死锁，所以先入队、锁外再推 |
+| 同一物理设备的多个节点怎么算一个 | `InputReader.cpp` 行 272-275 按 descriptor 查找、行 279 复用、行 285 `addEventHubDevice` | 多个 event 节点可以挂到同一个逻辑 `InputDevice` 下（Q4） |
+| `SYN_DROPPED` 是什么 | `InputDevice.cpp` 行 400-403 置 `mDropUntilNextSync` 并 `reset`，行 389-391 等下一个 `SYN_REPORT` | 它不是错误事件，而是内核缓冲溢出的恢复信号：丢到下一个同步点再继续 |
+| 「是否交给 App」是谁决定的 | `InputReader.cpp` 里不产生；cpp 行 1291 `handleInterceptActions` 补 `POLICY_FLAG_PASS_TO_USER` | 车间的 policyFlags 只是初级标志，最终放行由 dispatcher 入队前的 Java 策略回调决定 |
+
+**本轮过关标准**：合上文档，能用「多种设备 → 不同翻译 → 收件盘 → 锁外送出」讲清加工链路，并说出「为什么不直接回调 dispatcher」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么不能把一批原始事件整体交给每个 mapper 批量处理？
+   - **答**：注释点明 mapper 可能有必须按接收顺序交错的副作用（如摇杆移动与手柄按键由不同 mapper 处理），所以逐个 `RawEvent` 遍历，对每个事件调用该子设备的所有 mapper。
+   - **源码证据**：`InputDevice.cpp` 行 377-381 注释、行 405-407 `for_each_mapper_in_subdevice` 逐事件调用（Q6）。
+2. **追问**：为什么要按 `deviceId` 把连续真实事件组成 batch？遇到合成事件怎么办？
+   - **答**：把同一设备、同为非合成事件的连续事件一次性交给 mapper，保证一次同步周期内事件的原子性；遇到合成事件或换设备立即截断。
+   - **源码证据**：`InputReader.cpp` 行 149 阈值判断、行 151-157 batch 截断条件、行 161 调用（Q3）。
+3. **追问**：设备增删怎么通知 Java 层？为什么不每次 add/remove 都跨 JNI？
+   - **答**：用 `mGeneration` 做设备列表版本号；设备变化时 bump，`loopOnce` 比较 generation 变化后取设备列表并在锁外通知 policy。
+   - **源码证据**：`InputReader.cpp` 行 52 初始化、行 89 记录旧值、行 124-126 比较、行 132 锁外 `notifyInputDevicesChanged`；JNI cpp 行 718（Q9）。
+4. **追问**：`policyFlags` 到底从哪来？
+   - **答**：初级标志来自 `mapKey` 查键盘布局 `.kl` 文件；键盘 mapper 再追加 `POLICY_FLAG_WAKE` 或 `POLICY_FLAG_DISABLE_KEY_REPEAT`；`PASS_TO_USER` 由 JNI 策略回调补上。
+   - **源码证据**：`KeyboardInputMapper.cpp` 行 277-278 / 279-281；`EventHub.cpp` 行 985 / 995 / 1003；行 346 / 350；cpp 行 1291（Q7）。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「reader 直接把事件给 dispatcher」→ 本基线不成立。中间还有 `UnwantedInteractionBlocker` 与 `InputClassifier`（`InputManager.cpp` 行 64-66；8.1 节）。
+- **反例 2**：「`PASS_TO_USER` 由 mapper 设置」→ 错。它在 dispatcher 入队前由 JNI 策略回调补上（cpp 行 1291；8.1 节）。
+- **反例 3**：「`mGeneration` 是设备 ID」→ 错。它是设备列表版本号（`InputReader.cpp` 行 52；Q9）。
+- **反例 4**：「多点触摸与单点触摸会同时挂」→ 不会，按 classes 选择是 `else if` 互斥（`InputDevice.cpp` 行 206-210；Q5）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `loopOnce` 的持锁算 timeout → `getEvents` → `processEventsLocked` → 锁外 `flush` 四步与行号 → 回看 2.2、Q2、Q8。
+2. 说不出 descriptor 复用与 mapper 由 `classes` 决定的装配逻辑 → 回看 2.4、Q4、Q5。
+3. 把 policyFlags 全归给 `.kl` 文件或全归给 Java 策略，分不清两层 → 回看 2.6、Q7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一「按类型路由 + 规范化 + 缓冲 + 锁外投递」框架迁移到新增设备类型的扩展场景。
+
+**三句话压缩版**：
+1. **是什么**：InputReader 是把 `RawEvent` 经 `InputMapper` 规范化为 `NotifyKeyArgs`/`NotifyMotionArgs` 的加工车间，向下游（本基线是 blocker/classifier/dispatcher）交付。
+2. **怎么走**：`loopOnce` 行 81-143：持锁算 timeout（87-99）→ `getEvents`（103）→ `processEventsLocked`（110，真实/合成分流 149）→ `InputDevice::process`（405-407）→ mapper 产出 `NotifyKeyArgs` 入队（`InputListener.cpp` 行 347）→ 锁外 `flush`（行 142/382）。
+3. **为什么/边界**：batch 保原子性、锁外 flush 防死锁、mapper 按 `classes` 装配；`PASS_TO_USER` 留给策略层，mapper 内部算法与 EventHub 的 fd 管理在边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧画 `EventHub` → 中间画 `InputReader::loopOnce`，按顺序标 `timeout 87-99`、`getEvents 103`、`processEventsLocked 110`、`flush 142`（画在锁框外）→ 在 `processEventsLocked` 处画两条分支：真实事件（149）→ `InputDevice::process 405` → 各 mapper（`KeyboardInputMapper` 277 查 `.kl`、346 追加 WAKE、357 入队）；合成事件（165/168/171）→ `addDeviceLocked` / `removeDeviceLocked` / `handleConfigurationChangedLocked` → 右侧画 `QueuedInputListener`（347）→ `flush 382` → `blocker → classifier → dispatcher`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果要新增一种输入设备类型（例如旋钮），需要改哪几层？
+- 参考思路：同——先让 EventHub 通过 `EVIOCGBIT` 位掩码给出 `classes`（02 篇 2.5），再在 `InputDevice::addEventHubDevice` 的 classes 分支里挂对应 mapper（如已有 `RotaryEncoderInputMapper`，行 165 附近），由 mapper 产出 `NotifyXxxArgs` 走同一条入队/flush 链；不同——具体语义换算在 mapper 内部，不需要改 `loopOnce` 主循环。
+- **参考思路的正确性提示**：新增设备类别以 `InputDevice.cpp` 行 144-231 与 EventHub classes 判定为准，具体行号需按实际分支核对。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 默写 `loopOnce` 与 `processEventsLocked` 的关键行号，并说明哪一步必须在锁外。
+2. 解释 descriptor 复用（行 272-285）与 `SYN_DROPPED` 恢复（行 400-403）各自解决什么问题。
+3. 区分 `.kl` 文件 policyFlags 与 JNI `PASS_TO_USER` 两层来源，各举一行证据。
+
+**回到原文补课路径**：
+- 主循环与分流：回看 2.1-2.3、Q2、Q3、Q8。
+- 设备装配与 mapper：回看 2.4、2.5、Q4、Q5、Q6。
+- 规范化与回执上游：回看 2.6、Q7；下游 dispatcher 见 `ims/04_input_dispatcher`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
 
 ---

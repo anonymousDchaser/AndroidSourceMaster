@@ -654,6 +654,102 @@ adb shell cmd media.camera help   # 部分基线提供
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 四大组件、异步回调、Surface 与窗口的基本概念 | 不看本文能说出「为什么打开相机不能同步等结果」 | 答不出先补 `Handler`/`Looper` 基础；否则直接进入 1.1 三对象 |
+| 最近发展区（借力可学会） | 七步接入主链、`Camera2` 与 `Camera3` 不是并列 API、会话输出不可变、`ImageReader` 取帧纪律、线程归属 | 借助 2.1-2.7 代码锚点，能复述「枚举 → 能力 → 打开 → 建会话 → 请求 → 回调」并指出每步失败表现 | 先看 1.4/2.3/2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `CameraDeviceImpl` 内部 Binder 编解码细节、CameraX 封装、厂商私有 Tag/能力 | 知道它们属于服务端实现、Jetpack 封装与厂商扩展边界即可 | 读第 6 章边界说明；服务端见 03 篇，HAL 见 04 篇 |
+
+**先行组织者（读前 30 秒）**：把 Camera2 想成「点菜吃饭」——`CameraManager` 是前台（查菜单、排号），`CameraDevice` 是包间（定桌、点菜模板），`CameraCaptureSession` 是正在运转的厨房订单流（重复订单 + 插单），`Surface` 是上菜的盘子（预览盘、拍照盘、录像盘），`CaptureCallback` 只是服务员回报「这道菜做好了」。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `CameraManager.java` 行 825 的 `openCamera` 与 `CameraDevice.java` 行 1452 的 `StateCallback.onOpened`：异步打开，回调到才可用。
+2. `CameraDevice.java` 行 243 的 `createCaptureSession`：输出 Surface 集合一次冻结，后续增删只能重建。
+3. `CameraCaptureSession.java` 行 601 的 `setRepeatingRequest` 与行 363 的 `capture`：持续预览与单次拍照分两条路。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Surface、HAL、Buffer 这些词，把「写一个相机 App 要按什么顺序做什么」讲明白。
+
+**我的 30 秒人话版**：
+> 相机 App 就像去照相馆：先看店里有哪些相机（枚举）、问清每台能拍多大（查能力），再取号开一台（异步打开，等叫号）。开门后要把「照片往哪送」的盘子摆好才能开拍——一个盘子看画面，一个盘子存照片。摆好之后，让相机一直按同一个要求拍给预览用，要拍照时单独插一句「用最高画质拍一张」。过程中相机可能被别人抢走或出错，App 要随时准备重来。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么「取号」要等叫号 | `CameraManager.java` 行 825 `openCamera` 只是发起，`onOpened` 在 `CameraDevice.java` 行 1452（2.2 节） | 硬件事先不知道要多久，同步等会卡死界面，所以回调式打开 |
+| 「盘子」为什么不能后加 | `createCaptureSession`（`CameraDevice.java` 行 243）成功后输出集合固定，加的代价是重建会话（2.3 节） | 盘子组合要在开拍前一次定好，改组合就要重新配置整条流 |
+| 一直拍和拍一张差在哪 | `setRepeatingRequest` 行 601 是替换语义，`capture` 行 363 是插队一次（2.5 节） | 预览用「持续指令」，拍照用「单次插单」，两者共用同一条队列 |
+| 为什么存照片会卡、会丢帧 | `ImageReader` 的 `maxImages` 决定可同时持有的帧数，`Image.close()`（`Image.java:392`）不调用会停产出（2.6 节） | 盘子数量有限，不还盘子相机就无法往盘子里放下一张 |
+
+**本轮过关标准**：合上文档，能用「前台 + 包间 + 订单流 + 盘子」讲清七步主链，并说出「预览黑屏先分三段查：没 opened、没 configured、还是 Surface 无效」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`Camera2` 和 `Camera3` 是「新老两版 App API」吗？
+   - **答**：不是。`Camera2` 是 App 进程的 Java 接口，`Camera3` 是 cameraserver 里驱动 HAL3 的设备实现与契约（`Camera3Device`、`ICameraDeviceSession`）；API1 用 `Camera2Client`（`api1/Camera2Client.cpp:48`）、API2 用 `CameraDeviceClient`（`api2/CameraDeviceClient.cpp:71`），最终都汇入 `Camera2ClientBase`（`Camera2ClientBase.cpp:97`）再落到 `Camera3Device`。
+   - **源码证据**：1.5 节四对象对照表；2.5 节 `initializeImpl` 按 `IPCTransport` 分支。
+2. **追问**：会话建立后想加录像输出，直接 `setRepeatingRequest` 里换个 target 行不行？
+   - **答**：不行。未加入 `outputs` 的 Surface 不在会话配置里；`createCaptureSession`（行 243）输出集合固定，必须关闭旧会话重建（Q5），工程上应「一次建好所有可能输出，用 target 切换」。
+   - **源码证据**：2.3 节关键约束；Q5；`CameraDeviceImpl.java` 行 553-561。
+3. **追问**：为什么拍照不能循环调 `capture` 代替 `setRepeatingRequest`？
+   - **答**：`setRepeatingRequest`（行 601）是会话默认请求，HAL 按 vsync 自动复用；循环 `capture`（行 363）会不断插单、队列膨胀、功耗高，并和预览抢队列；拍照时用 `capture` 插队一次，完成后自动回到重复请求（Q3）。
+   - **源码证据**：2.5 节代码段与回调要点。
+4. **追问**：`openCamera` 的回调 Handler 传 `null` 会怎样？
+   - **答**：`CameraDeviceImpl.checkAndWrapHandler`（`CameraDeviceImpl.java:2388`）把 `null` 转成当前线程 Looper；在 UI 线程传 `null`，回调就在 UI 线程，耗时操作会堵住后续回调甚至 ANR。
+   - **源码证据**：2.2 节线程要点；Q6；1.2 节第 1 点。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`setRepeatingRequest` 可以叠加多个重复请求」→ 错。它是替换语义，只有最后一个生效（8.4 节、2.5 节、Q3）。
+- **反例 2**：「`TextureView` 比 `SurfaceView` 性能好」→ 错。`SurfaceView.getHolder()`（`SurfaceView.java:302`）的 Surface 独立合成、零拷贝、延迟最低；`TextureView`（`TextureView.java:898`）多一次 GPU 合成，胜在可变换与动画（2.6 节、Q2）。
+- **反例 3**：「`onOpened` 前可以先建会话，反正设备快好了」→ 错。必然抛 `IllegalStateException`，必须等回调（8.1 节第 1 条）。
+- **反例 4**：「`ImageReader` 设 `maxImages=1` 只是省内存」→ 错。慢消费者未 `close` 前相机不能写下一帧，表现为掉帧/卡顿；预览分析通常设 2-3（2.6 节、Q4）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「打开相机、创建会话」，说不出行 825 / 243 / 601 三个锚点 → 回看 2.2、2.3、2.5。
+2. 把 `Camera2Client` 当成 Camera2 API 的服务端实现 → 回看 1.5 节。
+3. 说不出 `ImageReader` 不 `close` 的后果，或分不清 `acquireLatestImage`（`:506`）与 `acquireNextImage`（`:618`）→ 回看 2.6 节与 Q4。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「异步打开 → 冻结配置 → 持续/单次请求」的框架迁移到录像、推流等场景。
+
+**三句话压缩版**：
+1. **是什么**：Camera2 接入是 `CameraManager`（枚举/打开）、`CameraDevice`（会话/模板）、`CameraCaptureSession`（请求/回调）三对象的七步主链，帧数据走 Surface 不走回调拷贝。
+2. **怎么走**：`getCameraIdList` 行 216 → `getCameraCharacteristics` 行 567 → `openCamera` 行 825 → `onOpened` 行 1452 → 等 Surface 有效 → `createCaptureSession` 行 243 → `createCaptureRequest` 行 1211 → `setRepeatingRequest` 行 601 / `capture` 行 363 → `onCaptureCompleted` 行 1334 与 `onImageAvailable` 行 683。
+3. **为什么/边界**：异步避免 ANR、会话冻结输出是 HAL 配流成本、重复/单次分离省队列、`Image.close()` 是 buffer 归还；`CameraDeviceImpl` 内部编解码与 CameraX 封装属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 横轴七步：枚举 216 → 能力 567 → 打开 825 → onOpened 1452 → 建会话 243 → 请求 1211/601 → 回调 1334；下方挂三条输出：`SurfaceView`（零拷贝）、`TextureView`（GPU 合成）、`ImageReader`（`newInstance` 137 / `acquireLatestImage` 506 / `close` 392）；最左标「API1 `connect` 1589 / API2 `connectDevice` 1675 都汇入 `Camera2ClientBase` 97」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把「预览 + 录像」会话改造为带 YUV 分析的多路输出，如何在不丢帧的前提下调整？
+- 参考思路：一次 `createCaptureSession` 同时挂预览 Surface、编码 Surface、YUV `ImageReader`；`maxImages` 按持有帧数设 2-3；分析线程独立，`onImageAvailable`（`ImageReader.java:683`）里只 `acquireLatestImage` 并尽快 `close`；用请求 `addTarget` 切换输出，避免重建会话。
+- **参考思路的正确性提示**：具体 HAL 是否支持多路并发流需查 `SCALER_STREAM_CONFIGURATION_MAP`，本文只给机制路径。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出七步时间轴并标出行 825 / 1452 / 243 / 601 / 1334。
+2. 解释「预览正常但 `ImageReader` 不再回调」的三个可能原因，并指出各自回看章节。
+3. 给定「页面返回后再次打开报 `ERROR_CAMERA_IN_USE`」，按「会话是否 close → 设备是否 close → 仲裁日志」给出排查顺序。
+
+**回到原文补课路径**：
+- 三对象与七步：回看 1.1、1.4、1.5 节。
+- 打开/会话/请求：回看 2.2-2.5 与 Q1、Q3、Q5。
+- 输出与线程：回看 2.6、2.7 与 Q2、Q4、Q6。
+- 排障与边界：回看 8.1、8.2、Q10；服务端见 03 篇，数据流见 07 篇。
+
+---
+
 > 本文行号均来自基线源码树实测；不同基线可能存在偏移，请以本机源码为准。
 > 反馈与勘误：lzxDchaser@126.com
 

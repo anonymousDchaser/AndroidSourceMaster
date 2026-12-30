@@ -703,6 +703,104 @@ adb shell settings get system KEY_WINDOW_SWITCH_INFO  # 定制埋点，行1817-1
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂 WMS 启动」变成「讲得出」：先用 ZPD 判断缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛同事追问、第 3 轮讲给面试官并迁移到「服务启动」类新场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Android 有 SystemServer 拉起系统服务；知道 WMS 管窗口、SurfaceFlinger 管合成 | 不看本文能说出「系统服务一般在 SystemServer 里启动并被 ServiceManager 注册」 | 答不出先补 `ams/01_launch` 的服务启动阶段 |
+| 最近发展区（借力可学会） | `startOtherServices` 六步调用点、`main` 双重载与 `runWithScissors`、私有构造里的 `installLock` 与共享 `mGlobalLock`、`onInitReady` 的 `initPolicy`/Watchdog | 借助 2.1-2.5 代码锚点，能按行号复述「构造 → 注册 → 回填 AMS → 收尾」并说出线程切换 | 先看 2.1 → 关文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `Android.bp` CPU boost 具体参数、Watchdog 超时阈值、Binder 驱动内部 handle 映射、`mWmsExt` 厂商扩展内部实现 | 知道属于构建/驱动/厂商扩展边界即可，不要求改 | 读第 6 章边界说明；后续看 `wms/16_debugging` 调试手册 |
+
+**先行组织者（读前 30 秒）**：把 WMS 想成一家「后厨」——SystemServer 是店长，先把食材（IMS/DMS/PMS）备齐，再把厨师（WMS）叫进专属灶台间（DisplayThread）关起门造好，挂上招牌（`addService`），再让收银台（AMS）认人（`setWindowManager`），最后开灶前统一培训（`onInitReady` 的 `initPolicy`）。
+
+**本专题 3 个代码锚点（记住这 3 处，启动主链就散不了）**：
+1. `SystemServer.java` 行 1642 的 `WindowManagerService.main(...)` 与行 1644 的 `addService(Context.WINDOW_SERVICE, wm, ...)`：构造与对外可见的先后。
+2. `WindowManagerService.java` 行 1189 的 `DisplayThread.getHandler().runWithScissors(...)`：同步投递到 DisplayThread。
+3. `WindowManagerService.java` 行 1219 的 `mGlobalLock = atm.getGlobalLock()` 与行 1430 的 `initPolicy()`：共锁与收尾。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `Binder`、`LocalServices`、`Watchdog` 这些词，讲清「WMS 怎么被造出来、什么时候算能干活」。
+
+**我的 30 秒人话版**：
+> 开机时有个总管（SystemServer），它按顺序先把管输入、管屏幕、管安装包的几个部门开好。轮到窗口部门（WMS），它把窗口部门的负责人叫进一间固定的办公室（DisplayThread）当场成立，成立完立刻在服务大厅挂号（`addService`），再告诉已经上班的考勤部门（AMS）「窗口负责人是这位」。最后等领导回来，才把具体工作守则（`PhoneWindowManager`）念完（`onInitReady`），并挂到督察（Watchdog）名下。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「为什么非要关进固定办公室」 | `main` 行 1189 `runWithScissors` 把构造投到 DisplayThread（2.2 节） | WMS 状态默认在 DisplayThread 访问，构造也在该线程可避免后续跨线程竞争，且同步等待保证返回即构造完成 |
+| 「先挂号再念工作守则」为什么 | SystemServer 行 1644 `addService` 早于行 1655 `onInitReady`；`mPolicy` 构造里只是赋值（行 1259） | `mPolicy.init` 依赖 AMS 回填（行 1651）和 UiThread 上下文（行 1200），只能放到收尾阶段 |
+| 「一把大锁」是谁的 | `mGlobalLock = atm.getGlobalLock()` 行 1219；ATMS 行 374 创建 | 锁归 ATMS，WMS 与 SystemServer（行 1168）都只是借同一把，用来串行化 Activity/Task 与窗口操作 |
+
+**本轮过关标准**：合上文档，能用「总管 → 固定办公室 → 大厅挂号 → 通知考勤 → 念守则」讲清六步顺序，并说出「为什么 `addService` 在 `onInitReady` 之前」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`main` 为什么有两个重载？直接用十参不行吗？
+   - **答**：六参（行 1169）是生产入口，内部补四个默认工厂（行 1173-1174）；十参（行 1182）带 `@VisibleForTesting`，用于替换工厂 stub native 调用。
+   - **源码证据**：`WindowManagerService.java` 行 1169-1194 与注释行 1177-1180。
+2. **追问**：`runWithScissors` 里为什么要用 `new WindowManagerService[1]`？
+   - **答**：lambda 要求捕获变量 effectively final，局部变量不能在 lambda 里赋值，单元素数组是写回结果的固定技巧（行 1188）。
+   - **源码证据**：第 2.2 节、Q3 追问。
+3. **追问**：构造里为什么依赖顺序不能乱？AMS 和 WMS 互相依赖怎么解？
+   - **答**：`LocalServices.getService` 拿不到返回 null，所以 DMS 行 1237、PMS 行 1273 必须先于 WMS；AMS 先于 WMS，WMS 起来后由 SystemServer 行 1651 `setWindowManager(wm)` 回填。
+   - **源码证据**：行 1251、行 1313-1325 与 2.4 依赖表。
+4. **追问**：`installLock`（行 1218）和 `mGlobalLock` 是一回事吗？
+   - **答**：不是。`installLock(this, INDEX_WINDOW)` 是 `LockGuard` 死锁检测登记，不是业务锁；`mGlobalLock` 才是与 ATMS 共用的业务锁。
+   - **源码证据**：第 2.3 节、Q2 追问。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「WMS 像 AMS 一样走 `SystemService` 生命周期」→ 错。WMS 是静态 `main` 工厂 + 私有构造 + 手动 `addService`，没有 `Lifecycle`/`onBootPhase`（8.1 节）。
+- **反例 2**：「构造完就完全可用」→ 错。`mPolicy.init` 在 `onInitReady` 里切 UiThread 才执行（行 1197、1201），且依赖 AMS 回填（行 1651）。
+- **反例 3**：「`WindowManagerGlobalLock` 是空类所以没用」→ 错。空类提供 `synchronized` 的唯一身份，并为 `Android.bp` 的 CPU boost 提供具名类型（行 4-6、行 8）。
+- **反例 4**：「`addService` 在 `onInitReady` 之后」→ 顺序相反（行 1644 → 1655），中间靠 SystemServer 串行执行避免竞态。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「SystemServer 启动 WMS」，说不出 DisplayThread 与 `runWithScissors`（行 1189）→ 回看 2.2、Q7。
+2. 把 `installLock` 与 `mGlobalLock` 说混，或说出 WMS 自己 new 锁 → 回看 2.3、2.6、Q2、Q6。
+3. 解释不了 `onInitReady` 为何不能并进构造函数 → 回看 2.5、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用三句话 + 一张手绘板书讲清启动链，并能迁移到「其他系统服务怎么起」的问题。
+
+**三句话压缩版**：
+1. **是什么**：WMS 是 `system_server` 里由 `main` 工厂在 DisplayThread 上同步构造、注册为 `WINDOW_SERVICE` 的 Binder 服务，与 ATMS 共用 `WindowManagerGlobalLock`。
+2. **怎么走**：SystemServer 行 1641 过 Sensor 闸门 → 行 1642 `main`（六参补工厂行 1173 → 十参 `runWithScissors` 行 1189 → 构造行 1218-1261）→ 行 1644 注册 → 行 1651 回填 AMS → 行 1655 `onInitReady`（`initPolicy` 行 1430、Watchdog 行 1433）。
+3. **为什么/边界**：在正确线程构造、延后策略初始化、共享全局锁消除跨锁死锁；厂商扩展（行 1222、1437-1445）会改变行号但不改主语义。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画 SystemServer 时间轴：1641（Sensor）→ 1642（main）→ 1644（addService）→ 1651（setWindowManager）→ 1655（onInitReady）。
+- 在 1642 旁向下拉一条线到 DisplayThread 框，写「runWithScissors 1189 → 构造 1190 → installLock 1218 / getGlobalLock 1219 / new RootWindowContainer 1261」。
+- 在 1655 旁再拉一条线到 UiThread，写「initPolicy 1430 → mPolicy.init 1201」。
+- 右侧把 ATMS 画成锁的所有者，连线到 WMS 的 `mGlobalLock`（1219）与 SystemServer（1168）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果让你排查「WMS 启动后窗口服务已注册，但策略相关行为异常」，该从哪几步下手？
+- 参考思路：先确认构造与注册是否完成（`service list | grep window`、`dumpsys window`、日志 `StartWindowManagerService`），再看 `onInitReady` 的 `initPolicy` 是否切到 UiThread 并执行 `mPolicy.init`（行 1197/1201），最后检查 AMS 回填（行 1651）与厂商 `mWmsExt` 分支（行 1437-1445）是否耗时或失败。
+- **参考思路的正确性提示**：具体故障需以实测日志与 dumpsys 为准，本文行号只对应本基线。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，按行号说出从 `PHASE_WAIT_FOR_SENSOR_SERVICE`（行 1641）到 `onInitReady`（行 1655）的六步与三个线程。
+2. 解释 `mGlobalLock` 的创建者与借用者，并区分 `installLock` 的作用。
+3. 给定「WMS 构造卡死」现象，用两次 `runWithScissors`、DisplayThread/UiThread 与 Watchdog（行 1433）给出排查顺序。
+
+**回到原文补课路径**：
+- 调用点与六步：回看 2.1、第 3 章 3.1。
+- 工厂/构造/依赖：回看 2.2-2.4、第 4 章 Q1/Q3/Q4。
+- 收尾与全局锁：回看 2.5-2.6、Q2/Q5/Q6。
+- 边界与调试：回看第 6、8 章；衔接 `wms/02_window_add`、`wms/04_display_content`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

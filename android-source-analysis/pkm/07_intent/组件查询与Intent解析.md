@@ -473,6 +473,104 @@ adb shell dumpsys package <包名> | grep -A30 "Activity Resolver Table"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「看懂 Intent 解析源码」变成「能讲清 `startActivity` 之前 PKMS 怎么回答谁能处理这个 Intent」：先判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Activity/Service 通过 Intent 启动、隐式 Intent 会弹选择框、`queryIntentActivities` 是公开 API | 不看本文能说出「显式 Intent 指定类名，隐式 Intent 只给 action/data」 | 答不出先补 Android 四大组件与 Intent 基础 |
+| 最近发展区（借力可学会） | `ComputerEngine` 快照、显式/隐式分流、`IntentResolver` 多级索引与匹配、`AppsFilter` 包可见性、priority 排序、`MATCH_*` flags 语义 | 借助 2.1-2.6 的代码锚点，能复述「快照 → 分流 → 匹配 → 过滤 → 排序 → 返回 ResolveInfo」主链 | 先看 2.1/2.2/2.3 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | AMS 拿到 `ResolveInfo` 后如何启动进程/组件、`ResolverActivity` 多候选 UI、App Links 域名验证流程 | 知道它们属 AMS/UI/`DomainVerificationManagerInternal` 边界即可 | 读第 6 章；AMS 见 `../ams/01_launch` |
+
+**先行组织者（读前 30 秒）**：把 Intent 解析想成「查通讯录找谁能接单」：`ComputerEngine` 是某一刻的通讯录快照（不用锁着大厅也能翻）；如果客户直接报了公司名（显式 `ComponentName`），直接查这家公司（`getActivityInfo` 行 541）；如果只说要办什么业务（隐式 Intent），就按业务分类、标签、地址（action/category/scheme/type）去索引柜里抽候选名单（`IntentResolver`），逐条核对条件（`buildResolveList`），再把名单按「谁跟你熟、谁权限大」过滤掉看不见的公司（`AppsFilter`），最后按重要性（priority）排好序。
+
+**本专题 3 个代码锚点（记住这 3 处，查询主链就散不了）**：
+1. `ComputerEngine.java` 行 182 的类声明与行 513 的 `queryIntentActivitiesInternal`（行 518 校验用户存在、行 520 跨用户权限）。
+2. `IntentResolver.java` 行 428 的 `queryIntentFromList`：行 440 `buildResolveList`、行 443 `filterResults`，行 453 的 `queryIntent` 选择索引。
+3. `AppsFilterBase.java` 行 313 的 `shouldFilterApplication`：系统/同 App 不滤（行 320-323）、SDK sandbox 规则（行 328-329）、缓存快路径（行 331-335）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `IntentResolver`、`ResolveInfo`、`AppsFilter` 这些词，把「点开一个链接时系统怎么决定由哪个 App 打开」讲明白。
+
+**我的 30 秒人话版**：
+> 当某个 App 想启动一个界面时，它交来的可能是一条「我想打开网页」的请求，也可能直接点名「我要打开某某 App 的某某页面」。系统管 App 的那个服务有一份某一刻的通讯录快照，先去通讯录里找：点名了就直接找那家；没点名就按请求里的分类、类型、地址去索引里抽候选，再逐条核对条件，然后筛掉「这个调用方根本没资格看见的应用」，最后按优先级排好，把可选的名单交回去。拿到名单的组件管理服务再决定真正怎么启动。要注意，能查到不等于能启动，能不能启动还要看对外暴露和权限。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「为什么查得快」 | `ComputerEngine.java` 行 182 是只读快照；`IntentResolver.java` 行 428 `queryIntentFromList`，行 453 `queryIntent` 先选 action/type/scheme 索引 | 查询不加 PKMS 主锁；索引把候选从几万缩到几十/几百，`buildResolveList` 只对候选做完整匹配 |
+| 「点名和没点名怎么分流」 | `ComputerEngine.java` 行 541 `getActivityInfo(comp, flags, userId)`；隐式才走 `IntentResolver`（2.2 节） | 显式直接查组件，但不跳过 exported、权限、包可见性检查 |
+| 「为什么查到的结果被砍掉」 | `AppsFilterBase.shouldFilterApplication` 行 313：系统/同 App 不滤（行 320-323），其余按 `<queries>`/`visibleTo`/白名单，缓存快路径行 331-335 | Android 11+ 包可见性过滤发生在「匹配之后、返回之前」，看不见的包不会出现在结果里 |
+| 「返回哪些、谁排第一」 | `PackageManager.java` 行 735 `MATCH_ALL`、行 737 `MATCH_DEFAULT_ONLY`、行 740-742 `MATCH_DIRECT_BOOT_*`；`IntentFilter.java` 行 540 `getPriority` | `MATCH_DEFAULT_ONLY` 只返回带 `CATEGORY_DEFAULT` 的组件，`startActivity` 默认用它；priority 只在多匹配时生效 |
+| 「怎么调试查不到」 | 第 3 章评述：先看匹配，再看可见性；8.2 节命令 `dumpsys package queries`、`Activity Resolver Table` | 先确认 `IntentResolver` 是否匹配到，再确认 `AppsFilter` 是否过滤掉 |
+
+**本轮过关标准**：合上文档，能用「通讯录快照 + 点名直查 + 索引抽候选 + 可见性过滤 + 优先级排序」讲清主链，并说出「查到 `ResolveInfo` 不等于能启动」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住至少 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么把包可见性过滤放在匹配之后，而不是在索引里直接排除不可见的包？
+   - **答**：索引是全局的，可见性依赖调用者 UID/包关系，不能提前固化到索引；先匹配再过滤可以用缓存复用匹配结果，`AppsFilter` 有 `mCacheReady` 快路径（行 331）；安装/卸载会使缓存失效，避免脏读（Q7）。
+   - **源码证据**：2.5 节行 313-340、Q7、第 3 章评述。
+2. **追问**：显式 Intent 指定了组件，还需要检查吗？
+   - **答**：需要。`ComputerEngine` 行 541 用 `getActivityInfo` 查组件后仍做 instant app、可见性、权限、exported 检查；显式启动未导出组件会抛 `SecurityException`（2.2 节、Q2）。「指定组件」不绕过安全校验。
+   - **源码证据**：2.1、2.2 节、Q2、8.1 节第 4 条。
+3. **追问**：`priority` 高就能抢到启动吗？`queryIntentActivities` 和 `resolveActivity` 有什么区别？
+   - **答**：不能。priority 只影响隐式多匹配时的排序（`IntentFilter.getPriority` 行 540、`sortResults` 按 priority 降序，显式不走 priority），不能突破可见性与权限（2.4 节、Q4、8.1 节第 3 条）。`queryIntentActivities` 返回全部匹配列表，`resolveActivity` 返回最佳匹配（通常第一条），都经过 `ComputerEngine` 与 `AppsFilter`，多匹配时可能需要 `ResolverActivity`（Q8）。
+   - **源码证据**：2.4 节、Q4、Q8、8.4 节陷阱。
+4. **追问**：刚安装的包为什么马上查不到？组件被禁用后还能查到吗？
+   - **答**：`ComputerEngine` 是只读快照，查询不加主锁，同一次查询看到一致的包集合；安装完成后生成新快照，刚安装的包可能等新快照才能被查到（Q10）。禁用组件默认不参与匹配，`PackageUserState` 的 enabled/disabled 影响 `getActivityInfo` 与索引结果，`MATCH_DISABLED_COMPONENTS` 等 flags 可包含禁用组件用于设置页展示（Q9）。
+   - **源码证据**：2.1、2.6 节、Q9、Q10。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「查到 `ResolveInfo` 就一定能启动」→ 错。exported、权限、AppOps 仍可能拒绝（8.1 节第 1 条、第 6 章）。
+- **反例 2**：「Android 11 后查不到就是组件没注册」→ 多数是 `AppsFilter` 包可见性（8.1 节第 2 条、2.5 节）。
+- **反例 3**：「priority 高就能越权启动」→ 错。priority 只影响排序（8.1 节第 3 条、Q4）。
+- **反例 4**：「显式 Intent 免检」→ 错。显式同样检查 exported/权限（8.1 节第 4 条、2.2 节）。
+- **反例 5**：「隐式 Intent 一定弹选择框」→ 只有一个匹配时直接启动（8.4 节陷阱）。
+- **反例 6**：「看不见的包一定不能启动」→ 错。`queries` 只影响查询，显式启动仍可能成功，取决于 exported/权限（2.5 节易错点、Q5 加分项）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `ComputerEngine` 行 182 快照为什么能不加主锁，或行 513 入口的校验顺序 → 回看 2.1、Q10。
+2. 把 `IntentResolver` 行 428/440/453 的 `queryIntentFromList`、`buildResolveList`、`queryIntent` 职责说乱 → 回看 2.3、Q3。
+3. 说不清 `AppsFilterBase` 行 313 的过滤时机（匹配之后、返回之前）与缓存 → 回看 2.5、Q5、Q7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 Intent 解析，并能把「快照读 + 多级索引 + 结果后过滤 + flags 语义」迁移到其他查询/路由场景。
+
+**三句话压缩版**：
+1. **是什么**：Intent 解析是 PKMS 快照 `ComputerEngine`（行 182）回答「这个 Intent 谁能接」的过程：显式查组件（行 541），隐式走 `IntentResolver` 多级索引（行 453），结果经 `AppsFilter` 可见性过滤（行 313）后按 priority 排序返回 `ResolveInfo`。
+2. **怎么走**：`queryIntentActivitiesInternal` 行 513（行 518 用户存在、行 520 跨用户校验）→ 显式 `getActivityInfo` 行 541 / 隐式 `queryIntent` 行 453 → `queryIntentFromList` 行 428 → `buildResolveList` 行 440 → `filterResults` 行 443 → `AppsFilter.shouldFilterApplication` 行 313 → 排序返回；Service 查询入口为 `queryIntentServicesInternal` 行 641。
+3. **为什么/边界**：读写分离（快照无主锁）+ 索引提速 + 后过滤支持调用者相关可见性；flags（`MATCH_DEFAULT_ONLY` 行 737 等）解耦匹配与使用场景；AMS 如何启动、`ResolverActivity` UI、App Links 验证属边界之外（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧画 `AMS/App` → `ComputerEngine 182`（标 `queryIntentActivitiesInternal 513`、`queryIntentServicesInternal 641`）；中间菱形分流：上「显式 → getActivityInfo 541」，下「隐式 → IntentResolver 453 → queryIntentFromList 428 → buildResolveList 440 → filterResults 443」；汇合到 `AppsFilter 313`（标 320 系统/同 App、331 缓存）→ `sortResults`（priority 540）→ `ResolveInfo 列表`；底部列 flags：`735 ALL / 737 DEFAULT_ONLY / 740-742 DIRECT_BOOT`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果产品新增一种自定义 Intent 匹配维度（例如按自定义 data 字段路由），应该改哪几层，会不会影响可见性与性能？
+- 参考思路：匹配维度属于 `IntentResolver` 的索引与 `buildResolveList` 完整匹配层（行 440/453），新增索引键要同步增量维护；可见性仍应留在 `AppsFilterBase.shouldFilterApplication`（行 313）之后做，不要固化进索引；flags 语义在 `PackageManager` 的 `MATCH_*` 定义层扩展，避免改变 `startActivity` 默认的 `MATCH_DEFAULT_ONLY` 行为。
+- **参考思路的正确性提示**：自定义 data 字段匹配涉及 `IntentFilter` 匹配细节，本文只给出索引/过滤/排序分层，具体匹配实现需核实 `IntentResolver` 与 `IntentFilter` 源码。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，默写查询主链与至少 8 个行号锚点（行 182、513、541、428、440、453、313、737）。
+2. 解释 `AppsFilter` 为什么在匹配后过滤、优先使用缓存，以及它和 `<queries>` 的关系。
+3. 给定「App 调用 `queryIntentActivities` 返回空，但用 `am start -n` 显式能启动」，用「显式/隐式分流 + 可见性过滤 + exported/权限」三要素给出排查顺序。
+
+**回到原文补课路径**：
+- 快照与入口：回看 2.1、Q10。
+- 索引与排序：回看 2.2-2.4、Q2、Q3、Q4。
+- 可见性与 flags：回看 2.5、2.6、Q5-Q9；关联专题见第 7 章与 8.5 节。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

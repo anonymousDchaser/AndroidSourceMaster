@@ -504,6 +504,101 @@ adb logcat -s PackageManager PackageManagerService PackageInstaller
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂 PKMS 怎么启动」变成「讲得出 PKMS 为什么这么启动」：先判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程与服务、Binder、`system_server` 是系统服务宿主 | 不看本文能说出 App 调 `PackageManager` 最终要走跨进程调用 | 答不出先补 Android 基础里的 Binder 与服务注册 |
+| 最近发展区（借力可学会） | `main` 组合根、两把锁与锁序、`Injector` 注入、三套对外接口、`systemReady` 栅栏、`Computer` 快照 | 借助 2.1-2.6 的代码锚点，能复述 `main → new PackageManagerService → 扫描 → addService → systemReady` 主链 | 先看 2.1/2.2 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `installd` 内部协议、`PermissionManagerService` 权限模型细节、dexopt 编排、厂商 `PmsExt` | 知道它们属于 `06_permission`、`10_dexopt` 或厂商边界即可 | 读第 6 章边界说明，后续看对应专题 |
+
+**先行组织者（读前 30 秒）**：把 PKMS 想成一家「包户籍大厅」：`main` 是开门前的装修队，先把办事员（`Installer`、`Settings`、`PermissionManagerService`）请进来并装上两把锁（`mInstallLock` 管搬重物、`mLock` 管户口本）；开门（`addService`）之前先把所有户籍（扫描）录完；`systemReady` 才是正式挂牌营业。
+
+**本专题 3 个代码锚点（记住这 3 处，启动主链就散不了）**：
+1. `PackageManagerService.main` 行 1447：只装配 Injector、建两把锁与后台线程，行 1529 才 `new PackageManagerService`。
+2. 构造函数行 1758 的 `LockGuard.installLock(mLock, LockGuard.INDEX_PACKAGES)`：固定 `mInstallLock → mLock` 锁序。
+3. `systemReady` 行 4075 与行 4087 的 `mSystemReady = true`：服务从「引导期」进入「可用期」的栅栏。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `Injector`、`Binder`、`Computer` 这些词，把「PKMS 开机是怎么准备好的」讲明白。
+
+**我的 30 秒人话版**：
+> 手机开机时，系统里有个专门管「装了哪些 App、每个 App 有哪些组件」的大厅。开门之前，它先把记账本翻出来（读 `packages.xml`），再把手机里所有 App 登记一遍（扫描），并记下每个 App 的「户口本」（`PackageSetting`）。登记完才把窗口挂出来（`addService` 注册 `package`），等系统其他部门都起来了，再挂「正式营业」的牌子（`systemReady`）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「大厅的办事员是谁请来的」 | `main` 行 1447-1531 创建 `PackageManagerServiceInjector`，把 `Installer`、`Settings`、`PermissionManagerService` 以 lambda 注入 | 不是硬编码 new，而是组合根统一装配，单测可替换 |
+| 「两把锁各管什么」 | 构造函数行 1755-1758：`mLock = injector.getLock()`、`mInstallLock = injector.getInstallLock()`，`LockGuard.installLock` 登记锁序 | `mInstallLock` 串行化安装/扫描等慢 I/O，`mLock` 保护包状态与索引，顺序不能反 |
+| 「窗口有哪些」 | 行 1572 注册 `IPackageManager`（服务名 `package`）、行 1574 注册 `PackageManagerNative`，`PackageManagerInternal` 见行 6135 | App 走 Binder 接口，系统服务走同进程内部接口，权限模型不同 |
+| 「为什么查包不用一直锁着」 | `ComputerEngine.java` 行 182 实现快照视图，`getPackageInfo`/`queryIntentActivities` 走快照 | 读看到某一刻的稳定视图，不被安装卸载的写锁拖死 |
+
+**本轮过关标准**：合上文档，能用「大厅 + 记账本 + 两把锁 + 挂牌营业」讲清 `main → 构造 → 扫描 → addService → systemReady` 的顺序，并说出「为什么 `systemReady` 之前查询可能看不到全部包」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：既然 `main` 行 1447 已经建了服务，为什么真正耗时的扫描在构造函数里？
+   - **答**：`main` 是组合根，只负责装配依赖、建锁与后台 `HandlerThread`（行 1458），`new PackageManagerService`（行 1529）才在构造里读 Settings、调用 `InitAppsHelper` 扫描系统与数据目录；`main` 里再 `addService` 注册。
+   - **源码证据**：2.1 节行 1447-1531、2.2 节行 1740-1762、第 3 章时序图的 `readLPw` 与 `initSystemApps`/`initNonSystemApps`。
+2. **追问**：为什么必须是 `mInstallLock → mLock`，反过来会怎样？
+   - **答**：安装慢操作先持 `mInstallLock`，最后在提交包状态的短临界区里再拿 `mLock`；若反序，查询线程持 `mLock` 等 `mInstallLock`、安装线程持 `mInstallLock` 等 `mLock` 就会死锁。`LockGuard.installLock(mLock, LockGuard.INDEX_PACKAGES)`（行 1758）把 `mLock` 登记为固定序位，运行期可检测锁序反转。
+   - **源码证据**：2.2 节、Q3。
+3. **追问**：AMS 为什么用 `PackageManagerInternal` 而不是 `IPackageManager`？
+   - **答**：两者同进程，内部接口不经 Binder、权限模型简单，能直接拿快照与批量操作；`IPackageManager` 面向 App 与跨进程客户端，带包可见性与权限校验。内部接口实现见行 6135 的 `PackageManagerInternalImpl`。
+   - **源码证据**：2.5 节、Q6、行 6135。
+4. **追问**：`systemReady` 之前 PKMS 已经能查包了吗？
+   - **答**：能收到部分调用但处于「引导期」，`systemReady` 行 4075 先校验调用者是 system/root（行 4076），再释放 `mReleaseOnSystemReady` 的 F2FS 压缩块（行 4083），行 4087 置 `mSystemReady = true` 后才允许完整查询与权限联动。
+   - **源码证据**：2.4 节、Q5。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「PKMS 只有一把锁」→ 错。`mInstallLock` 与 `mLock` 分工明确，锁序固定（8.1 节、2.2 节）。
+- **反例 2**：「PKMS 会启动 App 进程」→ 错。进程启动是 AMS + Zygote 的事，PKMS 只提供包与组件信息（Q9、8.1 节）。
+- **反例 3**：「`packages.xml` 是数据库，坏了就丢状态」→ 错。它是 XML，写入走备份 + fsync 的原子流程（Q7），损坏时可从 `packages-backup.xml` 恢复（Q10）。
+- **反例 4**：「读包信息一定要加锁」→ 现代实现优先用 `Computer` 快照（8.4 节陷阱）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `main`（行 1447）与构造函数（行 1740）各干了什么 → 回看 2.1、2.2。
+2. 把 `mInstallLock` 与 `mLock` 的职责说反，或说不出锁序 → 回看 2.2、Q3。
+3. 说不出 `systemReady` 前后差异与 `Computer` 快照的意义 → 回看 2.4、2.6、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 PKMS 架构与启动，并能把「组合根 + 分阶段 + 快照读」的框架迁移到其他系统服务。
+
+**三句话压缩版**：
+1. **是什么**：PKMS 是 Android 包世界的事实源，负责包生命周期、清单解析、组件索引、权限声明、签名与用户态，面向 App 提供 `IPackageManager`（行 1572），面向系统服务提供 `PackageManagerInternal`（行 6135）。
+2. **怎么走**：`main` 行 1447 装配 `PackageManagerServiceInjector` → `new PackageManagerService` 行 1740 读 Settings、扫描系统与数据目录 → `addService("package", ...)` 行 1572 → `systemReady` 行 4075 置 `mSystemReady`。
+3. **为什么/边界**：两把锁（`mInstallLock` 先、`mLock` 后，行 1758 登记）隔离慢 I/O 与状态写；`Computer` 快照让读路径不被写锁阻塞；`installd` 协议、权限模型细节、dexopt 编排属边界之外（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧画 `SystemServer` → 箭头到 `main 1447` → 分叉到两个框：`Injector`（Installer/Settings/Permission/UserManager）与两把锁 → 合并到 `new PKMS 1740` → 向下 `readLPw` + `initSystemApps`/`initNonSystemApps` → 右侧 `addService 1572` → 底部 `systemReady 4075 → mSystemReady = true 4087`；旁边标注 `ComputerEngine 182` 为读快照。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果让你给一个「包可见性过滤」新需求，说明它该接在 PKMS 启动与查询链路的哪一层？
+- 参考思路：写状态/持久化归 `Settings` 与 `mLock` 保护；读路径过滤属于 `Computer` 快照的查询语义（`ComputerEngine` 与 `AppsFilterImpl` 的注入点见 2.1 节表）；对外暴露要走 `IPackageManager` 边界，内部服务走 `PackageManagerInternal`，不要在 `main` 装配阶段写业务逻辑。
+- **参考思路的正确性提示**：`AppsFilterImpl` 的注入位置与过滤细节本文只在 2.1 节表格点出（`:1477-1478`），具体过滤实现需回到对应专题核实。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，按顺序说出 `main`、`PackageManagerService` 构造、扫描、`addService`、`systemReady` 各自的行号与职责。
+2. 解释为什么锁序必须是 `mInstallLock → mLock`，并说明 `LockGuard.installLock`（行 1758）的作用。
+3. 给定「开机后桌面查询包偶发查不到」，用「扫描是否完成 + `systemReady` 栅栏 + 读快照」三要素给出排查顺序。
+
+**回到原文补课路径**：
+- 主链与装配：回看第 2 章 2.1-2.3。
+- 锁与并发：回看 2.2、2.6 与 Q3、Q6。
+- 启动阶段与边界：回看 2.4、第 6 章、8.3-8.5；关联专题见第 7 章与 8.5 节。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

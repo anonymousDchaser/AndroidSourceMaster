@@ -454,6 +454,103 @@ adb logcat -s Camera3Stream Camera3BufferManager Camera3OutputStream
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把字段再列一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮接住同事追问、第 3 轮压缩成面试答复并迁移到泄漏 / 超时排查。每轮卡壳都回填到本专题的源码锚点。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 gralloc buffer、Binder 跨进程传 fd 成本高、BufferQueue 生产者 / 消费者基本概念 | 不看本文能说出「为什么每帧传 handle 很贵」 | 答不出先补 `07_dataflow` 与 1.1 |
+| 最近发展区（借力可学会） | `StreamBuffer` 的 `bufferId` / `handle` 空值契约、`BufferCache` 删除映射、`Camera3BufferManager` 共享池 / 多分辨率、普通流 vs 共享流两条归还路径、超时 / 泄漏 / 重复归还排查 | 借助 2.1 契约表与 2.3/2.4 的代码锚点，能复述一次借还并解释何时走 manager | 先看 1.4 总图 → 合上文档口述「首次带 handle、后续只报 id、结果为空」→ 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | gralloc 驱动分配与映射内部实现、厂商 HAL import 的具体接口、AIDL 版字段差异 | 知道属于平台与厂商域即可，不要求能改 | 读第 6 章边界说明；以厂商 gralloc 接口为准 |
+
+**先行组织者（读前 30 秒）**：相机出帧要往一块硬件内存（gralloc buffer）里写。早期每帧都把这块内存的「钥匙」（handle）跨进程递过去，很贵；后来改成第一次递钥匙并编个门牌号（`bufferId`），之后只报门牌号，HAL 自己记「门牌号 → 钥匙」的账本。共享流 / 多分辨率流再多一个「仓库管理员」`Camera3BufferManager`，按 `maxBuffers` 记账借出与归还，决定这块内存能否跨流复用；普通流仍直接走 BufferQueue，管理员只服务需要跨流协调的场景。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `StreamBuffer` 契约：`types.hal:428-465`，`streamId` 434、`bufferId` 448、`buffer` 465；首次请求带 handle / 后续为空（441-446），结果 handle 为空（460-463）；`BufferCache` `types.hal:978-998`（992/997）。
+2. `Camera3BufferManager.cpp` 32/38/245/342（构造、`registerStream`、`getBufferForStream`、`onBufferReleased`）+ `Camera3OutputStream.cpp` 814-831/852-854/943（注册、借、超时）。
+3. 归还两条路：`Camera3OutputStream::getBufferLocked` 259/267/276、`queueBufferToConsumer` 341/344、`returnBufferCheckedLocked` 439、共享流分支 491；超时 `Camera3Stream.cpp:682`，重复归还检查 703，dump 454。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、gralloc、handle 这些词，把「为什么有两种传 buffer 的方式」讲明白。
+
+**我的 30 秒人话版**：
+> 相机出的每一帧都要写进一块硬件内存。早期做法是每帧都把这块内存的「钥匙」跨进程递过去，太贵；后来改成第一次递钥匙并给个门牌号（`bufferId`），以后只报门牌号，相机芯片那边自己查账本。共享流和多分辨率流还会多一个「仓库管理员」，按上限登记借出和归还，决定这块内存能不能给别的流再用；普通流则直接还给消费者。排障时就盯三件事：归还了吗、账本清了吗、上限够不够。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么后续请求 buffer 必须为空 | `types.hal:441-446/448/465`：首次带 handle 建 id→handle 映射，后续只给 `bufferId`；结果方向 handle 也为空（460-463） | 减少 Binder 且 HAL 缓存映射 |
+| 管理员和 BufferQueue 什么关系 | `Camera3BufferManager.cpp:32/38/245/342` 只服务共享 / 多分辨率；普通流 `Camera3OutputStream.cpp:259/344` 直走 BufferQueue | 不是替代关系 |
+| 为什么删映射、漏了会怎样 | `BufferCache`（`types.hal:988/997`）通过 `cachesToRemove` 通知，HAL 不删会 map 增长、fd 泄漏（2.2、2.5） | `close` 还要清空整张 map |
+
+**本轮过关标准**：合上文档，能说清「首次带 handle、后续只报 id、结果为空」三句话，并讲出普通流与共享流两条归还路径的差别。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：接住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`Camera3BufferManager` 和 `BufferQueue` 是什么关系？
+   - **答**：BufferQueue 是 App / SurfaceFlinger 侧通用生产者-消费者队列；`Camera3BufferManager` 是 CameraService 内部为共享流 / 多分辨率流做的 buffer 协调器（`Camera3BufferManager.cpp:32`，注册 38、借 245、还 342），只决定空闲 buffer 账本；普通流 `getBufferLocked`（`Camera3OutputStream.cpp:259`）→ `queueBufferToConsumer`（341/344）直接走 BufferQueue。
+   - **源码证据**：1.1/1.4 节、2.3/2.4 节、Q2。
+2. **追问**：`cachesToRemove` 不处理会怎样、怎么查 fd 泄漏？
+   - **答**：`BufferCache`（`types.hal:988`，`bufferId` 997）通知 HAL 删除 id→handle 映射；不处理会让 HAL 侧 map 持续增长、fd 泄漏，反复开关相机后耗尽；排查看 `/proc/<pid>/fd`、`dumpsys media.camera`、`Camera3BufferManager` dump（`:454`），HAL `close` 还要清空 map。
+   - **源码证据**：2.2、2.5、2.6 节、Q4/Q10。
+3. **追问**：buffer 超时后框架怎么处理、该先查什么？
+   - **答**：`Camera3Stream::getBuffer` 超时打日志（`Camera3Stream.cpp:682`），`Camera3OutputStream` 在 `:943` 把 `TIMED_OUT` 转成请求失败；先查消费者是否 release、HAL 是否归还（错误分支没调 `processCaptureResult` 也会耗尽），最后才考虑 `HalStream.maxBuffers`（`types.hal:382`）。
+   - **源码证据**：2.3、2.6、2.8、2.9 节、Q3/Q6。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`bufferId` 就是 fd / 指针」→ 错。它是逻辑 id，fd 在 handle 里（8.4）。
+- **反例 2**：「所有流都走 BufferManager」→ 错。只有共享 / 多分辨率流，由 `mUseBufferManager` 控制（2.4、8.1）。
+- **反例 3**：「超时就调大 maxBuffers」→ 错。先查归还与泄漏；调大增加内存和端到端延迟（2.7、2.8）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 handle 空值规则说反 → 回看 2.1、Q1、Q7。
+2. 把 `Camera3BufferManager` 当成 BufferQueue → 回看 1.1/1.4、2.3/2.4、Q2。
+3. 只会说「超时调大 maxBuffers」 → 回看 2.6-2.9、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能迁移到泄漏 / 超时现场排查。
+
+**三句话压缩版**：
+1. **是什么**：HAL Buffer 管理是框架与 HAL 之间传递 gralloc buffer 的两种模式——普通流逐帧传 handle，共享 / 多分辨率流用稳定 `bufferId` 映射 + `Camera3BufferManager` 跨流记账。
+2. **怎么走**：`configureStreams` 回填 `HalStream.maxBuffers`（`types.hal:382`）→ 首次 `StreamBuffer` 带 `bufferId` + handle（`types.hal:448/465`）→ 后续只带 id（441-446）→ HAL 归还 `processCaptureResult` → 普通流 `queueBufferToConsumer`（`Camera3OutputStream.cpp:341/344`）/ 共享流 `onBufferReleased`（`Camera3BufferManager.cpp:342`）→ 不再复用的 id 走 `BufferCache`（`types.hal:988`）。
+3. **为什么/边界**：减少 Binder、让 HAL 缓存映射、支持共享流与多分辨率；契约是「首次带 handle、后续为空、结果为空」；gralloc 驱动与厂商 import 细节属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边 App / BufferQueue，中间 `Camera3OutputStream`，右边 HAL，上方画 `Camera3BufferManager`（38/245/342）。
+- 箭头：配置 → `HalStream.maxBuffers`（382）；请求 `StreamBuffer`（首次 handle + id，后续只 id）；结果回 `processCaptureResult`；普通流 → `queueBufferToConsumer` 341/344，共享流 → `onBufferReleased` 342；右上角补 `BufferCache`（988/997）。
+- 底部写契约三句 + 超时 `Camera3Stream.cpp:682` / `:943`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现场出现「预览 20 分钟后周期性卡顿，日志有 buffer timeout」，怎么按本框架迁移成排查剧本？
+- 参考思路：同——仍按「先查归还、再查容量」；不同——按 2.8 顺序：先看消费者（`dumpsys SurfaceFlinger --latency`）、再看 HAL 是否每帧 `processCaptureResult` 交回 buffer、再看 release fence 是否 signal、再看 `max_buffers`、最后看 manager 的 `handoutBufferCountMap`（dump 454）；如果走了 manager 再看 `streamSetId` / `isMultiRes`。
+- **参考思路的正确性提示**：根因示例与 dumpsys 字段读法见 2.8、2.9，现场先确认相机侧事实再下结论。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 写出 `StreamBuffer` 三种场景（首次请求 / 后续 / 结果）的 `bufferId` 与 handle 取值规则。
+2. 画出普通流与共享流两条归还路径，标出 341、342、439、491。
+3. 给定 fd 数量持续增长，按 `cachesToRemove`、`close` 清 map、`/proc/<pid>/fd`、manager dump 给出排查顺序。
+
+**回到原文补课路径**：
+- 两种模式：回看 1.1、1.4。
+- 契约：回看 2.1、2.2。
+- manager 借还：回看 2.3。
+- 归还路径：回看 2.4。
+- HAL import：回看 2.5。
+- 排障：回看 2.6。
+- 容量估算：回看 2.7。
+- 复盘与字段读法：回看 2.8、2.9、第 8 章易错点。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

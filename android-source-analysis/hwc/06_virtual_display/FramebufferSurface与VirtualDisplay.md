@@ -601,6 +601,98 @@ adb shell logcat -d | grep -iE "error latching next FramebufferSurface buffer|er
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把物理屏与虚拟屏的缓冲适配从「记住类名」练成「讲得出数据流」：先用 ZPD 定位对 DisplaySurface、三种配置与 sink/scratch 的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道画面要交给屏幕或录屏消费者，知道 BufferQueue 是生产消费模型 | 能说出「生产端画完、消费端拿走」的基本关系 | 答不出回看 1.1 与 `sf/04_buffer_queue` |
+| 最近发展区（借力可学会） | `FramebufferSurface` 双继承与 `nextBuffer` 闭环、`VirtualDisplaySurface` 的 Gpu/Hwc/Mixed 三配置、`Source` 的 sink/scratch mux、`RenderSurface` 的 uses 映射、`setClientTarget` 与 `setOutputBuffer` 分工 | 借助 2.1-2.6 的代码锚点，能复述「uses 标志 → CompositionType → prepareFrame → dequeue/queue → advanceFrame → onFrameCommitted」 | 先看 2.2/2.3/2.4 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | HAL 内部如何把 output buffer 写外部 sink、GLES 驱动如何消费 ExternalTexture、Java 侧 VirtualDisplay 调用链 | 知道属于 HAL/RenderEngine/Java 边界即可 | 读第 6 章边界说明，不猜测内部实现 |
+
+**先行组织者（读前 30 秒）**：把屏与虚拟屏想成「两条出水口」——物理屏只有一条管子：GPU 画好的大图（client target）直接接给硬件显示；虚拟屏有两条管子：一条是 GPU 画好的大图（FB target），一条是硬件要写出去的外部画面（output buffer，终点是投屏或录屏的接收者）。虚拟屏还要根据这帧由谁画来选中介：全硬件画、全 GPU 画、还是混合画；混合画时为了不让硬件一边读又一边写同一块画布，就多准备一块「草稿布」。
+
+**本专题 3 个代码锚点（记住这 3 处，缓冲乱流就散不了）**：
+1. `FramebufferSurface.cpp:132-172` 的 `nextBuffer`：`行 138` acquire、`行 168` `setClientTarget`。
+2. `RenderSurface.cpp:134-151` 的 `prepareFrame`：`行 138-145` 把 `usesClientComposition` 与 `usesDeviceComposition` 映射为 Gpu/Hwc/Mixed。
+3. `VirtualDisplaySurface.cpp:459-535` 的 `dequeueBuffer`：`行 487` 选源，`VirtualDisplaySurface.cpp:799-800` 规定 MIXED 走 `SOURCE_SCRATCH`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 BufferQueue、client target、sink 这些词，讲清「物理屏和虚拟屏怎么把画好的画面送出去」。
+
+**我的 30 秒人话版**：
+> 物理屏很简单：GPU 画好一张大图，SF 的物理屏适配器从队列里取出来，直接交给底层显示硬件去显示；显示完成后拿到「已经上屏」的信号，再释放上一张图。
+> 虚拟屏（投屏、录屏）复杂一些：画面最终要送给外部的接收者。如果这帧全由 GPU 画，适配器直接拿接收者的画布来画，先扣住不交出去，等硬件显示这一步走完再交给接收者；如果全由硬件画，适配器就向接收者要一块输出画布让硬件写；如果有的层 GPU 画、有的层硬件画，硬件不能同时读写同一块画布，就先让 GPU 画在一块内部草稿布上，硬件拿草稿布当输入、再写另一块接收者画布。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 三种配置由谁算出 | `Display.cpp:321-322` 重算两个 uses 标志，`RenderSurface.cpp:138-145` 映射为 Mixed/Gpu/Hwc | 配置不是 HAL 直接给的，而是 SF 按最终层状态算出的 |
+| 为什么混合配置要草稿布 | `VirtualDisplaySurface.h:71-79` 注释说明部分 HWC 不能读写同一 buffer；`VirtualDisplaySurface.cpp:592-611` queue 后再 acquire | 草稿布避免硬件同时读写同一块内存 |
+| 物理屏和虚拟屏在创建时差在哪 | `SurfaceFlinger.cpp:3553-3559` 虚拟屏构造 VDS 且以 VDS 自身为 producer，`:3567-3570` 物理屏构造 FBS 且 producer 是 `bqProducer` | 虚拟屏的 producer 是 VDS 自身，内部再在 sink 与 scratch 间分流 |
+
+**本轮过关标准**：合上文档，能用「两条出水口 + 三种配置 + 草稿布」讲清两类屏的差别，并说出「物理屏绝不会调用 `setOutputBuffer`」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：本基线到底有没有 `OutputRank` / `mOutputRank`？三种配置用什么表达？
+   - **答**：没有。`DisplayHardware/` 下实测无命中；三种配置由 `DisplaySurface.h:52` 的 `CompositionType`（Gpu/Hwc/Mixed）与 `VirtualDisplaySurface.h:104-110` 的 `Source`（sink/scratch）表达。
+   - **源码证据**：`DisplaySurface.h:52`、`VirtualDisplaySurface.h:104-110`、`RenderSurface.cpp:138-145`、1.5 节实测表。
+2. **追问**：GPU-only 帧里 GLES 直接写接收者画布，为什么不能画完立刻交给接收者？
+   - **答**：VDS 先扣住这块 sink buffer，等 HWC present 完成在 `onFrameCommitted` 时才 queue 给外部 sink；这块 buffer 同时充当 FB target 与 output buffer。
+   - **源码证据**：`VirtualDisplaySurface.h:57-63` 注释、`VirtualDisplaySurface.cpp:582`、`VirtualDisplaySurface.cpp:305-317` 与 `:310`。
+3. **追问**：`onFrameCommitted` 在两种 DisplaySurface 里分别做什么？
+   - **答**：物理屏在 `FramebufferSurface.cpp:202-221` 用 presentFence 给上一块 buffer 加 releaseFence 并释放；虚拟屏在 `VirtualDisplaySurface.cpp:274-330` 取 retireFence，Mixed 下释放 scratch，再把 sink output buffer 带 retireFence queue 给外部消费者。
+   - **源码证据**：`FramebufferSurface.cpp:202-221`、`VirtualDisplaySurface.cpp:274-330`、`:292-302`、`:305-317`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「物理屏也要 `setOutputBuffer`」→ 错。物理屏只有 `FramebufferSurface.cpp:168` 的 `setClientTarget`；`setOutputBuffer` 是虚拟屏路径（`HWComposer.cpp:659-666`）。
+- **反例 2**：「MIXED 与 GPU-only 都用 sink 当 FB target」→ 错。`VirtualDisplaySurface.cpp:799-800` 让 MIXED 用 `SOURCE_SCRATCH`，其余才用 `SOURCE_SINK`。
+- **反例 3**：「虚拟屏 producer 是 `bqProducer`」→ 错。`SurfaceFlinger.cpp:3559` 把 VDS 自身作为 producer，`bqProducer/bqConsumer` 只是 VDS 内部 scratch 源。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 uses 标志到 CompositionType 的映射说反 → 回看 2.4 与 Q4。
+2. 说不出 MIXED 下 `mFbFence` 与 scratch 的来源 → 回看 2.5 与 Q7。
+3. 解释不了 sink 是怎么进入 SF 的 → 回看 2.6 与 Q9（`SurfaceFlinger.cpp:5251-5265`、`:3499-3507`）。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清两类 DisplaySurface，并能把「抽象接口 + 实现适配不同终点」的框架迁移到其他输出适配场景。
+
+**三句话压缩版**：
+1. **是什么**：`DisplaySurface` 是 CompositionEngine 与显示输出端之间的缓冲适配接口，物理屏实现是 `FramebufferSurface`，虚拟屏实现是 `VirtualDisplaySurface`。
+2. **怎么走**：`RenderSurface.cpp:138-145` 把 uses 标志映射为 Gpu/Hwc/Mixed → VDS `dequeueBuffer`（`VirtualDisplaySurface.cpp:487`）按类型选 sink 或 scratch → GPU 画完后 `advanceFrame` 中物理屏 `FramebufferSurface.cpp:168` 调 `setClientTarget`，虚拟屏 `VirtualDisplaySurface.cpp:258` 调 `setOutputBuffer`、`:267` 调 `setClientTarget` → present 后 `onFrameCommitted` 释放或 queue 给 sink。
+3. **为什么/边界**：物理屏链路短；虚拟屏为外部 sink 增加 output buffer 与 scratch 读写分离；HAL 如何写 sink、GLES 内部实现属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画 `SurfaceFlinger present`（`行 2727`）→ `CompositionEngine` 两轮 output → `RenderSurface::prepareFrame`（标 `行 138-145`）分三个框 `Gpu`/`Hwc`/`Mixed` → 左侧画 `FramebufferSurface` 框：`nextBuffer 行 132` → `acquireBufferLocked 行 138` → `setClientTarget 行 168` → `onFrameCommitted 行 202`；右侧画 `VirtualDisplaySurface` 框：`dequeueBuffer 行 459` 选 `SOURCE_SINK`/`SOURCE_SCRATCH` → `queueBuffer 行 559`（Mixed 走 `行 592-611`）→ `advanceFrame` 的 `setOutputBuffer 行 258` + `setClientTarget 行 267` → `onFrameCommitted 行 274` → 外部 `sink queueBuffer 行 310`；底部标 `SurfaceFlinger.cpp:3553-3559` 与 `:3567-3570` 的构造分流。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：录屏与投屏在 SF Native 侧有不同实现路径吗？用「同一抽象接口、终结点不同」的框架说明。
+- 参考思路：本基线两者在 Native 侧都表现为同一个 `IGraphicBufferProducer` 作为 `state.surface` sink（`SurfaceFlinger.cpp:5259-5262`），VDS 只按缓冲与 fence 协议 queue/dequeue，不按业务名分流；差异由上层消费者如何解释画面决定。
+- **参考思路的正确性提示**：Java 侧 DisplayManager 或 MediaProjection 调用链本文标注「需核实」，答题时应只给 Native 侧结论。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出物理屏与虚拟屏两条缓冲路径，并标出 `行 168`、`行 258`、`行 267`、`行 310`。
+2. 解释三种 CompositionType 的来源，以及 MIXED 为什么必须用 scratch。
+3. 给定「录屏画面卡住但主屏正常」，从 `error latching`、`no buffer, bailing out`、`composition type changed` 三类日志给出排查顺序。
+
+**回到原文补课路径**：
+- 物理屏链路：回看 2.1、2.2。
+- 三种配置与 Source：回看 2.3、2.4 与 1.5。
+- 虚拟屏 mux 与创建：回看 2.5、2.6。
+- 面试巩固：回看第 4 章 Q1-Q10 与第 8 章易错点；上下游读 `hwc/04_validate_present`、`hwc/05_composition_decision`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

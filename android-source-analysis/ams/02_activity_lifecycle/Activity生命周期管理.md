@@ -779,6 +779,101 @@ adb logcat -s ActivityTaskManager ActivityManager
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Activity 六个生命周期回调的基本概念；Activity 由系统管理、由栈组织 | 不看本文能说出「onCreate→onStart→onResume→onPause→onStop→onDestroy」的大致顺序 | 答不出先补 1.1 与 1.2 |
+| 最近发展区（借力可学会） | `ClientTransaction` 事务模型（回调项 + 终态项）、ATMS 管栈而 AMS 只管进程、`TransactionExecutor` 客户端状态机补齐、`startSpecificActivity` 冷热分流、`activityPaused`/`activityIdle`/`activityStopped` 回报与超时 | 借助 2.1-2.7 的代码锚点与 3.1 时序图，能复述一次冷启动和一次 A→B 切换的完整往返 | 先看 2.0 的图 → 合上文档口述主链 → 只卡壳处回看对应小节与行号 |
+| 超出当前区（暂不要求） | `ViewRootImpl` 的 measure/layout/draw、WMS 与 SurfaceFlinger 首帧合成、Zygote fork 的 Native 实现、厂商 `mAmsExt` 定制钩子 | 知道它们属于 WMS/Choreographer/Zygote 边界即可，不要求能改 | 读第 6 章边界说明；后续看 `ams/06_process` 与 WMS 专题 |
+
+**先行组织者（读前 30 秒）**：把一次生命周期切换想成「写流程单」——服务端（ATMS）是导演，不逐条喊口令，而是写一张单子交给演员自己的执行者：单子上写「要做哪些动作」（回调项）和「最终停在哪个动作」（终态项），执行者按状态机自己补齐中间动作；演员做完回报，导演手里还有一张超时表兜底。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `ActivityTaskSupervisor.java` 行 902-929：组事务——行 907 `addCallback(LaunchActivityItem...)`、行 926 `setLifecycleStateRequest`、行 929 `scheduleTransaction`。
+2. `ActivityTaskSupervisor.java` 行 1045 `if (wpc != null && wpc.hasThread())` 与行 1065 `startProcessAsync`：热/冷启动的唯一分流口。
+3. `TransactionExecutorHelper.java` 行 64-117 的 `getLifecyclePath` 与 `ActivityLifecycleItem.java` 行 43-51 的状态常量（`ON_CREATE=1` 到 `ON_RESTART=7`）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、`ClientTransaction`、状态机这些词，把「点开一个新页面时，旧页面和新页面怎么按顺序换场」讲明白。
+
+**我的 30 秒人话版**：
+> 手机里页面像舞台上的演员：新演员上台前，旧演员要先鞠躬退到台边（`onPause`）。导演（ATMS）不一个个喊口令，而是写一张流程单：上面写「要做哪些动作」和「最后停在哪个动作」，一次性交给演员自己的执行者。执行者按规则把中间缺的动作补齐——比如单子写「直接站到舞台中央（`onResume`）」，它会先把「亮相（`onStart`）」「登台（`onCreate`）」补上。流程单一次跑完不会被插队；如果这个演员已被判下场但还没登台，整张单子作废。演员没到场，导演就找人事（AMS）先招人（建进程）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 只写「最后站到舞台中央」，怎么保证前面的动作都做了 | `getLifecyclePath`（`TransactionExecutorHelper.java` 行 64-117）按有序整数逐级 `+1`；`TransactionExecutor.performLifecycleSequence` 行 205-249 用 `switch` 落到 `handleLaunchActivity`/`handleStartActivity`/`handleResumeActivity` | 状态是有序整数（`ActivityLifecycleItem.java` 行 43-51），服务端只给目标态，客户端算路径 |
+| 旧演员没退场，新演员怎么不能直接上 | `TaskFragment.resumeTopActivity` 行 1214-1216 一旦 `pausing` 为真直接 `return`；等 `PauseActivityItem.postExecute` 行 64 回报 `activityPaused`（`ActivityClientController` 行 192）才继续 | 不是靠「等」，是服务端在 pause 未回报前根本不发 B 的 resume |
+| 旧演员为什么退场后还留在台上 | `onStop` 延迟到客户端 Looper 空闲时上报 `activityIdle`（`ActivityClientController` 行 143-152），由 `mTaskSupervisor.activityIdleInternal` 统一处理 `mStoppingActivities` | `onPause` 决定新界面多久能出来，`onStop` 后置到新界面稳定之后 |
+
+**本轮过关标准**：合上文档，能用「流程单 + 补齐动作」讲清一次冷启动和一次 A→B 切换，并说出「谁决定（ATMS）、谁执行（客户端 `TransactionExecutor`）、谁回报（`activityPaused`/`activityIdle`）」三者的分工。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么要把生命周期做成 `ClientTransaction` 事务，而不是一个个 Binder 调用？
+   - **答**：旧模型服务端必须精确知道客户端当前处于哪一态，且多条 Binder 调用可能乱序或被插队；事务化后服务端只声明「回调项 + 终态项」，中间态由客户端 `getLifecyclePath` 自算；一次事务在客户端 Looper 的一个 message 里跑完（`ActivityThread` 行 2341 `mTransactionExecutor.execute(transaction)`），获得原子性；`TransactionExecutor.execute` 行 74-90 对已被判死刑但尚未创建的 token 直接丢弃整个事务，获得可取消性。本基线 `ActivityThread.H` 已无 `LAUNCH_ACTIVITY` 之类常量，统一是 `EXECUTE_TRANSACTION = 159`（行 2095）。
+   - **源码证据**：`ActivityTaskSupervisor.java` 行 902-929；`TransactionExecutor.java` 行 69-100、行 205-249；`ActivityThread.java` 行 2095。
+2. **追问**：冷启动时进程由谁创建？ATMS 持着锁直接调 AMS 行不行？
+   - **答**：`startSpecificActivity` 行 1045 判断 `wpc != null && wpc.hasThread()`：成立走 `realStartActivityLocked` 行 1047 直接下发事务；否则行 1065 `startProcessAsync`。ATMS 侧用 `PooledLambda` 抛到 Handler 异步调 `ActivityManagerInternal::startProcess`（ATMS 行 4808-4824），行 4815-4816 注释明写是为了避免持 ATMS 的 `mGlobalLock` 调进 AMS 造成死锁。进程起来后 `ActivityThread.attach` 行 7622-7632 调 `attachApplication`，AMS `attachApplicationLocked` 行 5060 再回调 `mAtmInternal.attachApplication` 拉起挂起的 Activity。
+   - **源码证据**：`ActivityTaskSupervisor.java` 行 1039-1068；`ActivityTaskManagerService.java` 行 4808-4824；`ActivityManagerService.java` 行 5060。
+3. **追问**：`LaunchActivityItem` 是回调项还是终态项？一个事务能完成「create 到 resume」吗？
+   - **答**：是**回调项**（行 907 `addCallback(LaunchActivityItem...)`），它继承 `ClientTransactionItem`、本身没有 `getTargetState()`；终态项是同事务里 `setLifecycleStateRequest` 塞进去的 `ResumeActivityItem`（行 922，`andResume` 为假时是 `PauseActivityItem` 行 924）。所以「启动到 onResume」是**一个事务**，不是两次 Binder。
+   - **源码证据**：`ActivityTaskSupervisor.java` 行 907、行 922-929；Q1 面试官追问答。
+4. **追问**：`onNewIntent` 之后一定会补一次 `onResume` 吗？
+   - **答**：有条件。`NewIntentItem.getPostExecutionState()`（`NewIntentItem.java` 行 47-50）返回 `mResume ? ON_RESUME : UNDEFINED`，而 `mResume` 在 `ActivityRecord` 行 4682 传的是 `mState == RESUMED`；原本是 `RESUMED` 才补，`PAUSED` 态收到返回 `UNDEFINED`。
+   - **源码证据**：`ActivityRecord.java` 行 4660-4693；`TransactionExecutor.executeCallbacks` 行 142-147 对 `postExecutionState != UNDEFINED` 的回调项做 `cycleToPath`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「AMS 管 Activity 生命周期」→ 本版本不成立。`am/` 目录下没有 `ActivityRecord`/`ActivityStack`/`TaskRecord`，全在 `wm/` 包；`AMS.startActivity`（AMS 行 3183-3188）方法体只有一句转发 `mActivityTaskManager`（1.4、8.1）。
+- **反例 2**：「A 的 `onPause` 回来后 A 立刻 `onStop`」→ 错。`onStop` 要等 B 稳定后客户端上报 `activityIdle`（行 143）才处理，且 `STOP_TIMEOUT` 被刻意设成比 ANR 超时早 1 秒（`ActivityRecord.java` 行 425-432）。
+- **反例 3**：「`onSaveInstanceState` 一律在 `onStop` 之后」→ 只对 API 28+。`ActivityThread.java` 行 5080（pre-H）、行 5229（H~P）、行 5253（P+）三处分支（Q6、8.1）。
+- **反例 4**：「singleTask 用 `startActivityForResult` 照样复用任务」→ 错。`ActivityStarter.java` 行 2704 `putIntoExistingTask &= mInTask == null && mStartActivity.resultTo == null`，`resultTo` 非空直接放弃复用（Q2、Q9）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `ActivityTaskSupervisor.java` 行 902-929 与 `TransactionExecutorHelper.getLifecyclePath` 行 64-117 的配合 → 回看 2.4、2.5、Q1。
+2. 把 `startSpecificActivity` 行 1045 的分流说成「AMS 决定」，或讲不出 `startProcessAsync` 为什么要异步 → 回看 2.4、Q4。
+3. 把 `activityPaused`（行 192）、`activityStopped`（行 203-245）、`activityIdle`（行 143-152）三个回报的职责混为一谈 → 回看 2.6、第 5 章第 7 步。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到 `onNewIntent`、配置变更 relaunch 等复用同一事务机制的场景。
+
+**三句话压缩版**：
+1. **是什么**：本基线 Activity 栈归 `wm` 包的 ATMS；一次生命周期切换是服务端组装的 `ClientTransaction`（回调项 + 唯一终态项），由客户端 `TransactionExecutor` 用状态机补齐执行。
+2. **怎么走**：`Activity.startActivityForResult` 行 5485 → `Instrumentation.execStartActivity` 行 1801 连 `activity_task` → ATMS `startActivityAsUser` 行 1223 → `ActivityStarter` 行 648/1777 → `startSpecificActivity` 行 1039 分流（`hasThread` 行 1045 走 `realStartActivityLocked`，否则 `startProcessAsync` 行 1065）→ `scheduleTransaction` 行 929 → 客户端 `getLifecyclePath` 行 64-117 补齐 → 回报 `activityPaused` 行 192 / `activityIdle` 行 143。
+3. **为什么/边界**：事务化换来原子性、可取消与「中间态客户端自算」；ATMS 与 WMS 共用 `mGlobalLock`，ATMS→AMS 必须异步（ATMS 行 4815-4816）；服务端超时兜底 `PAUSE_TIMEOUT = 500`、`STOP_TIMEOUT = 11 * 1000`、`DESTROY_TIMEOUT = 10 * 1000`；WMS 绘制、Zygote fork、厂商 `mAmsExt` 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画客户端（`Activity` → `Instrumentation` 行 1801），右边画服务端（ATMS → `ActivityStarter` → `ActivityTaskSupervisor` → `ClientLifecycleManager`）；顶部一条向右箭头标「startActivity Binder」，中间一条向左箭头标「scheduleTransaction 行 929」；在中间箭头下方画一个方框 `ClientTransaction`，拆成两格「回调项 addCallback 行 907」「终态项 setLifecycleStateRequest 行 926」；左下画 `TransactionExecutor` → `getLifecyclePath` 行 64-117 → `ON_CREATE → ON_START → ON_RESUME`；底部画三条向上回报箭头 `activityPaused` 行 192、`activityStopped` 行 203、`activityIdle` 行 143；右下角标超时 500 / 11s / 10s。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：配置变更导致 Activity 重建（relaunch），以及栈顶复用时的 `onNewIntent`，分别是怎么复用「事务 + 客户端状态机」这套机制的？
+- 参考思路：同——都走 `ClientTransaction` 下发，客户端由 `TransactionExecutor` 执行；不同——`onNewIntent` 用 `NewIntentItem.getPostExecutionState`（行 47-50）返回 `ON_RESUME`/`UNDEFINED` 决定是否补 resume；relaunch 由 `getLifecyclePath` 行 105-115 先降到 `ON_DESTROY` 再从 `ON_CREATE` 重建。
+- **参考思路的正确性提示**：`TransactionExecutor.executeCallbacks` 行 142-147 对 `postExecutionState != UNDEFINED` 的回调项执行 `cycleToPath`；relaunch 的分支位于 `TransactionExecutorHelper.java` 行 105-115，答题时以 2.5 节描述为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 `ClientTransaction` 的回调项与终态项两格，标出 `ActivityTaskSupervisor.java` 行 907 / 926 / 929 与 `ActivityLifecycleItem.java` 行 43-51 的七个状态常量。
+2. 解释 A→B 切换为何是「A.onPause → B 创建并 resume → A.onStop」，标出 `TaskFragment` 行 1214-1216、`ActivityClientController` 行 192 与行 143。
+3. 给定「点开新页面后迟迟不跳转，日志显示 A 的 onPause 卡住」，说出 `PAUSE_TIMEOUT = 500`（`ActivityRecord.java` 行 420）与 `PauseActivityItem.postExecute` 行 64 回报的关系，并给出排查顺序。
+
+**回到原文补课路径**：
+- 启动链路（客户端 → ATMS → ActivityStarter）：回看 2.1-2.3 与第 5 章第 3、4 步。
+- 分流、事务组装与客户端执行：回看 2.4-2.5 与 Q1、Q4。
+- 状态回报、超时与边界：回看 2.6、第 6 章、Q3、Q6、Q9。
+- 冷启动建进程展开见 `ams/06_process`，Home 启动见 `ams/01_launch`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
 
 ---

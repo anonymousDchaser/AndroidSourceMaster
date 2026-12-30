@@ -6,6 +6,8 @@
 >
 > 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。行号由基线源码实测 `grep -n` / `sed -n` 取得。
 > 联系邮箱：`lzxDchaser@126.com`。
+>
+> 每个编号专题另附第 9 章「维果茨基 ZPD 学习路径与费曼三轮迭代」：三区定位 + 费曼 3 轮（讲给门外汉 / 讲给同事扛追问 / 讲给面试官并迁移）。
 
 ## 一、这个体系解决什么问题
 
@@ -57,7 +59,7 @@ graph LR
 | `11_version_diff/` | Android 14/15/16 启动链、16KB、init/Zygote/SystemServer 差异 | [Boot版本演进与Android14-16差异](11_version_diff/Boot版本演进与Android14-16差异.md) |
 | `12_debugging/` | logcat -b all、dmesg、bootstat、init/Zygote/SystemServer 调试 | [Boot调试手册](12_debugging/Boot调试手册.md) |
 | `demos/` | 6 篇可落地 Demo | [Demo 库](demos/README.md) |
-| `reading/` | 7 篇源码陪读 | [陪读专区](reading/README.md) |
+| `reading/` | 7 篇源码陪读，每篇含全景时序图与每 Stage 局部时序图 | [陪读专区](reading/README.md) |
 
 ## 四、四条学习路线
 

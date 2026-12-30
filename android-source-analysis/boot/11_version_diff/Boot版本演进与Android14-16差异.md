@@ -517,6 +517,97 @@ readelf -lW <lib.so> | grep LOAD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把版本差异表再念一遍，而是把「知道 14/15/16 有变化」变成「能区分主链与约束、能按证据等级下结论、能做迁移 checklist」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到 16 KB 设备的启动排障。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Android 有 13/14/15/16 多个版本；升级会带来行为变更；会看构建变量与 `getprop` | 不看本文能说出「版本升级不等于启动链重写」 | 答不出先补 `boot/01_overview` 的七段链路 |
+| 最近发展区（借力可学会） | 版本矩阵、「主链未变」的判断、16 KB page size 的构建/内核/native 影响、Binder 动态服务与冻结、启动后的行为约束、测量工具延续、A/B/C/D 证据等级、迁移 checklist | 借助 1.4 矩阵与 2.1-2.8 锚点，能对任一版本变化说出「变的是链路还是约束 / 工具」 | 先看 1.4 矩阵 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | Android 14/15/16 的具体源码行号、厂商在新版本的私有实现、官方行为变更页全部细则 | 知道本文只给路径与 tag、新版行号不编造、以官方页为准即可 | 读第 6 章边界说明与 1.5 证据等级 |
+
+**先行组织者（读前 30 秒）**：把版本演进想成「同一个小区换了新规」——先确认楼栋和道路没变（init → ServiceManager → Zygote → SystemServer 主链），再看真正变的三件事：门框变宽了（16 KB 页大小，所有 native 家具都要重新对齐）、服务从「全部先请进门」变成「按需上门」（动态服务与冻结）、物业管得更严了（后台/FGS/BAL 约束）；最后确认尺子还在（`boot_progress` / `bootstat` / `perfboot.py`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `frameworks/base/services/java/com/android/server/SystemServer.java` 行 777-1004 的 `run`：行 881 `Looper.prepareMainLooper()`、行 972/975/978 的三段启动、行 1004 `Looper.loop()` —— 证明主链与线程模型未重写。
+2. `PRODUCT_MAX_PAGE_SIZE_SUPPORTED := 16384`、`CONFIG_ARM64_16K_PAGES`、`PRODUCT_CHECK_PREBUILT_MAX_PAGE_SIZE`（2.1 表的构建 / 内核配置）。
+3. `frameworks/native/libs/binder/LazyServiceRegistrar.cpp`、`IServiceManager.cpp` 与 init 的 `interface`/`disabled`/`oneshot`、`ctl.interface_start`（2.4 节动态服务的路径）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 page size、AIDL、freezer 这些词，讲清「新版本 Android 开机到底变了什么、没变什么」。
+
+**我的 30 秒人话版**：
+> 从 Android 13 到 16，开机的流水线顺序没变：还是第一个管家 init、服务登记处、App 母体、系统总管、最后桌面。真正变的是三件事：第一，系统内存的「最小格子」从 4 KB 变成 16 KB，所有底层库都要按新格子对齐，不然加载就失败；第二，很多服务不再开机就全部站起来，而是等第一次被用到才起来，第一次调用会慢一点；第三，系统对后台程序管得更严，开机完成后某些服务可能被拦。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「16 KB 页大小」只是编译开关吗 | `CONFIG_ARM64_16K_PAGES`、`PRODUCT_MAX_PAGE_SIZE_SUPPORTED`、`PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO`、`PRODUCT_CHECK_PREBUILT_MAX_PAGE_SIZE`、`readelf -lW`（2.1 节） | 它是构建 + 内核 + native 生态的联合迁移：kernel、bionic、native 库、prebuilt、APK 的 ELF 对齐都要跟着变 |
+| 为什么有的服务 `service list` 看不到 | `LazyServiceRegistrar`、init 的 `interface`/`disabled`/`oneshot`、`ctl.interface_start`（2.4 节） | 服务可能改为「首次被使用时按需启动」，不是没注册 |
+| 新版本怎么量开机时间 | `boot_progress_*`、`bootstat`、`perfboot.py`、perfetto / systrace（2.6 节、1.4 矩阵） | 测量链在 14/15/16 继续有效；先固定版本 / 页大小 / 负载再做 A/B |
+
+**本轮过关标准**：合上文档，能用「主链没变 + 三块真变化 + 尺子还在」讲清版本演进，并说出「为什么不能把 13 的结论直接套到 15 的故障上」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：Android 15 有没有重写 Zygote / init 主链？
+   - **答**：没有。仍是 init → zygote → `forkSystemServer` → SystemServer 的主链；15 的差异主要是 16 KB 约束、lazy preload 配置、secondary zygote 触发时机，以及 Binder 动态服务与冻结；排障先 `getprop ro.zygote`、看 `/system/etc/init/` 与 `/vendor/etc/init/` 的实际 rc，再下结论。
+   - **源码证据**：2.2 节、Q3、1.4 矩阵；`system/core/rootdir/init.zygote64_32.rc`、`app_main.cpp`、`ZygoteInit.java`。
+2. **追问**：16 KB page size 到底改变了什么？在设备上怎么验证？
+   - **答**：Android 15 起支持 16 KB 构建（`CONFIG_ARM64_16K_PAGES`、`PRODUCT_MAX_PAGE_SIZE_SUPPORTED := 16384`），影响 init/zygote/SystemServer 加载的所有 native 库与 prebuilt，ELF `PT_LOAD` 必须对齐；16 增加 `PRODUCT_CHECK_PREBUILT_MAX_PAGE_SIZE` 构建期校验。验证：构建侧 `get_build_var TARGET_MAX_PAGE_SIZE_SUPPORTED`，设备侧 `getprop ro.product.cpu.page_size`、`bionic.linker.16kb.app_compat.enabled`，主机侧 `readelf -lW` 看 `LOAD`。
+   - **源码证据**：2.1 节、Q1、Q8。
+3. **追问**：在 14/15/16 上 `service list` 看不到某个服务，多了哪些可能？
+   - **答**：除了未注册、注册失败、注册到别的 manager，还可能是 lazy / disabled / oneshot 的动态服务首次调用才起；首次调用超时也可能是服务正在按需启动，或调用冻结应用超时，不能直接判 Binder 坏了。
+   - **源码证据**：2.4 节、2.7 表、Q5、Q9；`LazyServiceRegistrar.cpp`、`IServiceManager.cpp`、`ctl.interface_start`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「16 KB 只是 init.rc 里的一个开关」→ 错。它是构建 + 内核 + native 生态的联合迁移（8.1 节第 1 条、2.1 节）。
+- **反例 2**：「Android 15 把 Zygote 重写了」→ 错。主链没变，变的是约束 / 工具 / 页大小（8.1 节第 2 条、Q3）。
+- **反例 3**：「`service list` 是唯一真相」→ 错。lazy / disabled 服务首次调用才起（8.1 节第 3 条、2.4 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出「主链」和「约束 / 工具」的区别 → 回看 1.2、1.4 矩阵、Q3。
+2. 把 16 KB 的影响只说成「内核」而漏掉 native / prebuilt / 兼容模式 → 回看 2.1、Q2、Q8。
+3. 把「首次调用超时」直接判成 Binder 故障 → 回看 2.4、2.7 表、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清版本演进，并能把同一框架迁移到 16 KB 设备的启动排障。
+
+**三句话压缩版**：
+1. **是什么**：Android 14/15/16 没有推翻 init → ServiceManager → Zygote → SystemServer → AMS/PKMS/SF → Launcher 主链，变化集中在 16 KB page size、Binder 动态服务与冻结、后台行为约束与启动工具。
+2. **怎么走**：`SystemServer.java:777-1004`（行 881 `prepareMainLooper`、972/975/978 三段、1004 `Looper.loop`）仍是同一套编排；`boot_progress_*`、`bootstat`、`perfboot.py` 仍可测量；16 KB 要查 `CONFIG_ARM64_16K_PAGES`、`PRODUCT_MAX_PAGE_SIZE_SUPPORTED`、`readelf -lW`。
+3. **为什么/边界**：判断「链路变了还是约束 / 工具变了」；新版只给路径与 tag、不编造行号；公开性能数字不能当项目承诺。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 上半部画四列矩阵：13 / 14 / 15 / 16，行写「主链（四列相同）」「页大小（15 起 16 KB）」「Zygote」「SystemServer」「Binder」「工具」；下半部画三个方框：「16 KB（构建 + 内核 + native + 兼容模式）」「动态服务 / 冻结（LazyServiceRegistrar、interface、ctl.interface_start）」「行为约束（FGS / BAL / 后台）」；在右侧竖着写证据等级 A/B/C/D。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一台 16 KB 页大小的设备开机卡在 native 库加载，怎么把 13 的故障树迁移过来排查？
+- 参考思路：先确认版本与页大小（`getprop ro.build.version.release`、`ro.product.cpu.page_size`、`bionic.linker.16kb.app_compat.enabled`）；按 2.7 表判断是 16 KB ELF 未对齐还是兼容模式问题，用 `readelf -lW` 检查 `PT_LOAD` 对齐；再看是否 lazy / disabled 服务导致的「服务看不到」；排障仍按 boot/07 的阶段模型，但把「native 库加载失败」归到新增根因；迁移 checklist 按 2.8 的顺序逐项做。
+- **参考思路的正确性提示**：16 KB 相关结论为 B/C 级（官方文档与 AOSP 路径），落地前需在对应版本源码复核；命令来自 2.1、2.7、2.8。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出 13/14/15/16 版本矩阵中「未变」与「变化」的各三项，并说明各自证据等级。
+2. 解释 16 KB 的收益、代价与验证方法，以及「兼容模式」相关属性。
+3. 给定「16 KB 设备上 `sys.boot_completed=1` 但功能异常」，按 16 KB native 加载、动态服务、后台约束三条线写出排查顺序。
+
+**回到原文补课路径**：
+- 版本矩阵与证据等级：回看 1.4、1.5、Q1、Q2。
+- 16 KB 与 native：回看 2.1、Q1、Q2、Q8。
+- 主链与动态服务：回看 2.2-2.5、Q3-Q6。
+- 测量、排障与迁移：回看 2.6-2.8、Q7、Q9、Q10；细节见 `boot/01_overview`、`boot/06_boot_optimization`、`boot/12_debugging`。
+
+---
+
 ## 参考来源（公开资料，2026-12 整理）
 
 - AOSP：16 KB page size 概览与兼容选项  

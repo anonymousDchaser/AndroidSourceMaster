@@ -755,6 +755,102 @@ adb shell dumpsys media.camera | grep -i "active\|client\|torch"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 权限模型、Binder 服务、进程优先级/oom score 的基本概念 | 不看本文能说出「为什么相机权限必须在服务端校验」 | 答不出先补权限与 Binder 基础；否则直接进入 1.1 五块职责 |
+| 最近发展区（借力可学会） | 连接主链、权限与系统相机可见性、优先级仲裁、锁外断连、客户端初始化分流、错误码映射 | 借助 2.3-2.6 代码锚点，能复述「连接 → 校验 → 仲裁 → 建客户端 → 开 HAL」五段并说出各段错误码 | 先看 2.3/2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `resource_policy` 优先级系数算法、`Camera3Device` 请求队列与 buffer 管理、厂商 HAL 实现 | 知道它们属于策略算法、设备层与 HAL 边界即可 | 读第 6 章边界说明；后续看 04 篇与 07 篇 |
+
+**先行组织者（读前 30 秒）**：把 `CameraService` 想成「银行大堂经理」——取号前先验身份（权限），再看这台窗口机子有没有被占（状态表），如果占的人优先级低就请他让位（仲裁），但让位要先松开手里的登记本再去做（锁外断连），最后才把新客户领进机房（`makeClient` → `initialize` → HAL session）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `CameraService.cpp` 行 1756 的 `connectHelper`：所有连接的总调度，内含行 1791 `validateConnectLocked`、行 1809 `handleEvictionsLocked`、行 1852 `makeClient`、行 1865 `client->initialize`。
+2. `CameraService.cpp` 行 1385 的 `handleEvictionsLocked` 与行 1544 的 `mServiceLock.unlock()`：决策在锁内、断连在锁外。
+3. `Camera2ClientBase.cpp` 行 97 的 `initializeImpl`：行 105 `startCameraOps`，再按 `IPCTransport` 选 `HidlCamera3Device`（行 118）或 `AidlCamera3Device`（行 123）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、HAL、IPC 这些词，把「相机为什么会被别的 App 抢走、系统怎么决定谁能用」讲明白。
+
+**我的 30 秒人话版**：
+> 相机是手机里只有一台的「稀缺设备」。系统设了一个常驻窗口统一发号，谁要用都得先过三关：第一关看有没有资格（权限、这台相机是不是只给系统用）；第二关看现在有没有人占着，占的人是谁、急不急（前台比后台急、系统相机比别人急）；第三关如果新来的更重要，就把原来的人请出去，再把设备交给新来的。把原来的人请出去这件事比较慢，所以要先把窗口的登记本合上再办，别让别人干等。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 资格关具体查什么 | `CameraService.cpp` 行 1174 `validateConnectLocked`：先 `validateClientPermissionsLocked`，再查 `mInitialized` 与 `getCameraState`（2.4 节） | 资格关既查调用者，也查设备是否存在、是否已枚举好（`mInitialized`） |
+| 只给系统用的相机怎么拦 | 行 1265-1290：`shouldRejectSystemCameraConnection` 拦 `SYSTEM_ONLY_CAMERA`/`HIDDEN_SECURE_CAMERA`，普通相机才查 `CAMERA` 权限（2.4 节） | 相机分公开、系统专用、隐藏安全三类，普通 App 连名字都拿不到 |
+| 谁更急由什么决定 | 行 1385 `handleEvictionsLocked` 收集 `ownerPids` 与 `ProcessInfoService::getProcessStatesScoresFromPids`，配合相机成本、冲突关系构成 `ClientPriority`（2.5 节） | 优先级是综合分，不是单纯看谁先来 |
+| 为什么被拒时报「正在使用」而不是「没权限」 | 行 1809 调用点返回 `-EBUSY` → 行 1813-1822 映射 `ERROR_CAMERA_IN_USE`；`-EUSERS` → `ERROR_MAX_CAMERAS_IN_USE`（2.3 节） | 被拒有两种：单台被占（`-EBUSY`）和并发路数满（`-EUSERS`） |
+
+**本轮过关标准**：合上文档，能用「窗口三关 + 让位先合登记本」讲清一次 `connectDevice` 的完整过程，并说出两种错误码的区别。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`handleEvictionsLocked` 明明持着 `mServiceLock`，为什么还要先 `unlock()` 再去 `disconnect`？
+   - **答**：`disconnect` 会回调客户端与 HAL，可能触发 Binder 重入或耗时操作；持锁执行会阻塞其他连接、严重时死锁。代码在行 1544 先解锁再断连，是「锁内定位、锁外执行」（2.5 节、Q5），`mServiceLockWrapper` 还配合条件变量控制并发连接数，解锁只是缩小临界区。
+   - **源码证据**：行 1385-1560 的 `handleEvictionsLocked`；1.2 节第 5 点（注释在行 1542，`unlock` 在行 1544）。
+2. **追问**：`ERROR_CAMERA_IN_USE` 和 `ERROR_MAX_CAMERAS_IN_USE` 都是仲裁失败，区别在哪？
+   - **答**：`-EBUSY` 表示目标相机被更高优先级客户端占用且抢不过，映射 `ERROR_CAMERA_IN_USE`；`-EUSERS` 表示不是单台冲突，而是同时打开的相机路数超限，映射 `ERROR_MAX_CAMERAS_IN_USE`（2.3 节错误码映射表、Q3）。两者都来自 `wouldEvict` 结果，但前者伴随 `current != nullptr`。
+   - **源码证据**：行 1490 起 `wouldEvict` 判断；`connectHelper` 行 1813-1822 映射。
+3. **追问**：`addListener` 注册后为什么普通 App 看不到所有相机状态？
+   - **答**：`addListenerHelper`（行 2556）真正加入 `mListenerList`，但收集状态快照时会按可见性过滤系统相机；只有 vendor listener 或持 `SYSTEM_CAMERA` 的客户端能看到全部（2.7 节、Q7）。`ServiceListener` 通过 `linkToDeath` 在客户端进程死亡后自动移除，避免残留。
+   - **源码证据**：`CameraService.cpp:2545` 的 `addListener`；8.1 节第 4 条。
+4. **追问**：`CameraService` 会执行 `configureStreams` 配流吗？
+   - **答**：不会。它只做连接、权限、仲裁与状态；配流在 `Camera3Device` 与厂商 HAL 的 `ICameraDeviceSession`。`Camera2ClientBase.initializeImpl` 行 105 先 `startCameraOps` 记账，再在行 137 `mDevice->initialize` 打开 HAL session（2.6 节、Q1）。
+   - **源码证据**：1.1 节职责表；8.1 节第 1 条。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`ERROR_CAMERA_IN_USE` 是 HAL 返回的错误」→ 错。它是 `handleEvictionsLocked` 仲裁结果，HAL 根本还没被调用（8.1 节第 3 条、Q3）。
+- **反例 2**：「`setTorchMode` 必须先打开相机」→ 错。`setTorchMode`（行 2202）走独立 HAL 接口，只要求相机状态为 `PRESENT`/`NOT_AVAILABLE` 且有闪光灯，不占整条相机链路（2.7 节、Q8）。
+- **反例 3**：「`CameraService::connect` 是 Camera2 的入口」→ 错。`connect`（行 1589）是 API1 入口造 `Camera2Client`（`api1/Camera2Client.cpp:48`），`connectDevice`（行 1675）才是 API2 入口造 `CameraDeviceClient`（`api2/CameraDeviceClient.cpp:71`）；两者汇入 `connectHelper` 行 1756（1.5 节、Q6）。
+- **反例 4**：「因为源码有 AIDL 分支，所以运行期一定走 AIDL」→ 错。基线产品只构建 HIDL 2.6 厂商实现，AIDL 是接口预留（2.2 节、8.1 节第 5 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「权限校验 + 仲裁」，说不出行 1174 / 1385 / 1852 / 1865 的先后 → 回看 2.3-2.6。
+2. 把 `Camera2Client`、`CameraDeviceClient`、`Camera3Device` 三者混为一谈 → 回看 1.5 节。
+3. 说不出锁外断连的原因，或把 `-EBUSY` 与 `-EUSERS` 的映射说反 → 回看 2.5 节、2.3 节错误码表、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「门面服务 + 权限 + 仲裁 + 锁外耗时」的框架迁移到其他独占硬件资源服务。
+
+**三句话压缩版**：
+1. **是什么**：`CameraService` 是 `cameraserver` 中实现 `ICameraService` 的门面，负责注册、HAL 枚举、连接、权限、仲裁、状态与手电筒，不负责配流。
+2. **怎么走**：`instantiate` 行 36 → `onFirstRef` 行 165 调 `enumerateProviders` 行 202（`initialize` 行 211）→ `connectDevice` 行 1675 → `connectHelper` 行 1756：`validateConnectLocked` 行 1791 → `handleEvictionsLocked` 行 1809（`unlock` 行 1544）→ `makeClient` 行 1852 → `client->initialize` 行 1865 → `initializeImpl` 行 97 选 HIDL/AIDL 设备。
+3. **为什么/边界**：权限服务端化、可见性分级、优先级仲裁、锁外断连；策略系数算法与 `Camera3Device` 请求队列属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条竖线从上到下：`connectDevice` 1675 → `connectHelper` 1756 → 三个并排方框「校验 1174 / 仲裁 1385 / 造客户端 1852」→ `initialize` 1865 → `initializeImpl` 97 → HIDL（118 实线）/ AIDL（123 虚线）；在「仲裁」旁标 `mServiceLock` 并画一条穿过它的解锁箭头 `1544` 指向 `disconnect`；右侧列出错误码：`-EBUSY → ERROR_CAMERA_IN_USE`、`-EUSERS → MAX_CAMERAS_IN_USE`、`-ENODEV → DISCONNECTED`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把相机服务换成「麦克风 / 定位」这类独占资源服务，哪些机制可直接复用、哪些要改？
+- 参考思路：复用「Binder 门面 + 服务端权限 + 可见性分级 + 优先级仲裁 + 锁外通知/断开」；差异在于资源性质（麦克风流可多路共享、相机多为单客户端独占）导致仲裁输入与错误码不同。答题时以本文行号为准，其他服务的具体实现不在本文基线内。
+- **参考思路的正确性提示**：其他服务的仲裁算法与错误码未在本文基线核实，答题时只给框架级描述。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 `connectHelper` 内部五段流程并标出行 1791 / 1809 / 1852 / 1865。
+2. 解释「为什么 `handleEvictionsLocked` 必须在行 1544 解锁」，并说出不解锁会触发什么风险。
+3. 给定「App 打开相机报 `ERROR_CAMERA_IN_USE`」，用 `dumpsys media.camera` 的 `Active clients` 与优先级判断给出三步排查法。
+
+**回到原文补课路径**：
+- 服务启动与枚举：回看 2.1、2.2 与 5 节第 1 步。
+- 连接链与错误码：回看 2.3 与 5 节第 2 步。
+- 权限、可见性、仲裁与锁纪律：回看 2.4、2.5 与 Q2-Q5。
+- 客户端初始化与调试：回看 2.6、2.7、8.2 节；App 侧见 02 篇，HAL 见 04 篇。
+
+---
+
 > 本文行号均来自基线源码树实测；不同基线可能存在偏移，请以本机源码为准。
 > 反馈与勘误：lzxDchaser@126.com
 

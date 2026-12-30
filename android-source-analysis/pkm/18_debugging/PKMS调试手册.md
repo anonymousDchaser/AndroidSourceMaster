@@ -448,3 +448,100 @@ PKMS 日志字段多但稳定，按下面几类抓：
 5. **多用户/archived 状态要分开看**：installed、enabled、archived、hidden 是不同维度，不能用一个「已安装」概括。
 
 6. **日志时间窗要对齐**：bugreport/logcat 与复现时间不一致时，先校时再分析。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 会用 `adb shell dumpsys package`、`pm`、`logcat` 这三件套；知道出问题先看日志和状态 | 不看本文能说出「为什么 `dumpsys package` 不能当实时日志用」 | 答不出先补 1.1 的分层表与 8.9 第 3 条 |
+| 最近发展区（借力可学会） | 七层调试定位法；`dump` 入口与安装三段（prepare/reconcile/commit）；`PackageInstallerSession` 的 commit 与 `streamValidateAndCommit`；Settings 原子写与备份恢复；权限三套门（declared/granted/AppOps/SELinux）；卸载链；8.5-8.8 的字段、清单、剧本与 dumpsys 段落读法 | 借助 2.1-2.7 的代码锚点、3 节决策流程与 8.6 十步检查清单，能从现象独立走完一次十分钟现场排障 | 先看 1.1-1.4 与 8.7 剧本 → 合上文档复述某现象排查路径 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | installd 内部实现、内核存储细节、SELinux 策略细节、Android 14-16 新版行号（本文不写新版行号）与厂商私有扩展 | 知道它们属 native/内核/策略/新版文档边界即可，不要求能改 | 读第 6 章边界说明与 8.4；新版差异回看 `17_version_diff` |
+
+**先行组织者（读前 30 秒）**：把 PKMS 调试想成「修车先上检测仪」——先看仪表盘读数（`dumpsys package` 快照：包在不在、对哪个用户、什么状态、什么权限/签名），再查故障灯（logcat 的 `INSTALL_FAILED_*`、`PackageInstallerSession`、`boot_progress_pms_*`），最后翻维修手册（源码的 `dump`/安装三段/Settings 读写/权限链）；仪表盘、故障灯、维修手册是三种证据，不能混着看，也不能只看仪表盘就下结论。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `PackageManagerService::dump` 行 6080 是 `dumpsys package` 入口；`main` 行 1447-1531（构造行 1529，生产构造行 1740、测试构造行 1637，`systemReady` 行 4075）。
+2. 安装三段：`InstallPackageHelper.installPackagesLI` 行 935-1031，内含 `preparePackageLI` 行 1094 与 `commitPackagesLocked` 行 1925；会话侧 `PackageInstallerSession.commit` 行 1639 / `streamValidateAndCommit` 行 1829。
+3. 状态与权限：`Settings.java` 行 696-698（`packages.xml` 行 696、`packages-backup.xml` 行 697、`packages.list` 行 698）、`writeLPr` 行 2450、`readLPw` 行 2985；`PermissionManagerServiceImpl.grantRuntimePermission` 行 1351 / `revokeRuntimePermission` 行 1551。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 session、AVC、snapshot 这些词，把「PKMS 出问题怎么有条理地查」讲明白。
+
+**我的 30 秒人话版**：
+> 管 App 的系统服务出问题时，同一种表现可能坏在不同地方。所以先拿一份「体检快照」确认：这个 App 到底装没装、装在哪个用户下、现在是启用还是停用、权限和签名正常吗；然后再看「过程日志」把出错的阶段定下来：是收包会话卡住、包内容检查不过、还是签名冲突、还是哪一段网络/存储出错；只有当快照和日志都指向「记录文件」或「访问规则」时，才去翻 `packages.xml` 和 SELinux 记录。关键是：快照不是日志、日志不是原因、记录文件正常也不代表内存里状态正常，这三样要按顺序对着看。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「体检快照」从哪来、包含什么 | `PackageManagerService::dump` 行 6080、8.8 的 dumpsys 段落表（`User 0`/`User 10`/`signatures`/`installer`） | `dumpsys package` 是入口，看到的是当前内存状态快照，不是实时日志 |
+| 「过程日志」怎么把阶段定下来 | 2.3/2.4：`installPackagesLI` 行 935-1031（`preparePackageLI` 行 1094、`commitPackagesLocked` 行 1925）、`commit` 行 1639 / `streamValidateAndCommit` 行 1829 | 失败码要对应 prepare/reconcile/commit 或 session 哪一段，同一个 `INSTALL_FAILED_*` 可能来自不同阶段 |
+| 为什么开不了机和装不上不是一回事 | 2.2：`main` 行 1447、构造行 1740、`systemReady` 行 4075；8.5 的 `boot_progress_pms_*` | 开机阶段看构造与 `systemReady` 的日志，不能用「dumpsys 查不到」解释「还没起来」 |
+| 「记录文件」坏了为什么不能直接删 | 2.5：`Settings.java` 行 696-698、`writeLPr` 行 2450、`readLPw` 行 2985 | 写先写备份再换主文件；读失败回退 backup；直接删会丢状态，而且文件对不代表内存对 |
+
+**本轮过关标准**：合上文档，能说出「仪表盘（dumpsys）→ 故障灯（logcat）→ 维修手册（源码分支）」三层证据的先后顺序，并讲出为什么不能只看 `dumpsys package`。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`pm install` 返回成功但 App 没出现，怎么按本手册一步步定位？
+   - **答**：先 `dumpsys package <包名>` 看 installed 与对哪个用户 installed；再看 `pm list staged-sessions` 与 `commit` 行 1639 / `streamValidateAndCommit` 行 1829 是否完成；多用户下可能只装到某个用户，看 `PackageUserState` 与 `packages.xml` 的 `User` 段。不要只凭 `pm install` 返回值。
+   - **源码证据**：2.4、3 节决策流程、Q1、8.6 第 2/4 步。
+2. **追问**：`checkPermission` 都通过了，功能还是被拒，该查哪一层？
+   - **答**：权限有三套门：PKMS 运行时权限（`grantRuntimePermission` 行 1351）、AppOps（`appops get`）、SELinux（`dmesg | grep avc` 与 `ls -Z`）；`pm grant` 成功只说明第一套门开了，后面还有 `avc: denied` 要看文件标签/域。
+   - **源码证据**：2.6、案例 C、Q5、8.9 第 2 条。
+3. **追问**：packages.xml 损坏，怎么在不丢状态的前提下恢复？手改文件后为什么还要确认？
+   - **答**：先备份，再看 `Settings.readLPw` 行 2985 是否回退 `packages-backup.xml`（行 697）；写路径是先写 backup 再 rename（`writeLPr` 行 2450）；手改只在台架，且运行态以 `dumpsys package` 为准，文件对不代表内存对，手改后需确认重载。
+   - **源码证据**：2.5、Q4、8.9 第 3 条、8.5 的 `packages.xml` 行。
+4. **追问**：开机扫描慢和「扫描卡住」怎么区分？首次开机与二次开机能直接比吗？
+   - **答**：`logcat -b events | grep boot_progress_pms`（`EventLogTags.logtags:162-170`）看阶段时间戳；8.5 说「缺失才是卡住，不是耗时长」；首次开机与 OTA 后扫描不同，不能拿二次开机数据对比（Q6、8.3 第 5 点）。
+   - **源码证据**：Q6、8.5 的 `boot_progress_pms_*` 行、8.3 第 5 点、案例 B。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`dumpsys package` 输出就是实时日志」→ 错。它是快照，只能定状态，不能定失败阶段（8.3 第 1 点、8.9 第 3 条、Q10）。
+- **反例 2**：「`pm install` 成功 = 所有用户可见」→ 错。缓存/多用户/archived/disabled 都会让 Launcher 不显示（8.3 第 2 点、8.9 第 1 条、Q1）。
+- **反例 3**：「`checkPermission` 通过就一定能访问」→ 错。AppOps 与 SELinux 是另外两道门（8.3 第 3 点、Q5、案例 C）。
+- **反例 4**：「`INSTALL_FAILED_*` 就是根因」→ 错。同一个错误码可能来自不同阶段，必须结合 logcat 与 session 状态（8.9 第 4 条、2.3）。
+- **反例 5**：「packages.xml 正常说明内存状态正常」→ 错。运行态以 `dumpsys package` 为准，文件只是落盘（8.9 第 3 条、2.5）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出安装三段 `preparePackageLI` 行 1094 / `reconcilePackages` / `commitPackagesLocked` 行 1925 各查什么 → 回看 2.3、2.4、Q1、Q2。
+2. 把 `Settings.readLPw` 行 2985 与 `writeLPr` 行 2450 的读写顺序/备份恢复讲反 → 回看 2.5、Q4。
+3. 把「开机扫描慢」与「扫描卡住」混为一谈，或忽略 `boot_progress_pms_*` 语义 → 回看 2.2、Q6、8.5、案例 B。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本手册，并能把同一套流程迁移到只拿到 bugreport 的现场。
+
+**三句话压缩版**：
+1. **是什么**：PKMS 调试是「七层定位 + 三层证据（快照 dumpsys/logcat 阶段/packages.xml 与 SELinux）」的闭环方法，核心入口是 `dump` 行 6080 与安装三段。
+2. **怎么走**：按 8.7 的十分钟剧本：固定现象 → `pm path`/`dumpsys package` 查包与用户 → 查 installed/enabled/stopped/hidden → `pm list staged-sessions` 与 `commit` 行 1639/`streamValidateAndCommit` 行 1829 查安装链 → 失败码对 prepare 行 1094/reconcile/commit 行 1925 → 查签名 `verifySignatures` 行 510 → 权限四层（declared/granted/AppOps/SELinux）→ 组件 `resolve-activity` → dexopt/存储 → 留证。
+3. **为什么/边界**：PKMS 有读快照/写锁两条路径、安装两阶段、`packages.xml` 只是落盘、权限与 SELinux 是两套门、dexopt 可延迟；installd/内核/策略细节只给入口，不编造错误码。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画决策树（3 节）：`dumpsys package 有包吗` → 无则「查会话/扫描/可见性」；有则 `installed 吗` → 否查多用户/`PackageUserState`；是则 `组件/权限/签名对吗` → 否查解析/权限/签名；是则 `dexopt/启动正常吗`。旁边标锚点：`dump 6080`、`main 1447/构造 1740/systemReady 4075`、`commit 1639/streamValidate 1829`、`installPackagesLI 935/prepare 1094/commit 1925`、`Settings 696-698/2450/2985`、`grant 1351`；底部横条写「快照 ≠ 日志 ≠ 落盘；先状态、再阶段、后落盘/规则」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现场只有一份 bugreport，怎样按本手册的流程在有限时间里定位 PKMS 问题，且不违反复盘口径？
+- 参考思路：同——先搜 `PackageManager`/`INSTALL_FAILED`/`avc`/`boot_progress_pms`（Q9），用 `dumpsys package` 段看状态、`packages.xml` 看落盘，按 8.6 清单逐项过；不同——bugreport 是时间切片，需先定时间窗再 correlation（8.9 第 6 条），且首次/OTA 后扫描数据不能与二次开机直接比（8.3 第 5 点）。
+- **参考思路的正确性提示**：bugreport 的文件组织与各版本格式不在本文范围；只引用 Q9、8.9 第 6 条与 8.5 的字段读法。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档默画 3 节决策流程并标出 `dump` 行 6080、`installPackagesLI` 行 935、`readLPw` 行 2985、`grantRuntimePermission` 行 1351。
+2. 给定「`pm install` 成功但 Launcher 不显示」，按案例 A 与 Q1 写出从 `dumpsys package` 到 `resolve-activity` 与 `<queries>`/用户状态的排查顺序。
+3. 给定「`pm grant` 成功但功能仍被拒」，按案例 C 与 Q5 写出 AppOps、`dmesg | grep avc`、`ls -Z` 的排查与修复方向。
+
+**回到原文补课路径**：
+- 分层与方法：回看 1.1-1.4、3 节决策流程、8.3、8.9。
+- 快照与安装链：回看 2.1、2.2、2.3、2.4、8.8、Q1、Q2、Q6。
+- 状态恢复/权限/卸载：回看 2.5、2.6、2.7、Q4、Q5、Q7、Q8。
+- 排障剧本与字段：回看 8.1 三个案例、8.5 字段读法、8.6 检查清单、8.7 十分钟剧本；新版差异回看 8.4 与 `17_version_diff`。

@@ -340,6 +340,98 @@ adb shell dumpsys SurfaceFlinger --list
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把两种合成再对照一遍，而是把「知道有 Client/Device」变成「能脱稿讲清每帧怎么和 HWC 协商并闭环」。先用 ZPD 定位缺哪块脚手架，再用费曼三轮：第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到视频层、水印层等场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 多个窗口需要按前后顺序叠在一起；GPU 能画图也能混合透明度；屏幕硬件能直接叠加图层 | 不看本文能说出「为什么不全让 GPU 合成」 | 答不出先补 1.2 的 5 个 Why |
+| 最近发展区（借力可学会） | Client（GPU）vs Device（硬件）合成、同帧混合、client target 语义、validate/present 协商、Z-order 排序来源、presentAndGetReleaseFences 归还 buffer、validate 缓存优化 | 借助 1.4 决策图与 3.1 时序图，能复述一帧「判层 → 协商 → 合成 → 提交 → 收 fence」闭环 | 先看 1.4 → 合上文档画合成闭环 → 只卡壳处回看 2.x 对应小节 |
+| 超出当前区（暂不要求） | HWC HAL 内部硬件叠合与 DSI/DP 刷新时序、ComposerHal 对 HIDL/AIDL 双轨的绑定细节、CompositionEngine 的 mesh/着色器实现、HDR 色彩空间转换 | 知道它们属 HAL / ComposerHal / CompositionEngine / 色彩管理边界即可 | 读第 6 章边界说明；需要时看 `sf/02_display_pipeline`、`sf/10_version_diff` |
+
+**先行组织者（读前 30 秒）**：把一帧合成想成「小剧组拼海报」——导演（SF）按节目单（Z-order）从底层往上摆素材，能直接贴的素材交给印刷机上的硬件拼板机（Device），样式太花硬件做不了的就先在绘图板上用电脑拼好（Client），再把拼好的这一块作为一张特殊素材（client target）交给拼板机；拼板机先试排（validate）说哪些能直接拼，导演调整后正式开印（present），印完把各素材的占用凭证（release fence）还回去，供下一轮取用。
+
+**本专题 3 个代码锚点（记住这 3 处，合成闭环就锁住了）**：
+1. 合成入口：`SurfaceFlinger.cpp` 行 2630 的 `composite`；帧循环真正入口在 `Scheduler/MessageQueue.cpp` 行 51-61，行 2709 的 refresh 是本基线厂商钩子（见开头校正）。
+2. 与 HWC 的两次握手：`HWComposer.cpp` 行 395 的 `setClientTarget`（行 402 委托 `hwcDisplay->setClientTarget`）与行 516 的 `presentAndGetReleaseFences`。
+3. 优化与观测：`SurfaceFlinger.cpp` 行 2825 注释提到的 skip validation 优化方向；`dumpsys SurfaceFlinger` 中 `client composition`/`device composition` 输出与行 4783 附近的日志路径。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借决策图起步）**：不用 Client、Device、HWC、Fence 这些词，把「一帧画面交给屏幕前的最后加工」讲明白。
+
+**我的 30 秒人话版**：
+> 屏幕上叠着好几层画面，有的可以直接交给屏幕硬件按顺序贴上去，既省电又省内存；但有的效果（比如模糊、圆角、调色）屏幕硬件做不了，得先用电脑（GPU）把这些层拼成一张图，再交给硬件当作其中一层一起贴。每拼一帧前，系统会先把自己的打算告诉硬件：哪些层我打算直接交给你贴？硬件检查后回答哪些可以、哪些不行；系统就把不行的自己先用电脑拼好再交。硬件正式贴完这一帧后，会告诉系统每一层什么时候能还给 App 继续画下一张。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「电脑拼好的那张图」怎么交给硬件 | `HWComposer.cpp` 行 395 的 `setClientTarget`，行 402 委托 ComposerHal 的 `setClientTarget`（2.1 节） | 它作为一块特殊的 client target 图层交给 HWC，与其它硬件层一起叠合；全部可硬件叠时不需要它 |
+| 「先问后做」为什么每帧都要问 | 1.4 节注与 Q2：validate 每帧协商（或缓存），方案变化或显示属性变化时必须重新 validate；行 2825 注释是 skip validation 优化方向 | 硬件能叠的层数、格式、变换有限，帧内容或层集合变了就要重新确认 |
+| 「贴完告诉系统何时归还」是什么机制 | `presentAndGetReleaseFences` 行 516 取回各层 release fence，SF 据此 `releaseBuffer`（2.1、3.1 节） | 每层缓冲要等硬件真正用完才能复用，release fence 就是这张「用完凭证」 |
+
+**本轮过关标准**：合上文档，能用「节目单 + 硬件拼板机 + 绘图板 + 先试排后开印 + 归还凭证」讲清一帧合成的全过程，并说出为什么全 Device 时 SF 不碰像素。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出本专题最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：一帧里能不能同时有 Client 和 Device 合成？client target 是什么角色的 buffer？
+   - **答**：能混合。能硬件叠的层走 Device，必须 GPU 的层由 SF 合成到 client target，再经 `setClientTarget`（行 395）作为特殊层交给 HWC 与其它层一起叠。client target 来自 SF 自己的显示缓冲池，不是窗口的 buffer（Q3 追问、Q8）。
+   - **源码证据**：1.2 第 1 条、1.4 决策图、2.1 节、2.4 表格。
+2. **追问**：窗口的遮挡顺序是 SF 自己算的吗？Z-order 值是越大越靠前还是越靠后？
+   - **答**：不是 SF 自定的，而是 WMS 通过 `Transaction.setLayer` 设置，SF 只按 layer 值排序合成；layer 值大者在最上（StatusBar 最大）。改层级走控制链路，SF 只消费排序结果。
+   - **源码证据**：2.3 节知识点评述、Q4、8.1 节第 5 条。
+3. **追问**：validate 每次都把全部层重新算一遍吗？什么时候可以跳过？
+   - **答**：不是必须重算。候选方案与上次一致时可缓存/skip validation，`SurfaceFlinger.cpp` 行 2825 注释提到这一优化方向；但显示属性或层集合变化必须重新 validate。
+   - **源码证据**：1.4 节注、Q2 追问、8.3 节 skip validation 条；同时注意开头校正：行 2709 是厂商钩子，帧循环入口在 `MessageQueue.cpp` 行 51-61。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Client 合成就是软件合成」→ 错。Client 是 GPU 合成（OpenGL/Vulkan），不是 CPU 软渲染（8.1 节第 1 条）。
+- **反例 2**：「全 Device 就没有合成」→ 错。硬件也在叠合，只是不经过 GPU（8.1 节第 2 条）。
+- **反例 3**：「validate 只在启动时做一次」→ 错。每帧候选方案变化时都要协商，可缓存同方案（8.1 节第 3 条）。
+- **反例 4**：「client target 是某个窗口的 buffer」→ 错。它是 SF 自有缓冲池的合成目标（8.1 节第 4 条）。
+- **反例 5**：「layer 值越大越靠后」→ 错。越大越靠前（8.1 节第 5 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「一个 GPU 一个硬件」，说不出硬件能力受限与同帧混合 → 回看 1.2 与 Q1。
+2. 说不清 present 之后谁归还缓冲、靠什么归还 → 回看 2.1 行 516、3.1 时序、Q6。
+3. 把 `onMessageRefresh` 行 2709 当成 AOSP 原生入口或说不出合成入口行 2630 → 回看开头校正与 2.2。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘合成闭环图」讲清合成策略与 HWC 交互，并能把「硬件能力受限下先协商后执行 + 收 fence 闭环」框架迁移到视频层、系统水印层等场景。
+
+**三句话压缩版**：
+1. **是什么**：SF 每帧把 N 个 Layer 按 Z-order 合成一帧；能硬件叠的走 Device，必须 GPU 的走 Client，两者可在同一帧混合。
+2. **怎么走**：`composite` 行 2630 判层并画 client target → `setClientTarget` 行 395 交给 HWC → `validateDisplay` 协商每层能否 Device → SF 调整方案 → `presentDisplay` 提交 → `presentAndGetReleaseFences` 行 516 取回 release fence → `releaseBuffer` 归还。
+3. **为什么/边界**：Device 省电省带宽但受硬件层数/格式限制，validate 是「先问后做」，同方案可跳过（行 2825 注释）；HAL 内部叠合、ComposerHal 绑定、CompositionEngine 着色器属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧竖排 Layer 列表（低 → 高，标 Z-order 由 WMS `Transaction.setLayer` 设置）；中间画两条支路：一条「Device 直通 HWC」、一条「Client → GPU 合成到 client target」；两支汇入 `HWComposer` 框，框内写 `setClientTarget 395 → validateDisplay → presentDisplay → presentAndGetReleaseFences 516`；箭头回到下方 BufferQueue 标 `releaseBuffer`；在 validate 旁写「同方案可跳过 行 2825」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：视频播放器的视频层为什么常走 Device？系统全局水印要盖过所有窗口，怎么用本文框架实现？
+- 参考思路：视频解码输出格式通常硬件可直接叠合，走 GPU 纯属浪费（8.4 面试陷阱）；水印则是设一个比所有窗口 layer 值都大的 overlay 层（Q10），它是否走 Device 仍取决于 HWC validate 结果，若水印带复杂特效则会被并入 client target。两者最终都经过同一套 validate/present 协商闭环。
+- **参考思路的正确性提示**：水印的具体 overlay 创建属 `sf/08_practice` 实战范围，本文只给 Z-order 与合成策略层面的机制方向。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「layers → Client/Device → setClientTarget 395 → validate → present → fences 516 → releaseBuffer」闭环，并标注 2630 / 2825 两个锚点。
+2. 解释「validate 为什么需要、什么时候可跳过」「client target 不是窗口 buffer 的原因」。
+3. 给定「某 App 页面功耗偏高」，说出如何用 `dumpsys SurfaceFlinger | grep -iE "client composition|device composition"` 判断是否全 Client，并提出可能原因与优化方向。
+
+**回到原文补课路径**：
+- 两种合成与协商：重读 1.2、1.4、Q1-Q2。
+- 代码闭环：重读 2.1-2.2、3.1、Q3/Q6。
+- Z-order 与功耗：重读 2.3、Q4-Q5、第 5 章第 3 步；上下游见 `sf/04_buffer_queue`、`sf/03_vsync_sync`，定制见 `sf/08_practice`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。
 
 ---

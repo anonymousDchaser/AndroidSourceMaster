@@ -21,6 +21,49 @@
 
 **先记住三句话**：①App 画内容，SF 只做合成；②BufferQueue 传像素，Transaction 传属性；③一切按 VSync 拍子批量进行。带着这三句话进 Stage 1。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant WMS as WindowState Java 行832
+    participant SC as SurfaceControl
+    participant App as App Choreographer 行752
+    participant BQ as BufferQueue
+    participant MQ as MessageQueue 行39 到 65
+    participant SF as SurfaceFlinger 行2343 2630
+    participant HWC as HWComposer 行395
+    participant ADB as adb dumpsys
+    WMS->>SC: t.setPosition 行833
+    SC->>SF: nativeApplyTransaction 行121 行2879
+    SF->>SF: createLayer 行5659 优先 createBufferStateLayer 行5673
+    App->>BQ: dequeueBuffer 行454
+    App->>App: doFrame 行752 执行三类回调
+    App->>BQ: queueBuffer 行882 携带 release fence
+    BQ-->>SF: 新 buffer 入队
+    SF->>MQ: dispatchFrame 行39 置 mFramePending 行40
+    Note over MQ: VSync 到达只排一条消息 行43
+    MQ->>SF: handleMessage 调用 commit 行56
+    alt commit 返回 false 行57
+        SF-->>MQ: 直接 return 本帧不合成
+    else commit 成功
+        MQ->>SF: composite 行60
+        SF->>SF: traverseInZOrder 收集 layers 行2662
+        SF->>SF: 收集 layersWithQueuedFrames 行2666
+        SF->>SF: present 行2727 在 composite 内部
+        SF->>HWC: getDeviceCompositionChanges 行407
+        alt 存在必须 GPU 合成的图层
+            SF->>HWC: setClientTarget 行402
+        else 纯 Device 合成
+            SF->>HWC: 直接传原始 layer
+        end
+        SF->>SF: recordFrameDuration 行2733
+        MQ->>SF: sample 行61
+    end
+    ADB->>SF: --list 对应 listLayersLocked 行6155
+    ADB->>SF: --timestats 读取计时数据
+    SF-->>ADB: 图层名与帧时长分布
+```
+**看图要点**：这条主干把 WMS 建层、App 绘制、BufferQueue 交回、MessageQueue 调度、commit/composite/present 到 HWC 提交串成一条时间线，注意 present 在 composite 内部且 commit 返回 false 会早退。
+
 ---
 
 ## Stage 1：找到 SF 的「心跳」——真正调用 commit/composite 的是谁
@@ -35,6 +78,29 @@
   1. 行 39–45：`mFramePending.exchange(true)` 保证同一时刻只排队一个帧消息，`vsyncId` 与 `mExpectedVsyncTime` 被暂存；这是「攒批」的入口，不是丢帧。
   2. 行 51–61：顺序是 `commit`（行 56）→ `composite`（行 60）→ `sample`（行 61）。`commit` 返回 false 时行 57 直接 `return`，本帧不合成——这是「没活不画」的省电分支。
   3. 行 54：`const nsecs_t frameTime = systemTime();` 取的是**当前系统时间**，真正的 vsync 信息通过 `mVsyncId` / `mExpectedVsyncTime` 单独传入（行 41–42）。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant MQ as MessageQueue.cpp 行39 到 65
+    participant SF as SurfaceFlinger
+    App->>MQ: dispatchFrame 第1次
+    MQ->>MQ: mFramePending.exchange true 行40
+    Note over MQ: vsyncId 与 mExpectedVsyncTime 暂存 行41-42
+    App->>MQ: dispatchFrame 第2次
+    MQ-->>App: pending 已置位 不重复排队 行43
+    MQ->>MQ: handleMessage 取 systemTime 行54
+    MQ->>SF: commit 行56
+    alt commit 返回 false
+        MQ->>SF: 行57 直接 return 本帧结束
+    else commit 返回 true
+        MQ->>SF: composite 行60
+        MQ->>SF: sample 行61
+    end
+    SF-->>MQ: 本帧处理完成
+```
+**看图要点**：一帧只排一条消息靠行 40 的 pending 标志，真正处理在 handleMessage 行 51 到 61 的 commit、composite、sample 顺序。
+
 - **自测问题**：一帧里 App 连续 queue 了 3 次 buffer，SF 调用几次 `composite`？依据是哪一行？（一次；依据行 40 的 pending 标志与行 43 的单条消息。）
 
 ---
@@ -51,6 +117,30 @@
   1. 行 2343 `SurfaceFlinger::commit(...)` 对应 Stage 1 行 56 的调用；行 2360–2364 是 `#ifdef MTK_SF_MSYNC` 包裹的 `mMSyncSfApi->onMessageInvalidate()`——**厂商定制，不是 AOSP 的 invalidate 消息**。
   2. 行 2662–2665 通过 `mDrawingState.traverseInZOrder` 收集 `refreshArgs.layers`；行 2666–2670 单独收集 `mLayersWithQueuedFrames`，即「本帧有新 buffer 的层」，用于优化合成范围。
   3. 行 2727 `mCompositionEngine->present(refreshArgs)` **就在 `composite` 函数体内**，所以本基线的 present 不是独立调用；行 2733 `recordFrameDuration`、行 2735 `onPostComposition` 是收尾。原专题把 present 单列成一段是概念划分，读码时要合并理解。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant MQ as MessageQueue
+    participant SF as SurfaceFlinger.cpp
+    participant HW as HWComposer
+    MQ->>SF: commit 行2343
+    SF->>SF: 应用事务 行2343-2359
+    opt MTK_SF_MSYNC 行2360-2364
+        SF->>SF: onMessageInvalidate 厂商定制
+    end
+    SF-->>MQ: 返回 commit 结果
+    MQ->>SF: composite 行2630
+    SF->>SF: mDrawingState.traverseInZOrder 收集 layers 行2662
+    SF->>SF: 收集 mLayersWithQueuedFrames 行2666
+    SF->>SF: mCompositionEngine present refreshArgs 行2727
+    opt 需要 HWC 协商
+        SF->>HW: getDeviceCompositionChanges 行407
+    end
+    SF->>SF: recordFrameDuration 行2733
+    SF->>SF: onPostComposition 行2735
+```
+**看图要点**：commit 在行 2343、composite 在行 2630，而 present 就在 composite 函数体内行 2727，MTK_SF_MSYNC 的 onMessageInvalidate 是厂商定制不是 AOSP 主链。
+
 - **自测问题**：`commit` 返回 false 后，行 2727 会不会执行？为什么？（不会，Stage 1 行 56–58 已经 return。）
 
 ---
@@ -69,6 +159,30 @@
   1. 行 4119 `mAppConnectionHandle`、行 4124 `mSfConnectionHandle`（行 4123 处还挂了 `InterceptVSyncsCallback`）；行 3134/3135 分别统计两路连接数。前者给 App 的 Choreographer，后者驱动 SF 自己的合成。
   2. 不是两套时钟：`DispSyncSource.cpp` 行 162 把 `onVsyncCallback` 注册给同一个 dispatch，行 203–216 收到回调后调用 `callback->onVSyncEvent(...)`；`EventThread.cpp` 行 251 `mVSyncSource->setCallback(this)` 接收后再分发给各连接。相位差由配置决定（见 03 陪读）。
   3. `SurfaceFlinger.cpp` 行 2248 定义 `setVsyncEnabled(bool)`，行 4114 在关屏/无显示路径调用 `setVsyncEnabled(false)`。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant HW as 硬件 VSync
+    participant DS as DispSyncSource.cpp
+    participant ET as EventThread.cpp
+    participant App as App Choreographer
+    participant SF as SurfaceFlinger.cpp
+    HW->>DS: 硬件 vsync 时钟
+    DS->>DS: 行149 构造 行162 注册 onVsyncCallback
+    DS->>DS: 行203 onVsyncCallback 收到回调
+    ET->>DS: 行251 setCallback this
+    DS->>ET: 行216 callback onVSyncEvent
+    ET->>App: mAppConnectionHandle 行4119 分发
+    ET->>SF: mSfConnectionHandle 行4124 分发
+    SF->>SF: 行3134 行3135 统计两路连接数
+    SF->>SF: 行4123 挂 InterceptVSyncsCallback
+    alt 关屏或无显示路径
+        SF->>SF: setVsyncEnabled false 行4114 定义行2248
+    end
+    ET-->>App: 相位差由 VsyncConfiguration 配置决定 见 03 陪读
+```
+**看图要点**：App 与 SF 是同一 DispSyncSource 时钟上的两条连接，两个句柄分别在行 4119 与行 4124，不是两套时钟。
+
 - **自测问题**：把窗口透明度从 0.5 改成 0.8，会新增一路 VSync 连接吗？（不会；属性走 Transaction，连接是启动时建立的固定两路。）
 
 ---
@@ -87,6 +201,31 @@
   1. `WindowState.java` 行 832 检查 `mSurfaceControl` 有效性，行 833 `t.setPosition(mSurfaceControl, ...)`；行 2632 的 `mWinAnimator.mSurfaceController` 是动画器操作同一句柄的入口。这里只有「描述」，没有像素。
   2. `SurfaceControl.java` 行 2983 `setPosition` → 行 2985 `nativeSetPosition`；行 2844 `apply()` → 行 2876/2879 `apply(boolean)` → `nativeApplyTransaction`（行 121）。属性是一批原子生效的。
   3. `SurfaceFlinger.cpp` 行 5659 `createLayer`，行 5673 优先 `createBufferStateLayer`（定义于行 5778）；`createBufferQueueLayer` 在行 5742 保留为另一条路径。显示设备的挂接在行 3492 `processDisplayAdded`。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant WMS as WindowState.java
+    participant SC as SurfaceControl.java
+    participant Trans as Transaction
+    participant SF as SurfaceFlinger.cpp
+    participant Layer as Layer 子类
+    WMS->>WMS: 检查 mSurfaceControl 有效 行832
+    WMS->>Trans: t.setPosition 行833
+    WMS->>Trans: 动画器 mSurfaceController 改同一句柄 行2632
+    SC->>SC: setPosition 行2983 调 nativeSetPosition 行2985
+    SC->>Trans: apply 行2844 转 apply boolean 行2879
+    Trans->>SF: nativeApplyTransaction 声明行121 原子生效
+    SF->>SF: createLayer 行5659
+    alt 优先路径
+        SF->>Layer: createBufferStateLayer 行5673 定义行5778
+    else 另一条路径
+        SF->>Layer: createBufferQueueLayer 行5742
+    end
+    SF->>SF: processDisplayAdded 行3492 挂接显示设备
+    SF-->>Trans: 图层描述生效 不涉及像素
+```
+**看图要点**：WMS 只持有并修改图层描述，属性经 Transaction 行 2844 与 nativeApplyTransaction 行 121 原子生效，SF 侧 createLayer 行 5659 优先走 createBufferStateLayer 行 5673。
+
 - **自测问题**：为什么属性必须打包成 Transaction 一次生效？（一帧是快照，位置与透明度若分两次生效会看到中间态。）
 
 ---
@@ -103,6 +242,30 @@
   1. 行 395–397 签名含 `slot`、`acquireFence`、`target`、`dataspace`；行 402 直接委托 `hwcDisplay->setClientTarget(slot, target, acquireFence, dataspace)`，行 403 检查 HAL 返回值。
   2. 只在存在必须 GPU 合成的图层时才需要 client target（概念来自专题 2.5）；纯 Device 合成时 SF 传原始 layer 给 HWC。
   3. 行 407 `getDeviceCompositionChanges(...)` 是方案协商的封装；HWC 内部如何叠合、如何刷新属 HAL/驱动边界，本陪读不展开。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant HWC as HWComposer.cpp
+    participant Disp as hwcDisplay
+    participant HAL as HWC HAL
+    participant GPU as GPU RenderEngine
+    SF->>HWC: setClientTarget 行395 传 slot acquireFence target dataspace
+    HWC->>Disp: setClientTarget slot target acquireFence dataspace 行402
+    Disp-->>HWC: 返回 HAL 结果
+    HWC->>HWC: 行403 检查返回值
+    alt 存在必须 GPU 合成的图层
+        GPU->>SF: 产出 client target 与 acquireFence
+        SF->>HWC: 按行395 签名提交 client target
+    else 纯 Device 合成
+        SF->>HWC: 传原始 layer 不需要 client target
+    end
+    SF->>HWC: getDeviceCompositionChanges 行407 封装方案协商
+    HWC-->>SF: 返回合成方案
+    Note over HWC: 内部叠合与刷新属 HAL 驱动边界 本陪读不展开
+```
+**看图要点**：setClientTarget 行 395 只在存在必须 GPU 合成的图层时使用，行 402 直接委托 hwcDisplay，方案协商封装在行 407。
+
 - **自测问题**：`setClientTarget` 的 `acquireFence` 表达什么语义？（GPU 合成结果何时可读，HWC 需等它就绪。）
 
 ---
@@ -119,6 +282,32 @@
   1. `adb shell dumpsys SurfaceFlinger --list` 列出图层名，可对应 Stage 4 创建的 Layer。
   2. `adb shell dumpsys SurfaceFlinger --timestats` 是 FrameTimeline 的 dumpsys 出口之一，数据由行 2733 的计时与 `FrameTimeline.cpp:842 setSfPresent` 汇总。
   3. `adb logcat -s SurfaceFlinger` 过滤 `vsync|refresh` 观察开关；看不到时以源码分支为准，不要假设厂商一定打开日志。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant SF as SurfaceFlinger
+    participant TL as FrameTimeline
+    participant Log as adb logcat
+    ADB->>SF: dumpsys SurfaceFlinger --list
+    SF->>SF: listLayersLocked 对照 createLayer 行5659
+    SF-->>ADB: 图层名列表 对应 Stage4 创建的 Layer
+    ADB->>SF: dumpsys SurfaceFlinger --timestats
+    SF->>SF: recordFrameDuration 行2733 计时数据
+    SF->>TL: FrameTimeline.cpp 行842 setSfPresent 汇总
+    TL-->>SF: 帧时长分布
+    SF-->>ADB: --timestats 帧分布输出
+    ADB->>ADB: dumpsys SurfaceFlinger grep refresh rate vsync
+    ADB->>Log: adb logcat -s SurfaceFlinger
+    alt 关屏或静止路径
+        Log-->>ADB: vsync 关闭相关日志 行2248 行4114
+    else 无相关日志
+        Log-->>ADB: 以源码分支为准 不假设厂商打开日志
+    end
+    ADB->>ADB: 对照 composite 行2630 与 setClientTarget 行395
+```
+**看图要点**：验证图把每条 dumpsys 命令对应到 SF 侧的出口方法与行号，Layer 常驻但静止时没有新 buffer 触发合成。
+
 - **自测问题**：静止画面时 `--list` 里的 Layer 会消失吗？（不会，Layer 仍在，只是没有新 buffer 触发合成。）
 
 ```bash

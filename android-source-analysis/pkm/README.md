@@ -6,6 +6,8 @@
 >
 > 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。行号由基线源码实测 `grep -n` / `sed -n` 取得。
 > 联系邮箱：`lzxDchaser@126.com`。
+>
+> 每个编号专题另附第 9 章「维果茨基 ZPD 学习路径与费曼三轮迭代」：三区定位 + 费曼 3 轮（讲给门外汉 / 讲给同事扛追问 / 讲给面试官并迁移）。
 
 ## 一、这个体系解决什么问题
 
@@ -68,7 +70,7 @@ graph LR
 | `17_version_diff/` | Android 14/15/16 PKMS 差异、app archiving、源码位置 | [PKMS版本演进与Android14-16差异](17_version_diff/PKMS版本演进与Android14-16差异.md) |
 | `18_debugging/` | dumpsys package、pm、packages.xml、安装失败码调试 | [PKMS调试手册](18_debugging/PKMS调试手册.md) |
 | `demos/` | 10 篇可落地 Demo | [Demo 库](demos/README.md) |
-| `reading/` | 8 篇源码陪读 | [陪读专区](reading/README.md) |
+| `reading/` | 8 篇源码陪读，每篇含全景时序图与每 Stage 局部时序图 | [陪读专区](reading/README.md) |
 
 ## 四、三条学习路线
 
@@ -122,7 +124,7 @@ graph LR
 
 ## 六、源码陪读（8 篇）
 
-启动、安装、扫描解析、Settings、权限、Intent、签名、dexopt 各一篇，读码路线见 [reading/README.md](reading/README.md)。
+启动、安装、扫描解析、Settings、权限、Intent、签名、dexopt 各一篇，每篇含 1 张全景时序图 + 每个 Stage 1 张局部时序图，读码路线见 [reading/README.md](reading/README.md)。
 
 ## 七、文档规范
 

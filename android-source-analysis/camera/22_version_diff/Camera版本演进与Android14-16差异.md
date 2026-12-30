@@ -568,6 +568,105 @@ adb logcat -s CameraService CameraExtensionSession Camera3Device
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把版本差异从「背年表」变成「会判断新特性卡在哪一层」：先用 ZPD 找到自己是缺 13 基线、缺能力查询还是缺版本约束，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛追问与反例、第 3 轮压缩成三句话并迁移到下一次版本升级。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 了解 Android 13 Camera 栈、知道 AIDL 与 HIDL 是两种 HAL 接口 | 不看本文能说出「Android 13 把 Camera HAL 主干迁到 AIDL」 | 答不出先补 1.1、1.2 |
+| 最近发展区（借力可学会） | Android 14 Ultra HDR `JPEG_R` 与 CameraExtension 增强、Android 15 Low Light Boost 与手动闪光强度、Android 16 Hybrid AE / CCT / HEIC UltraHDR / 车载共享相机、升级检查清单 | 借助 1.4 版本总表与 2.1-2.7 路径索引，能对每个新特性说出「哪层能力、怎么查、失败如何回退」 | 先看 1.4 与 2.1 → 合上文档口述 → 只卡壳处回看对应小节与源码路径 |
+| 超出当前区（暂不要求） | Android 14/15/16 的 HAL/ISP 具体实现、Ultra HDR 增益图压缩算法、vendor 配置细节、新版本行号 | 知道版本差异只给路径与 tag，落地前按 `android-14.0.0_r*`/`android-15.0.0_r*`/`android-16.0.0_r*` 复核即可 | 读第 6 章边界说明；按 2.7 源码位置索引查对应 tag |
+
+**先行组织者（读前 30 秒）**：版本升级像每年给相机加新本事——Android 13 先把「新特性只走 AIDL 这条新路」定下来；14 年加 Ultra HDR 与扩展会话的延迟/进度/后视预览；15 年把暗光提亮预览/录像（Low Light Boost）和手动闪光强度交给 App；16 年补半手动曝光/白平衡（Hybrid AE、CCT）、HEIC UltraHDR 和车载共享相机。每年都问三句：**HAL 支不支持？API key 在不在？行为约束有没有变？**
+
+**本专题 3 个代码锚点（记住这 3 处，版本差异就不会只背年表）**：
+1. `ImageFormat.JPEG_R` 与 `map.getOutputSizes(ImageFormat.JPEG_R)`：Android 14 Ultra HDR 的入口与回退判断。
+2. `CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY`（值 6）与 `CaptureResult.CONTROL_LOW_LIGHT_BOOST_STATE`：Android 15 Low Light Boost 的开关与状态。
+3. `CameraManager.openSharedCamera()`、`CameraSharedCaptureSession` 与 `/system_ext/etc/shared_session_config.xml`：Android 16 车载共享相机的入口与配置。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 AIDL、metadata、gain map 这些词，把「每年相机新增了什么、为什么旧设备可能用不上」讲明白。
+
+**我的 30 秒人话版**：
+> 安卓相机的本事一年比一年多：14 年让照片既能给普通屏幕看、又能在高亮屏上显示更亮的高光（Ultra HDR），还给扩展拍照加上进度和先看后修；15 年让暗处录视频/预览能自动变亮，闪光灯也能调强弱；16 年补上「半自动」曝光和白平衡、更省空间的 HDR 照片格式，还有几个车载应用共用同一颗摄像头。但这些新本事大多只在新一代相机接口上才有，而且设备不支持时程序必须自己查、自己退回旧做法。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么新功能要挑 HAL | 2.1 节：Android 13 起 AIDL 是主干，`hardware/interfaces/camera/provider/aidl/` 与 `device/aidl/`；HIDL 侧基本冻结 | 13+ 新增能力只保证 AIDL 可用（1.2 节、Q1） |
+| `JPEG_R` 和普通 JPEG 差在哪 | 2.2 节：`JPEG_R` 是普通 JPEG 的超集，SDR 基础图 + 增益图；`getOutputSizes(ImageFormat.JPEG_R)` 为空就回退 | 普通屏照常显示，HDR 屏用增益图还原高动态（Q2） |
+| 暗光变亮和夜景模式是一回事吗 | 2.4 节：Low Light Boost 是 AE 模式 `CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY`（值 6），实时提亮连续流；Night 扩展是多帧静态图 | 一个管预览/录像，一个管拍一张高质量夜景（Q4） |
+
+**本轮过关标准**：合上文档，能按 13/14/15/16 各说一句「这一年版相机主线变化」，并说出「为什么新 API 编译过不等于能用」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 Android 13 之后的新 Camera 特性只在 AIDL HAL 上可用？
+   - **答**：Android 13 引入 AIDL Camera HAL，框架同时兼容 HIDL，但新增 metadata、stream use case、扩展统计等只加在 AIDL 接口上；HIDL 的 `@3.x` 版本化结构难以继续扩展。定制新特性前先确认 provider 是 AIDL。
+   - **源码证据**：`hardware/interfaces/camera/provider/aidl/`、`device/aidl/`、`hardware/google/camera/common/hal/aidl_service/`、`frameworks/av/services/camera/libcameraservice/common/aidl/` 与 `VtsAidlHalCameraProvider_TargetTest`（2.1 节、Q1；路径以对应版本 tag 为准）。
+2. **追问**：`JPEG_R` 保存后，为什么不能在老看图软件里正常显示？
+   - **答**：`JPEG_R` 是普通 JPEG 的超集，SDR 设备按普通 JPEG 显示没问题；但保存/分享链路要识别 `JPEG_R`，否则会被当成损坏的 JPEG。AOSP 有三档实现：软件合成 `JpegRCompositeStream`、HAL SDR JPEG + P010 增益图、HAL 直接支持。
+   - **源码证据**：2.2 节 `ImageFormat.JPEG_R`、`frameworks/base/media/java/android/media/ImageFormat.java`、`frameworks/av/services/camera/libcameraservice/api2/`，以及软件合成档位属性 `ro.camera.enableCompositeAPI0JpegR`。
+3. **追问**：Low Light Boost 和 Night Mode 扩展到底怎么选？有哪些限制？
+   - **答**：Low Light Boost 是实时提亮预览/录像的 AE 模式，Night 扩展是多帧拍照；Low Light Boost 最多两个输出 Surface、目标帧率不能高于 30fps、激活时闪光灯/手电筒可能不可用，不支持时设置会回退为 `CONTROL_AE_MODE_ON`。
+   - **源码证据**：2.4 节 `CONTROL_AE_AVAILABLE_MODES`、`CONTROL_LOW_LIGHT_BOOST_STATE`、`CONTROL_LOW_LIGHT_BOOST_INFO_LUMINANCE_RANGE`（Q4、Q5）。
+4. **追问**：Android 16 的共享相机怎么判定主/从客户端？为什么限制多？
+   - **答**：`CameraManager.openSharedCamera()` 打开共享会话，`onOpenedInSharedMode()` 告知 primary/secondary；primary 能创建请求/改参数，secondary 只能 start/stop streaming；不支持 burst、extension session、high-speed、offline、reprocess，配置在 `/system_ext/etc/shared_session_config.xml`，不匹配会创建失败。
+   - **源码证据**：2.6 节与 Q9、`CameraSharedCaptureSession.java`、`CameraManager.java`、`CameraDevice.java`。
+5. **追问**：从 Android 13 升级到 14/15/16，定制要检查什么？
+   - **答**：HAL 确认 AIDL provider、metadata、stream combination、VTS；App 逐个新 key 做 `CameraCharacteristics` 能力查询与回退；行为检查输出 Surface 数、帧率、闪光、共享会话限制；排障看 `dumpsys media.camera`、`lshal`、`adb logcat -s CameraService CameraExtensionSession Camera3Device`。
+   - **源码证据**：2.7 节新版源码位置索引与 Q10 升级清单；用 `Build.VERSION.SDK_INT` + 能力查询双判断。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Android 14 所有设备都支持 Ultra HDR」→ 错，必须 `getOutputSizes(ImageFormat.JPEG_R)` 查询，为空就回退普通 JPEG（2.2 节、8.4 节）。
+- **反例 2**：「Low Light Boost 可以随便开多路输出、高帧率」→ 错，最多两路、目标帧率不能高于 30fps（2.4 节、Q5）。
+- **反例 3**：「共享相机所有 App 都能用」→ 错，第三方 App 不一定允许，且 session 类型受限（2.6 节、8.4 节）。
+- **反例 4**：「编译过就能用」→ 错，新 key 可能不存在或 HAL 不支持，必须查 `CameraCharacteristics`（8.1 节）。
+- **反例 5**：「HIDL 也会同步拿到新特性」→ 错，13+ 新能力只保证 AIDL（1.2 节、Q1）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会背年表，说不出「HAL 能力 → 框架 API → App 行为」三层推进 → 回看 1.2、1.3、1.4。
+2. 把 `JPEG_R` 当普通 JPEG，或把 Low Light Boost 当 Night 多帧 → 回看 2.2、2.4。
+3. 说不出「先查 `CameraCharacteristics` / `getOutputSizes` 再回退」——命中就回看 2.2、2.4、2.6、Q10。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 13→16 的演进，并能把「三层检查」迁移到下一次版本评估或新特性引入。
+
+**三句话压缩版**：
+1. **是什么**：Android 13 起 AIDL 是 Camera HAL 主干；14 把 Ultra HDR（`JPEG_R`）与扩展会话可观测性做成平台能力；15 下放暗光预览（Low Light Boost）与手动闪光强度；16 补齐专业 3A（Hybrid AE、CCT/色调）、HEIC UltraHDR 与车载共享相机。
+2. **怎么走**：每个新特性都按「HAL 能力 → 框架 API key → App 行为/约束」三层核对：先看 provider 是 AIDL 还是 HIDL（`lshal | grep camera` 只能看 HIDL，AIDL 看 `dumpsys media.camera`），再查 `CameraCharacteristics`/`getOutputSizes`，最后查行为限制并准备回退。
+3. **为什么/边界**：新特性依赖 HAL/ISP/传感器，不是「有类就行」；13+ 新能力只在 AIDL 上扩展；新版本内容来自公开 AOSP/官方文档，落地前用对应 tag 源码复核，不给新版本行号。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条时间轴四格：`Android 13`（AIDL 主干、CameraExtension 公开）→ `Android 14`（Ultra HDR `JPEG_R`、Extension 延迟/进度/postview）→ `Android 15`（Low Light Boost、手动闪光强度、HDR headroom）→ `Android 16`（Hybrid AE、CCT/色调、HEIC UltraHDR、共享相机）。每格下面写一行「怎么查」：`lshal | grep camera`、`dumpsys media.camera`、`getOutputSizes(ImageFormat.JPEG_R)`、`CONTROL_AE_AVAILABLE_MODES`、`CameraManager.openSharedCamera()`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：面对 Android 下一个版本的某个新 Camera 特性，或给车机引入共享相机，怎么判断现有设备/方案能不能接？
+- 参考思路：套用三层检查——第一层 HAL：provider 是否 AIDL、目标 tag 路径是否有对应接口；第二层 API：新 key 是否在 `CameraCharacteristics`、`CaptureRequest` 中存在；第三层行为：输出 Surface 数、帧率、session 类型限制是否与现有组合冲突，并准备能力查询失败时的回退路径。
+- **参考思路的正确性提示**：本文版本内容只给路径与版本 tag；新特性的具体字段与限制以对应 tag 源码与官方文档为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，用一句话说出 Android 14/15/16 各自最核心的 Camera 变化，并各给一个验证命令。
+2. 解释 `JPEG_R` 与 `HEIC_ULTRAHDR` 各解决什么问题、为什么都要先做能力查询。
+3. 列出 Low Light Boost 的三条限制，并说明不支持时如何确认已回退到 `CONTROL_AE_MODE_ON`。
+
+**回到原文补课路径**：
+- 版本总表与三层维度：回看 1.3、1.4。
+- Android 14：回看 2.2、2.3、Q2、Q3。
+- Android 15：回看 2.4、2.5、Q4、Q5、Q6。
+- Android 16：回看 2.6、Q7-Q9；源码路径索引见 2.7；升级清单见 Q10、8.3。
+
+---
+
 ## 参考来源
 
 - [Camera HAL（AOSP）](https://source.android.com/docs/core/camera/camera3)

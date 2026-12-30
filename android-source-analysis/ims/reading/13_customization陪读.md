@@ -24,6 +24,38 @@
 | 外接设备热插拔 | [`../demos/09_hotplug/外接设备策略Demo.md`](../demos/09_hotplug/外接设备策略Demo.md) |
 | 车载输入安全 | [`../demos/10_security/车载输入安全Demo.md`](../demos/10_security/车载输入安全Demo.md) |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant EventHub as EventHub
+    participant InputReader as InputReader
+    participant Blocker as UnwantedInteractionBlocker
+    participant Classifier as InputClassifier
+    participant Dispatcher as InputDispatcher
+    participant Policy as PhoneWindowManager
+    participant Focus as InputMonitor
+    participant Switch as 属性开关
+    EventHub ->> InputReader: 1533 getEvents 采集面 hook 设备白名单
+    InputReader ->> Blocker: InputManager.cpp 63-66 装配时 listener 指向 blocker
+    Blocker ->> Blocker: 342 notifyMotionLocked 加工面 防误触与手套
+    Blocker ->> Classifier: 过滤后送入 classifier
+    Classifier ->> Dispatcher: 分类完成后交给 dispatcher
+    Dispatcher ->> Dispatcher: 1006 enqueueInboundEventLocked 分发面入队
+    Policy ->> Dispatcher: JNI 1216 与 4270 interceptKeyBeforeQueueing 策略面 超 50ms 告警
+    alt 注入通道
+        Policy ->> Dispatcher: 4215 injectInputEvent 绕过 reader 与 blocker 直接 4379 入队
+    end
+    Focus ->> Dispatcher: 358 到 458 requestFocus 到 6267 setFocusedWindow 同步输入焦点
+    Dispatcher ->> Dispatcher: 5849 onAnrLocked 与 18023 isAnrDeferrable 是 ANR 面
+    Dispatcher ->> Dispatcher: 572 与 1060 PerfBoost 与 941 isStaleEvent 是时页面
+    alt 定制补丁开启 persist.sys.demo.xxx
+        Switch ->> Blocker: 属性为真才进入定制判定分支
+    end
+    Note over InputReader: InputReaderThread 与 InputDispatcherThread 已无实现 改用 InputThread 加 lambda InputReader.cpp 67-68 与 InputDispatcher.cpp 616-617
+    Note over Blocker: 分发关键路径 hook 不能做同步 I/O 超过 50ms 会告警
+```
+**看图要点**：事件流是 `InputReader` → `UnwantedInteractionBlocker` → `InputClassifier` → `InputDispatcher`，定制按十个面选最小 hook；所有补丁必须带默认关的属性开关。
+
 ---
 
 ## Stage 1（第一步）：先读 hook 点表格——把需求落到事件流的某一段
@@ -64,6 +96,30 @@
 | ANR | `InputDispatcher::onAnrLocked` 5849；`AnrController` 63 | 信息增强、延后分支 |
 | 通道 | `android_view_InputChannel.cpp` 143-170 | 通道创建与调试 |
 | 时延 | PerfBoost 572-584 / 1060-1075；`isStaleEvent` 941 | 触摸 boost、积压裁剪 |
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IMgr as InputManager.cpp
+    participant EH as EventHub
+    participant UIB as UnwantedInteractionBlocker.cpp
+    participant JNI as com_android_server_input_InputManagerService.cpp
+    participant Disp as InputDispatcher.cpp
+    participant Focus as InputMonitor
+    participant AMS as ActivityManagerService
+    IMgr ->> IMgr: 58 注释写明 InputReader 到 blocker 到 classifier 到 dispatcher
+    IMgr ->> Disp: 63-66 依次创建 dispatcher classifier blocker reader
+    IMgr ->> UIB: reader 的 listener 指向 blocker
+    EH ->> EH: 采集面 hook getEvents 1533 与 openDeviceLocked 1932
+    UIB ->> UIB: 加工面 hook notifyMotion 328 与 notifyMotionLocked 342
+    JNI ->> JNI: 1216-1246 interceptKeyBeforeQueueing 与 interceptMotionBeforeQueueing
+    Disp ->> Disp: 4270 与 4309 调策略拦截 超 SLOW_INTERCEPTION_THRESHOLD 50ms 告警 101
+    Disp ->> Disp: 4215 injectInputEvent 归分发面 4379 直接进 inbound 队列
+    Focus ->> Disp: 358 setInputFocusLw 到 6267 setFocusedWindow
+    AMS ->> AMS: 18023-18024 isAnrDeferrable 是 ANR 面的延后分支
+    Note over Disp: InputReaderThread 与 InputDispatcherThread 已无实现 改用 InputThread 加 lambda 见 616-617 与 InputReader.cpp 67-68
+```
+**看图要点**：装配顺序决定定制落点——采集、加工、策略、分发、焦点、ANR、时延各面对应不同 hook，分发关键路径的 hook 有 50ms 告警阈值。
 
 **自测问题**：
 - 防误触应该改 reader 还是 blocker？（答：blocker，行 342-354。）
@@ -108,6 +164,34 @@
   → 应用收到 KeyEvent
 ```
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant EventHub as EventHub.cpp
+    participant KCM as KeyCharacterMap.cpp
+    participant KLM as KeyLayoutMap.cpp
+    participant JNI as NativeInputManager
+    participant IMS as InputManagerService
+    participant PWM as PhoneWindowManager
+    participant Disp as InputDispatcher
+    EventHub ->> EventHub: 985 mapKey 进入
+    EventHub ->> KCM: 先试 KeyCharacterMap.mapKey 405 对应 KCM 优先
+    alt KCM 命中
+        KCM -->> EventHub: 返回映射结果
+    else 未命中
+        EventHub ->> KLM: 1003 再查 keyLayoutMap.mapKey 160 兜底
+        KLM ->> EventHub: 172-173 写 outKeyCode 与 outFlags 查不到置 AKEYCODE_UNKNOWN 167
+    end
+    EventHub ->> KCM: 1010 tryRemapKey 436 按 metaState 二次重映射 keyCode
+    EventHub ->> JNI: 可选策略层 interceptKeyBeforeQueueing 1216-1246
+    JNI ->> IMS: 3003-3004 转调 Java 层
+    IMS ->> PWM: 3659 interceptKeyBeforeQueueing 决定是否放行或改写
+    PWM ->> Disp: 放行后由 findFocusedWindowTargetsLocked 1915 找焦点窗口
+    Disp ->> Disp: 5924-5945 doInterceptKeyBeforeDispatchingCommand 返回 SKIP 或 CONTINUE 或 TRY_AGAIN_LATER
+    Note over IMS: 改完 .kl 调 reloadKeyboardLayouts 568-572 让 reader 重新加载
+```
+**看图要点**：映射层先查 `.kcm` 再 `.kl` 兜底，之后 `tryRemapKey` 只改 keyCode；策略层在 `interceptKeyBeforeQueueing` 按系统状态决定放行或改写。
+
 **自测问题**：
 - `.kl` 和 `.kcm` 谁决定「字符」？（答：`.kcm`；`.kl` 只到 keyCode。）
 - `tryRemapKey` 与 `interceptKeyBeforeQueueing` 的区别是什么？（答：前者在映射阶段按 metaState 替换 keyCode，后者在策略阶段按系统状态决定是否放行/改写。）
@@ -140,6 +224,30 @@
 | 最终 keyCode | `adb shell getevent -il` + `adb logcat -s InputReader:*` |
 | 分发是否到达 | `adb shell dumpsys input` 看 focused window / waitQueue |
 | 过滤计数 | Demo 里扩展的 dump 字段（按各 Demo 文档） |
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant Demo02 as Demo02 按键重映射
+    participant EventHub as EventHub
+    participant Demo03 as Demo03 触摸过滤
+    participant UIB as UnwantedInteractionBlocker
+    participant Demo05 as Demo05 输入 ANR
+    participant AMS as ActivityManagerService
+    Dev ->> Demo02: 优先选 A 版 .kl 配置文件 零代码可整包回退
+    Demo02 ->> EventHub: B 版插在 mapKey 985-1003 末尾 tryRemapKey 之后 约 1014
+    Note over EventHub: 放更早会被后续映射覆盖 放 tryRemapKey 之后作为最终裁决
+    Dev ->> Demo03: 对照触摸过滤 demo
+    Demo03 ->> UIB: notifyMotionLocked 342 按 pointer id 成对处理 DOWN 与 UP
+    Note over UIB: 只丢 DOWN 不丢 UP 会留下卡住的指针
+    Dev ->> Demo05: 对照输入 ANR demo
+    Demo05 ->> AMS: 复用 18023-18024 isAnrDeferrable 不直接改死超时
+    Note over Dev: 开关统一 persist.sys.demo.xxx 默认 0 开启才走定制分支
+    Dev ->> Dev: 验证 getprop 看开关 getevent -il 看 keyCode dumpsys input 看 focused window 与 waitQueue
+    Dev ->> EventHub: 回退 A 版时恢复备份 .kl 并 reloadKeyboardLayouts
+```
+**看图要点**：Demo 02 的 A 版改 `.kl` 零代码、B 版插在 `tryRemapKey` 之后作最终裁决；Demo 03 必须成对处理 DOWN 与 UP；Demo 05 复用 `isAnrDeferrable` 而不改死超时。
 
 **自测问题**：
 - 为什么 B 版要放在 `tryRemapKey` 之后？（答：否则会被 KCM 的二次重映射覆盖。）
@@ -185,6 +293,35 @@ adb shell dumpsys input
 adb shell getevent -il
 adb logcat -s InputDispatcher:* InputReader:* InputManagerService:*
 ```
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant Map as 需求分面
+    participant UIB as UnwantedInteractionBlocker.cpp
+    participant Touch as TouchInputMapper.cpp
+    participant Prop as 属性开关
+    participant Dump as dumpsys input
+    participant Log as getevent 与 logcat
+    Dev ->> Map: 第一步定位面 触摸过滤属于加工面 对照 Stage 1 表
+    Map ->> UIB: 第二步选最小 hook notifyMotionLocked 342
+    UIB ->> UIB: 第三步按 args 的 source 与坐标面积 deviceId 过滤
+    UIB ->> UIB: 第四步插 property_get_bool persist.sys.demo.touch_filter.enable 默认 false
+    alt 开关为 true 且满足应过滤条件
+        UIB ->> UIB: 第五步 mFilteredCount 加一 并 return 丢弃本次 motion
+    else 不满足
+        UIB ->> UIB: 正常向下转发
+    end
+    Note over Touch: 手套模式配合 mPressureScale 737-747 与 touch.pressure.scale 1236 本基线无现成 glove 开关
+    UIB ->> UIB: DOWN UP CANCEL 按 pointer id 成对处理 保证剩余指针序列合法
+    Dev ->> Dump: 第六步扩展 dump 426 附近输出过滤计数
+    Dev ->> Prop: setprop persist.sys.demo.touch_filter.enable true
+    Prop -->> UIB: 属性生效后进入定制判定分支
+    Dev ->> Log: 用 dumpsys input getevent -il logcat 对照回归
+    Note over Dev: 横竖屏 锁屏 输入法 多设备 四类场景必测
+```
+**看图要点**：六步法落到触摸过滤就是「定位加工面 → 选 `notifyMotionLocked` → 判定条件 → 默认关属性开关 → 指针状态成对处理 → dump 计数加四类场景回归」。
 
 **自测问题**：
 - 为什么开关必须默认关？（答：输入是最高频路径，误判会导致全局点不动，线上要能回退。）

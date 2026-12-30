@@ -457,6 +457,102 @@ adb logcat -s OverlayManagerService idmap2 AssetManager
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | App 有资源（字符串/图片/颜色）；主题切换会让界面换颜色；系统 App 不方便为了换皮肤重新编译 | 不看本文能说出「为什么要在不改目标 APK 的前提下换资源」 | 答不出先补 1.2 的 6 个设计要点 |
+| 最近发展区（借力可学会） | overlay APK 的 `<overlay targetPackage=...>` 与 `overlayable`；静态/动态 overlay 区别；PKMS 先扫 overlay 再扫 app；`OverlayInfo` 数据模型；OMS 按用户启用/优先级；`idmap` 生成与失败；`/data/system/overlays.xml` 持久化 | 借助 2.1-2.8 的代码锚点与 3 节时序图，能说清「装了 → 启用 → idmap → AssetManager 命中」四段各归谁 | 先看 2.1/2.2/2.3/2.4 → 合上文档复述四段链路 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `idmap2` 二进制格式与 native 实现、AssetManager 资源解析实现、主题商店/动态下发产品逻辑、fabricated overlay 的生成实现细节 | 知道它们属 native/上层产品边界即可，不要求能改 | 读第 6 章边界说明；后续看 `03_scan`、`04_parse`、`18_debugging` |
+
+**先行组织者（读前 30 秒）**：把系统界面想成一本「印好的说明书」——目标 App 的 APK 不能随便改字，于是另印一张「替换贴纸」(`overlay` APK)，上面写着「我要盖住第 3 页第 2 行」（`targetPackage` + `overlayable`）。装订工 PKMS 先把贴纸收进册子（扫描），管理员 OMS 决定「这张贴纸今天用不用、给哪个用户用、多张叠放谁压谁」，翻译员 `idmap` 把贴纸的编号对到原书编号，读者 AssetManager 翻书时看到编号就换上贴纸内容。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `InitAppsHelper.scanSystemDirs` 行 315-335（行 332-334 调 `scanDirTracedLI`）先扫 overlay 目录，再在 `InitAppsHelper.java` 行 208 调 `OverlayConfig.initializeSystemInstance` 行 231。
+2. `OverlayManagerService` 行 229/308/334（`onStart` 读 `/data/system/overlays.xml`、`onStartUser` 重建用户状态）与 `OverlayManagerServiceImpl.setEnabled` 行 413 / `setEnabledExclusive` 行 440。
+3. `IdmapManager.createIdmap` 行 80（行 95 调 `mIdmapDaemon.createIdmap`）与 `RemoveIdmap` 行 104/109：资源 ID 映射是生效的最后一公里。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 idmap、overlayable、OMS 这些词，把「为什么系统皮肤能换、又不会乱改原 App」讲明白。
+
+**我的 30 秒人话版**：
+> 系统里有些界面资源不能直接改原包，否则每换一套皮肤就得重编整个系统。于是另做一个小包当「替换贴纸」：它声明要盖哪个目标 App 的哪些允许被改的资源，自己不写代码只带资源。装的时候系统先收贴纸、再收普通 App；用不用、给哪个用户用、多个贴纸谁盖谁由「贴纸管理员」决定；真的想生效，还得有一个翻译表把贴纸的资源编号对到原 App 的编号。所以「贴纸装上了却没效果」通常不是没装，而是没对这个用户启用、或者翻译表没生成。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 贴纸和普通 App 是谁扫、什么时候扫 | 2.1 行 82-101、`InitAppsHelper.java` 行 315-334、`OverlayConfig.java` 行 231 | PKMS 在普通 app 之前先扫各分区 overlay 目录，并初始化系统默认启用策略 |
+| 「用不用、给谁用」谁说了算 | 2.3、2.5、`OverlayManagerServiceImpl.java` 行 413/440 | 独立系统服务 OMS 管状态，按用户启用/禁用/互斥，持久化到 `/data/system/overlays.xml` |
+| 「翻译表」是什么、没它会怎样 | 2.4、`IdmapManager.java` 行 80/95、Q4 | idmap 是 overlay 资源 ID 到目标资源 ID 的映射，由 idmap2 生成；失败则 overlay 不生效 |
+| 贴纸为什么不能盖任意资源 | 1.2 第 4 点、Q9 | 目标包必须用 `overlayable` 声明允许覆盖的资源，idmap 会按 policy 检查 |
+
+**本轮过关标准**：合上文档，能用「替换贴纸 + 贴纸管理员 + 翻译表」讲清 `overlay`、`OMS`、`idmap`、`AssetManager` 四者的分工。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 PKMS 要先把 overlay 扫进来，而不是等 OMS 需要时再扫？
+   - **答**：`InitAppsHelper.scanSystemDirs` 行 315-334 在扫普通 app 之前遍历各分区 overlay 目录，随后 `initSystemApps` 调 `OverlayConfig.initializeSystemInstance`（`OverlayConfig.java` 行 231）；若 overlay 后扫，`OverlayConfig` 不知道有哪些 system overlay，默认启用策略就会漏。
+   - **源码证据**：2.1 行 99-101、1.5、Q2。
+2. **追问**：为什么总览状态要拆给 OMS，不做在 PKMS 里？
+   - **答**：overlay 的启用/禁用是变化频繁、按用户的运行时策略；放在 PKMS 会让包锁与查询路径变重。PKMS 只提供包信息，OMS 独立服务负责状态、优先级与持久化（`OverlayManagerService.java` 行 159/262-263）。
+   - **源码证据**：2.3 行 120-134、Q3、1.2 第 6 点。
+3. **追问**：同一个 overlay 在 user 0 有主题、user 10 没有，是包坏了还是？怎么查？
+   - **答**：状态是按用户存的；先 `cmd overlay list --user 10` 确认该用户状态，再看 `onStartUser` 行 334 是否重建、`overlays.xml` 是否按用户写入；`OverlayManagerShellCommand` 行 99/105/110/112/114/118/124 的子命令都支持 `--user`。
+   - **源码证据**：2.8 行 215-230、2.6 故障表最后一行。
+4. **追问**：`cmd overlay list` 里出现一个没有对应 APK 路径的 overlay，是包丢了吗？
+   - **答**：不一定。先确认它是不是 fabricated overlay（`OverlayInfo` 的 `isFabricated`，构造函数 `OverlayInfo.java` 行 233/250），它仍走 OMS/idmap/AssetManager 链路，只是来源不是安装 APK。
+   - **源码证据**：2.7 行 205-213。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「overlay 会替换目标 APK」→ 错。目标包不变，只是资源 ID 映射（8.4、Q1）。
+- **反例 2**：「overlay 装了就生效」→ 错。动态 overlay 默认禁用，需 `cmd overlay enable`（1.4 表、Q6、8.1）。
+- **反例 3**：「多个 overlay 一定叠加生效 / 优先级是唯一因素」→ 错。优先级（`OverlayInfo.priority` 行 203）与启用顺序共同决定，主题类常用 `setEnabledExclusive` 行 440 互斥（Q5）。
+- **反例 4**：「直接改 `/data/system/overlays.xml` 就是量产方案」→ 错。量产应走 `OverlayConfig`/OMS API，直接改文件易被覆盖或损坏（8.1 第 5 点、Q10）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 PKMS 与 OMS 的职责说反（比如「PKMS 决定启用」）→ 回看 1.3 评述、2.1、2.3、Q3。
+2. 说不出 `IdmapManager.createIdmap` 行 80 或 `idmap2` 的角色 → 回看 2.4、Q4。
+3. 不知道状态存在 `/data/system/overlays.xml`、或忽略动态 overlay 默认禁用 → 回看 1.4、2.5、2.6、Q7、Q8。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到 per-user / fabricated overlay 排障。
+
+**三句话压缩版**：
+1. **是什么**：RRO 是用独立 overlay APK 的资源 ID 映射覆盖目标包资源，不改目标 APK，受 `overlayable` 约束。
+2. **怎么走**：PKMS `InitAppsHelper.scanSystemDirs` 行 315-334 先扫 overlay + `OverlayConfig.initializeSystemInstance` 行 231 → OMS（`OverlayManagerService.java` 行 229/308/334）维护按用户的 `OverlayInfo` 与优先级 → `IdmapManager.createIdmap` 行 80/95 生成映射 → AssetManager 解析目标资源时命中 → 状态落 `/data/system/overlays.xml`。
+3. **为什么/边界**：不改目标包、可独立升级回退、按产品/地区/用户切换，代价是 idmap 失败与优先级/用户状态问题；idmap2 实现与 AssetManager 内部属边界外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左上画 PKMS 扫描框 `scanSystemDirs 315` → 包表；右上画 overlay APK（写 `targetPackage`、`hasCode=false`、`overlayable`）；中间写 OMS `229/308/334`（按用户、priority 203、`setEnabled 413`、`setEnabledExclusive 440`），下方挂 `/data/system/overlays.xml`；OMS 向下箭头到 `IdmapManager 80/95` 再到 AssetManager；右下补一个框「fabricated（`isFabricated` 233/250）」，虚线接 OMS；底部写排障四连 `cmd overlay list` → `dump` → `dumpsys overlay` → `logcat -s OverlayManagerService idmap2`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：主用户有主题、工作资料（user 10）没有，用本专题的四段链路如何分段定位？
+- 参考思路：同——overlay 作为包只在 PKMS 扫一次，包存在性用 `pm list packages` 确认；不同——生效判断要按用户分段：先用 `cmd overlay list --user 10` 看状态，再看 `overlays.xml` 是否写有该用户、`onStartUser` 行 334 是否重建、idmap 是否对应用户生成（2.6、2.8）。
+- **参考思路的正确性提示**：多用户切换的系统内部细节本文只给到 `onStartUser` 与 `--user` 参数，进一步流程回看 `09_update_multiuser`。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档画出「PKMS 扫描 315→OMS 229/308→IdmapManager 80→AssetManager」并标 `/data/system/overlays.xml` 与 `OverlayConfig` 231。
+2. 解释 overlay 为什么不能覆盖任意资源，以及 `idmap` 生成失败的两类常见原因。
+3. 给定「静态 overlay 预置后 `cmd overlay list` 显示 enabled 但界面没变」，按 2.6/2.7 写出「看 targetPackage → 看 overlayable → 看 idmap 日志 → 确认是否 fabricated 假象」的排查顺序。
+
+**回到原文补课路径**：
+- 模型与差异：回看 1.1、1.2、1.4、Q1、Q7。
+- 扫描与默认策略：回看 2.1、1.5、Q2、Q10。
+- OMS/idmap：回看 2.2、2.3、2.4、2.5、Q3、Q4、Q5。
+- 排障与命令：回看 2.6、2.8、8.2；衔接 `03_scan`、`09_update_multiuser`、`18_debugging`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

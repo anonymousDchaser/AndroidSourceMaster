@@ -703,6 +703,101 @@ adb shell ps -T -A | grep -iE "InputReader|InputDispatcher"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | system_server 启动系统服务、Binder 服务注册、Java 调 native 的基本概念 | 不看本文能说出「Java 层通过 JNI 调到 native 对象」 | 答不出先补 `SystemServer.java` 行 1626 附近与 JNI 基础 |
+| 最近发展区（借力可学会） | 构造/注册/启动三个时刻、`InputManagerService` 与 `InputManager` 两个同名对象、`nativeInit`/`nativeStart`、`NativeInputManager` 两套 Policy、管线装配与线程启停、viewport 推送 | 借助 2.1-2.6 的代码锚点，能复述「new IMS → 注册 input → 回填 WMS 回调 → start → 启两线程」 | 先看 2.1/2.3/2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | reader/dispatcher 内部加工与分发（02/03/04 篇）、WMS 按键策略细节、Binder 驱动、Watchdog 内部实现 | 知道它们属于后续专题或系统底层即可 | 读第 6 章边界说明；后续看 `ims/02_eventhub`、`ims/03_input_reader`、`ims/04_input_dispatcher` |
+
+**先行组织者（读前 30 秒）**：把输入系统想成一家物流公司——Java IMS 是前台，只接单、问策略；`NativeInputManager` 是翻译兼主管；native `InputManager` 是仓库，装好「reader→blocker→classifier→dispatcher」流水线并雇两名工人（两条 `InputThread`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `SystemServer.java` 行 1626 / 1646-1647 / 1675 / 1676：构造、注册 `"input"`、回填回调、启动。
+2. `com_android_server_input_InputManagerService.cpp` 行 424 与 1509：`new InputManager(this, this)` 与 `mPtr` 返回。
+3. `InputManager.cpp` 行 63-66 与 74 / 80：装配四级管线，先启 dispatcher 后启 reader。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 JNI、Binder、Policy 这些词，把「输入系统开机时怎么被搭起来」讲明白。
+
+**我的 30 秒人话版**：
+> 系统开机时，主程序（SystemServer）先亲手造了一个「输入前台」（InputManagerService），把它登记成对外窗口，再把「要不要放行电源键」这类规则问它的人（WMS）介绍给它；介绍完才让它开工。前台自己不动手：它让翻译把一张「仓库地址」（mPtr）带回来，仓库就是 native 的 InputManager；仓库里提前装好四道工序（dispatcher、classifier、blocker、reader）并雇好两个工人，按先派件、后收件的顺序开工。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么是直接 new，不是服务管理器拉起 | `SystemServer.java` 行 1626；无 `SystemServiceManager` 调用 | IMS 在 `startOtherServices` 里被直接 new（2.1 节） |
+| 为什么 start 前要回填 WMS 回调 | 行 1675 先 `setWindowManagerCallbacks`，行 1676 再 `start()`；cpp 行 1216 `interceptKeyBeforeQueueing` | reader 一启动就可能读按键并回调策略，没回填会拿到空回调 |
+| 前台和仓库是不是一个东西 | `NativeInputManagerService.java` 行 197 的 `mPtr`、cpp 行 1509 返回、cpp 行 1493-1496 `GetLongField` 还原 | 两个对象靠 `mPtr` 关联：Java 只保管，native 负责解释（Q5） |
+| reader 是不是直接交给 dispatcher | `InputManager.cpp` 行 64-65 装配了 classifier 与 blocker | 本基线是四道工序，老图「reader→dispatcher」不成立 |
+
+**本轮过关标准**：合上文档，能用「前台 + 翻译 + 仓库 + 两个工人」讲清启动顺序，并说出「为什么先启 dispatcher 再启 reader」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 native 层要实现 Reader 与 Dispatcher 两套 Policy 接口，而不是全走 Java？
+   - **答**：高频路径留在 native 避免 JNI 往返与 GC；低频策略（Home 键、键盘布局）回调 Java 复用 WMS/Settings，`NativeInputManager` 用同一个对象实现两套接口。
+   - **源码证据**：cpp 行 251-254（两套接口），cpp 行 424 `new InputManager(this, this)`（两个 this 即两套 Policy）。
+2. **追问**：为什么 `InputManager::start()` 要先启 dispatcher 再启 reader？失败了怎么办？
+   - **答**：reader 一启动就会从设备产出事件，dispatcher 必须先就绪；reader 启动失败时回滚停掉 dispatcher；停止顺序相反。
+   - **源码证据**：`InputManager.cpp` 行 74 / 80 启动顺序，行 84 `mDispatcher->stop()` 回滚，行 94 / 100 停止顺序（Q4）。
+3. **追问**：Java 侧 `mPtr` 为什么从不读它？JNI 怎么还原对象？
+   - **答**：`mPtr` 只是 native 指针句柄，Java 只保管；native 构造后 `incStrong` 保活，JNI 用 `GetLongField` 再 `reinterpret_cast` 还原。
+   - **源码证据**：`NativeInputManagerService.java` 行 197 / 200；cpp 行 1508-1509 与 1493-1496（Q5）。
+4. **追问**：触摸坐标依赖屏幕尺寸与旋转，viewport 怎么到 native？
+   - **答**：DMS 在锁内比较新旧，变化才深拷贝，经 `InputManagerInternal` 直调 IMS，再经 JNI 落到 native。
+   - **源码证据**：`DisplayManagerService.java` 行 2791 / 2795 / 2800；`InputManagerService.java` 行 582-587；cpp 行 1521。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「本基线还有 `InputReaderThread` / `InputDispatcherThread` 类」→ 错。实际是通用 `InputThread`（`InputThread.cpp` 行 42-46），只有 `InputManager.h` 行 42 残留前向声明（Q3）。
+- **反例 2**：「IMS 的 Handler 跑在 system_server 主线程」→ 错。公开构造传入 `DisplayThread` 的 Looper（`InputManagerService.java` 行 415-417，行 426），AIDL 回调与设备变化消息都在 DisplayThread（Q6）。
+- **反例 3**：「IMS 只注册了 `"input"` 一个服务」→ 不完整。native 还注册 `"inputflinger"`（cpp 行 426），`LocalServices` 里还有 `InputManagerInternal`（IMS.java 行 439，Q8）。
+- **反例 4**：「`start()` 完成后输入系统就绪了」→ 不准确。线程在行 1676 已运行，`mSystemReady` 要等 `systemRunning()`（行 3075 → IMS.java 行 516）才置位。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只答「SystemServer 启动的」，说不出行 1626 / 1675 / 1676 三个时刻 → 回看 2.1。
+2. 把 `InputManagerService` 与 `InputManager` 混为一谈，说不出 `mPtr` 与 `NativeInputManager` 的分工 → 回看 1.4、2.2-2.4、Q1、Q5。
+3. 不知道本基线管线多出 blocker/classifier，仍按「reader 直连 dispatcher」讲 → 回看 2.5、Q9、8.1 节。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一「Java 门面 + JNI 适配 + native 管线」框架迁移到 viewport 等其他跨层链路。
+
+**三句话压缩版**：
+1. **是什么**：`InputManagerService` 是 system_server 里的 Java Binder 门面；native `InputManager` 负责装配 reader/blocker/classifier/dispatcher 管线并启停两条线程。
+2. **怎么走**：`SystemServer.java` 行 1626 new → 行 1646-1647 注册 `"input"` → 行 1675 回填 WMS 回调 → 行 1676 `start()` → JNI `nativeInit`（cpp 行 1498/1506）建 `NativeInputManager` 与 `InputManager` → `InputManager.cpp` 行 74/80 先启 dispatcher 再启 reader。
+3. **为什么/边界**：Java 管策略、native 管高频路径；启动顺序与失败回滚保证不留半启动状态；reader/dispatcher 内部加工与分发在 02/03/04 篇，Watchdog 细节见 Q10。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左上写 `SystemServer`，按顺序标四个点：`1626` new、`1646` 注册 `input`、`1675` 回填、`1676` start → 右边画 `Java IMS`（标 DisplayThread Handler、`mPtr` 197）→ 向下箭头到 `NativeInputManager`（标两套 Policy、cpp 行 252-253）→ 再向下到 `InputManager`（标 `dispatcher→classifier→blocker→reader`，行 63-66）→ 底部画两条 `InputThread`：`InputDispatcher`（行 616-617）与 `InputReader`（行 67-68），并标启动顺序 74→80、回滚 84。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：DMS 推送 viewport 到 reader，横跨了哪些层？用本专题的「Java 服务 → LocalServices/JNI → native」框架复述。
+- 参考思路：同——仍是 Java 服务发起的跨层调用；不同——不走 Binder `"input"`，而是 `LocalServices` 拿到 `InputManagerInternal`（DMS 行 623）同进程直调，IMS 行 582-587 转数组后跨 JNI，`NativeInputManager` 行 265 落到 native 再进 reader 坐标换算。
+- **参考思路的正确性提示**：viewport 在 native 侧的具体消费属 03 篇，本文只核实 DMS 行 2791/2795/2800、IMS 行 587 与 cpp 行 1521 的调用点。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，按顺序写出构造、注册、回填、启动、就绪五个时刻的调用点与行号。
+2. 解释 `mPtr` 从哪来、谁保活、JNI 如何还原，并说明 `NativeInputManager` 为什么实现两套 Policy。
+3. 画出 native 四级管线与两条线程，说明启动/停止顺序及回滚点。
+
+**回到原文补课路径**：
+- 启动链路：回看 2.1、2.2、2.3 与 Q1。
+- JNI 与 native 装配：回看 2.4-2.5、Q5、Q9。
+- 线程与就绪：回看 2.5、2.6、Q6、Q10；全链路衔接见 `ims/02_eventhub`、`ims/03_input_reader`、`ims/04_input_dispatcher`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
 
 ---

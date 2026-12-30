@@ -22,6 +22,39 @@
 | 收尾 | `onInitReady` / `initPolicy` / `addMonitor` | 1429 / 1430 / 1433 |
 | 全局锁来源 | ATMS 创建 / 暴露 | 374 / 962 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant DMS as DisplayManagerService
+    participant PMS as PackageManagerService
+    participant IMS as InputManagerService
+    participant WMS as WindowManagerService
+    participant ATMS as ActivityTaskManagerService
+    SS->>SS: main 行 664 到 run 行 777
+    SS->>SS: startBootstrapServices 行 1092
+    SS->>DMS: DMS 就绪 行 1237
+    SS->>PMS: PMS 就绪 行 1273
+    SS->>SS: startCoreServices 行 1387
+    SS->>SS: startOtherServices 行 1455
+    SS->>IMS: IMS 就绪 行 1626
+    SS->>SS: traceBegin StartWindowManagerService 行 1639
+    SS->>SS: 推进 PHASE_WAIT_FOR_SENSOR_SERVICE 行 1641
+    SS->>WMS: WindowManagerService.main 行 1642
+    WMS-->>SS: 返回已构造完成的 wm
+    SS->>SS: 注册 WINDOW_SERVICE 行 1644 与 INPUT_SERVICE 行 1646
+    SS->>ATMS: setWindowManager wm 行 1651
+    SS->>WMS: onInitReady 行 1655
+    SS->>IMS: setWindowManagerCallbacks 行 1675
+    SS->>IMS: start 行 1676
+    SS->>DMS: windowManagerAndInputReady 行 1681
+    SS->>SS: Looper.loop 行 1004 永不返回
+    Note over SS,ATMS: Stage 6 用 adb service list 与 dumpsys window displays 验证落点
+```
+
+**看图要点**：三段式服务启动分段决定了 WMS 只能落在 `startOtherServices`；`main` 内部还会把构造同步投递到 DisplayThread；注册早于 `onInitReady`，最后由 IMS 启动与 DMS 通知收尾。
+
 ---
 
 ## Stage 1：先定位——WMS 只是 `startOtherServices` 里的一段
@@ -43,6 +76,36 @@
 3. 顺序不可换：行 1644 注册 `Context.WINDOW_SERVICE`、行 1646 注册 `Context.INPUT_SERVICE`，然后行 1651 `mActivityManagerService.setWindowManager(wm)`，最后行 1655 `wm.onInitReady()`。
 4. 前置：DMS 行 1237、PMS 行 1273、IMS 行 1626。这三者都早于 1639，是 WMS 构造能拿到内部接口的硬前提。
 5. 收尾：行 1675 `inputManager.setWindowManagerCallbacks(wm.getInputManagerCallback())`、行 1676 `inputManager.start()`、行 1681 `mDisplayManagerService.windowManagerAndInputReady()`。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant DMS as DisplayManagerService
+    participant PMS as PackageManagerService
+    participant IMS as InputManagerService
+    participant WMS as WindowManagerService
+    participant ATMS as ActivityTaskManagerService
+    SS->>SS: startBootstrapServices 行 1092
+    SS->>DMS: DMS 就绪 行 1237
+    SS->>PMS: PMS 就绪 行 1273
+    SS->>SS: startCoreServices 行 1387
+    SS->>SS: startOtherServices 行 1455
+    SS->>IMS: IMS 就绪 行 1626
+    SS->>SS: traceBegin StartWindowManagerService 行 1639
+    SS->>SS: 推进 PHASE_WAIT_FOR_SENSOR_SERVICE 行 1641
+    SS->>WMS: WindowManagerService.main 行 1642
+    WMS-->>SS: 返回 wm
+    SS->>SS: 注册 WINDOW_SERVICE 行 1644 与 INPUT_SERVICE 行 1646
+    SS->>ATMS: setWindowManager wm 行 1651
+    SS->>WMS: onInitReady 行 1655
+    SS->>IMS: setWindowManagerCallbacks 行 1675
+    SS->>IMS: start 行 1676
+    SS->>DMS: windowManagerAndInputReady 行 1681
+```
+
+**看图要点**：WMS 启动四件事的先后顺序不可换——创建、注册、回填 AMS、`onInitReady`，而 DMS/PMS/IMS 都在这段之前就已经就绪。
 
 **自测问题**：
 1. 只看 `traceBegin` 名字，能把 WMS 启动拆成几个阶段？（答：Start / SetWindowManagerService / WindowManagerServiceOnInitReady 三段，加上前后 IMS 与 DMS。）
@@ -66,6 +129,30 @@
 3. 单元素数组是绕过 lambda「捕获变量必须 effectively final」的常用写法（行 1188）。
 4. 行 1189-1192：`DisplayThread.getHandler().runWithScissors(..., 0)` 把 `new WindowManagerService(...)` 投递到 DisplayThread 并**同步等待**，`0` 表示不限时。因此行 1193 `return wms[0]` 返回的一定是已构造完成的实例。
 5. 这意味着 WMS 的构造函数运行在 **DisplayThread**，不是 SystemServer 主线程。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant Six as WMS六参main
+    participant Ten as WMS十参main
+    participant DT as DisplayThread
+    participant WMS as WindowManagerService
+    SS->>Six: 六参 main 行 1169
+    Six->>Six: 补四个默认工厂 行 1173-1174
+    Six->>Ten: 转发十参重载 行 1182
+    Ten->>Ten: new WindowManagerService 单元素数组 wms 行 1188
+    Ten->>DT: DisplayThread.getHandler 行 1189
+    DT->>DT: runWithScissors 延迟 0 同步阻塞
+    DT->>WMS: new WindowManagerService 行 1191
+    WMS-->>DT: 构造完成
+    DT-->>Ten: 同步返回
+    Ten-->>SS: 返回 wms 数组首元素 行 1193
+    Note over DT,WMS: 构造函数运行在 DisplayThread 而非 SystemServer 主线程
+```
+
+**看图要点**：`main` 返回时构造函数已经同步完成，因为 `runWithScissors` 把构造投递到 DisplayThread 并阻塞等待，单元素数组只是给 lambda 一个可写槽位。
 
 **自测问题**：
 1. 把行 1189 的 `runWithScissors` 换成 `post`，会在哪个时刻炸？（答：行 1644 注册时 `wm` 可能还是 null，或者注册了一个未构造完的对象。）
@@ -96,6 +183,36 @@
 5. 行 1391 `LocalServices.addService(WindowManagerInternal.class, new LocalService())` 把 WMS 的内部能力发布给同进程服务；行 1394-1395 `mDisplayAreaPolicyProvider = DisplayAreaPolicy.Provider.fromResources(...)` 读取层级策略（Z 序规则的来源）。
 6. 构造只建「树根」`mRoot`，不建任何 `DisplayContent`，更不建窗口。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WMS as WindowManagerService
+    participant Lock as LockGuard
+    participant ATMS as ActivityTaskManagerService
+    participant IMS as InputManagerService
+    participant LS as LocalServices
+    participant AMS as ActivityManager代理
+    participant Root as RootWindowContainer
+    WMS->>Lock: installLock this INDEX_WINDOW 行 1218
+    WMS->>ATMS: getGlobalLock 行 1219
+    ATMS-->>WMS: 返回 mGlobalLock
+    WMS->>WMS: 保存 mAtmService 与 mIsPc 行 1220-1222
+    WMS->>IMS: 保存 mInputManager 行 1250
+    WMS->>LS: getService DisplayManagerInternal 行 1251
+    LS-->>WMS: mDisplayManagerInternal
+    WMS->>WMS: 取事务 行 1257 保存 mPolicy 行 1259
+    WMS->>WMS: new WindowAnimator 行 1260
+    WMS->>Root: new RootWindowContainer 行 1261
+    WMS->>AMS: ActivityManager.getService 行 1313
+    WMS->>LS: getService mAmInternal 行 1314 与 mPmInternal 行 1325
+    WMS->>LS: addService WindowManagerInternal 行 1391
+    WMS->>WMS: fromResources 读取 DisplayAreaPolicy Provider 行 1394-1395
+    Note over WMS: 构造只建树根 mRoot 不建 DisplayContent 与窗口
+```
+
+**看图要点**：构造函数是一份依赖装配清单——先登记锁与借用全局锁，再取内部服务、建树根、发布 `WindowManagerInternal`，但只建根不建屏与窗口。
+
 **自测问题**：
 1. `LocalServices.getService` 拿不到会返回什么？为什么这决定了启动顺序不能乱？（答：返回 null；后续使用处直接 NPE。）
 2. `mRoot` 创建后立刻有子节点吗？（答：没有，`DisplayContent` 要等 DMS 的 `onDisplayAdded`，见专题 04。）
@@ -120,6 +237,31 @@
 3. 行 1433 `Watchdog.getInstance().addMonitor(this)`：WMS 实现 `Watchdog.Monitor`，Watchdog 周期性抢 `mGlobalLock`，超时即判定死锁。
 4. 行 1434 `createWatermark()` 建水印图层；行 1435 `showEmulatorDisplayOverlayIfNeeded()`。
 5. 行 1437-1440 的 App Resolution Tuner 与行 1442-1445 的 MSync 3.0 都是本基线 MTK/OEM 扩展，首次阅读可跳过，但会让行号与社区文章错位。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer主线程
+    participant WMS as WindowManagerService
+    participant Ui as UiThread
+    participant Policy as PhoneWindowManager
+    participant WD as Watchdog
+    SS->>WMS: onInitReady 行 1429
+    WMS->>WMS: initPolicy 行 1430
+    WMS->>Ui: UiThread.getHandler 行 1197
+    Ui->>Ui: runWithScissors 切线程
+    Ui->>Ui: WindowManagerPolicyThread.set 行 1200
+    Ui->>Policy: mPolicy.init 行 1201
+    Policy-->>Ui: 初始化完成
+    Ui-->>WMS: 同步返回
+    WMS->>WD: addMonitor this 行 1433
+    WMS->>WMS: createWatermark 行 1434
+    WMS->>WMS: showEmulatorDisplayOverlayIfNeeded 行 1435
+    Note over WMS: 行 1437-1445 的 OEM 扩展首次阅读可跳过
+```
+
+**看图要点**：`onInitReady` 先用 UiThread 的 `runWithScissors` 把 `mPolicy.init` 切到策略线程执行，再登记 Watchdog 与创建水印，构造完并不等于可用。
 
 **自测问题**：
 1. 两次 `runWithScissors`（1189 与 1197）分别把哪个动作放到哪个线程？（答：构造到 DisplayThread；`mPolicy.init` 到 UiThread。）
@@ -148,6 +290,28 @@
 4. 空的是状态，不空的是「身份」：`synchronized (mGlobalLock)` 需要一个全局唯一、不可伪造的对象；具名类型还便于代码检索与死锁诊断。
 5. 共锁的动机：Activity/Task 与窗口在 `wm` 包内高度耦合，各用一把锁会产生嵌套加锁与死锁风险。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ATMS as ActivityTaskManagerService
+    participant SS as SystemServer
+    participant WMS as WindowManagerService
+    participant Lock as WindowManagerGlobalLock
+    ATMS->>Lock: new WindowManagerGlobalLock 行 374
+    SS->>ATMS: getGlobalLock 行 962
+    ATMS-->>SS: 返回同一锁对象
+    SS->>SS: mWindowManagerGlobalLock 声明 行 463 赋值 行 1168
+    SS->>WMS: 构造传 mActivityTaskManager
+    WMS->>ATMS: getGlobalLock 行 1219
+    ATMS-->>WMS: 返回同一锁对象
+    WMS->>WMS: mGlobalLock 声明 行 597 赋值 行 1219
+    Note over Lock: 空类行 8 让 CPU boost 规则有具名类型可匹配
+    Note over ATMS,WMS: ATMS 与 WMS 共用一把锁 而不是各 new 一把
+```
+
+**看图要点**：锁对象由 ATMS 创建，SystemServer 与 WMS 只是借用同一实例，空类 `WindowManagerGlobalLock` 的存在是为了让 CPU boost 规则能匹配具名类型。
+
 **自测问题**：
 1. AMS 与 WMS 共用这把锁吗？（答：不。是 ATMS 与 WMS 共用。）
 2. 只删掉 WMS 行 1219 会发生什么？（答：`mGlobalLock` 为 null，所有 `synchronized` 直接 NPE。）
@@ -175,6 +339,29 @@ adb logcat -d | grep -iE "WATCHDOG|watchdog"             # 对应 WMS 行 1433
 1. `window` 服务的注册点是 SystemServer 行 1644，`input` 是行 1646。
 2. `dumpsys window displays` 的输出结构就是 `mRoot` → `DisplayContent` → `DisplayArea` 的树，和专题 03/04 对得上。
 3. 日志打点出现在 `startOtherServices` 中后段，说明启动顺序在 DMS/PMS/IMS 之后。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant adb as adb shell
+    participant Svc as ServiceManager
+    participant WMS as WindowManagerService
+    participant Log as logcat
+    adb->>Svc: service list grep window input
+    Svc-->>adb: window 对应行 1644 input 对应行 1646
+    adb->>WMS: dumpsys window displays
+    WMS->>WMS: 从 mRoot 行 1261 遍历 DisplayContent
+    WMS-->>adb: DisplayContent 与 DisplayArea 与 WindowToken 树
+    adb->>WMS: dumpsys window 写入 wms.txt
+    adb->>WMS: cmd window --help 走 onShellCommand
+    adb->>Log: logcat grep StartWindowManagerService
+    Log-->>adb: 打点对应 SystemServer 行 1639
+    adb->>Log: logcat grep watchdog
+    Log-->>adb: 对应 WMS 行 1433
+```
+
+**看图要点**：用 `service list` 验证注册行、用 `dumpsys window displays` 对上 `mRoot` 树、用 `logcat` 验证启动打点与 Watchdog 登记，把源码落点和运行时输出一一对应。
 
 **自测问题**：
 1. `dumpsys window` 能跑起来但 `service list` 没有 `window`，最可能是哪一步没走到？（答：行 1644 未执行或抛异常。）

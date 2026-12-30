@@ -522,6 +522,102 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 接口/实现分离、HIDL 与 AIDL 的基本概念、gralloc buffer 与 fence 的直觉 | 不看本文能说出「框架为什么只认接口不认厂商实现」 | 答不出先补 1.1 四层定义；否则直接进入 2.1-2.5 契约锚点 |
+| 最近发展区（借力可学会） | 四层契约职责边界、`configureStreams` 协商 `HalStream`、`processCaptureRequest` 的收下语义、`processCaptureResult` 拆包、新增 Provider 的 9 步改动集 | 借助 2.1-2.7 的方法名与行号，能复述一次完整握手并指出每层该实现哪些方法 | 先看 1.3/2.1-2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | ISP/3A 算法内部、AVB/TSN 协议栈细节、具体寄存器与驱动实现 | 知道它们属于硬件与算法边界即可，不要求能改 | 读第 6 章边界说明；AVB 接入见 06 篇，数据流见 07 篇 |
+
+**先行组织者（读前 30 秒）**：把 Camera HAL3 想成「餐馆的四张合同」——`Provider` 是前台名册（有哪些厨师、几点上班），`Device` 是厨房能力单（锅多大、能做什么菜），`Session` 是这一桌的订单约定（出几道菜、盘子多大、盘子谁提供），`Callback` 是上菜铃（菜好了按铃、出问题也按铃）；框架只签合同，不管厨师是谁。
+
+**本专题 3 个代码锚点（记住这 3 处，契约就散不了）**：
+1. `ICameraProvider.hal` 行 121 的 `getCameraIdList` 与行 187 的 `getCameraDeviceInterface_V3_x`：枚举与取设备接口。
+2. `ICameraDevice.hal` 行 82 的 `getCameraCharacteristics` 与行 175 的 `open`：能力查询与上电打开分离。
+3. `ICameraDeviceSession.hal` 行 167 的 `configureStreams` 与行 245 的 `processCaptureRequest`；结果回程是 `ICameraDeviceCallback.hal` 行 113 的 `processCaptureResult` 与行 152 的 `notify`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 hwbinder、gralloc、fence 这些词，把「框架怎么和相机硬件合作」讲明白。
+
+**我的 30 秒人话版**：
+> 系统里管相机的程序不直接碰镜头，它只和一份「四段合同」打交道：先问「有哪些相机」（名册），再拿其中一台的「能力单」看能拍多大（能力），然后按单子开一台机器（开机）；开机后先约好「这次要出几路画面、每路多大、盘子谁准备」（约定），之后每拍一张只是把参数写进订单（下单）。机器拍完会用铃铛通知「好了」，把画面放进事先准备的盘子里（回帧）；出问题也按铃，而不是靠下单时就知道。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么拿能力单不等于开机 | `ICameraDevice.hal` 行 82 `getCameraCharacteristics` 与行 175 `open` 分离（1.2 节第 2 点、2.2 节） | 名册和能力是静态的，`open` 才真正上电并返回 `ICameraDeviceSession` |
+| 「约好出几路」具体约什么 | `ICameraDeviceSession.hal` 行 167 `configureStreams`；HAL 回 `HalStream` 的 `overrideFormat`/`maxBuffers`/`usage`（1.2 节第 3 点、2.3 节） | 框架提需求、HAL 回实际能给什么，buffer 数按 HAL 回的 `maxBuffers` 分配 |
+| 为什么「下单成功」不等于拍好 | `processCaptureRequest` 行 245 只返回 `numRequestProcessed`（2.4 节） | 下单只是「收下几条」，真正完成看 `processCaptureResult` 行 113，出错看 `notify` 行 152 |
+| 盘子为什么不能让机器自己买 | 1.2 节第 4 点：`StreamBuffer.buffer` 是 `native_handle_t`，由框架按 `HalStream.maxBuffers` 通过 gralloc 分配（Q6） | 盘子要能被相机、显示、编码器直接共享，自己 malloc 的普通内存做不到 |
+
+**本轮过关标准**：合上文档，能用「四张合同 + 下单/按铃」讲清一次完整握手，并说出「下单返回 OK 不代表拍好了」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`processCaptureRequest` 返回 OK，是不是说明这一帧拍好了？
+   - **答**：不是。返回的是 `numRequestProcessed`，只表示 HAL 收下了几条（`ICameraDeviceSession.hal` 行 245）；真正完成在 `processCaptureResult`（`ICameraDeviceCallback.hal` 行 113），错误在 `notify` 行 152；只收下一部分时框架按 `numRequestProcessed` 重发剩余请求（2.4 节、Q2）。
+   - **源码证据**：行 245-247 的返回语义；2.1 节 Provider 不参与 per-frame。
+2. **追问**：`configureStreams` 既然框架已经给了尺寸格式，为什么 HAL 还要回 `HalStream`？
+   - **答**：框架提「我要什么」，HAL 回「我实际能给什么」：`overrideFormat`、`maxBuffers`、`numBuffers`、`usage`、`dataSpace`；框架必须按 HAL 回填的 `maxBuffers` 分配，硬编码 3 会在高帧率/慢消费者场景丢帧（2.3 节、Q3）。3.7 又加 `configureStreams_3_7`（`3.7/ICameraDeviceSession.hal:85`）扩展 buffer 管理与离线 session 语义。
+   - **源码证据**：`ICameraDeviceSession.hal` 行 167-169；2.3 节字段表。
+3. **追问**：本基线 manifest 同时声明了 AIDL v1 和 HIDL 2.6，运行时到底走哪条？
+   - **答**：只走 HIDL 2.6。产品只构建 HIDL 2.6 的 mediatek service/impl（`device-camera.mk:12-13`），源码树未见 AIDL provider 实现；且 manifest 写 `internal/1`、MTK `service.cpp:130` 注册 `internal/0`，实际以 `lshal` 为准。`CameraProviderManager::initialize`（行 153）先 HIDL 后行 167 尝试 AIDL（1.5 节、8.3 节）。
+   - **源码证据**：1.5 节实测表；2.6 节 MTK 落点。
+4. **追问**：新增一路 AVB 相机，是不是改一下 `hardware/interfaces/camera` 的接口就行？
+   - **答**：不行，也不能改。接口是 VINTF 稳定 ABI，改接口会断 CTS/VTS 与兼容性；正确做法是实现 `ICameraProvider` / `ICameraDevice` / `ICameraDeviceSession` 三件套，加 `avb-camera-provider.rc`、manifest、`PRODUCT_PACKAGES`、sepolicy 共 9 步（2.7 节、Q10、第 6 章边界提醒）。
+   - **源码证据**：2.7 节步骤表；2.6 节 `HidlCameraProvider.cpp` 行 300-442 与 `HidlCameraDeviceSession.cpp` 行 333-648 的实现样式。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`processCaptureResult` 是框架主动去 HAL 拉帧」→ 错。`ICameraDeviceCallback` 是 HAL 反向调框架的接口，箭头是请求向下、结果向上（1.4 节评述）。
+- **反例 2**：「HAL 可以自己 malloc 一块内存当输出 buffer」→ 错。buffer 由框架经 gralloc 分配、以 `native_handle_t` 放进 `StreamBuffer.buffer`，否则无法零拷贝且跨进程 fd 不可用（1.2 节第 4 点、Q6）。
+- **反例 3**：「Provider 就是一个进程、Device 就是硬件、Session 就是一条流」→ 全错。Provider ≠ 进程（一进程可多实例），Device ≠ 硬件（未 open 不上电），Session ≠ 流（一次配置生命周期可含多条流，换流要重新 `configureStreams`）（8.1 节三条）。
+- **反例 4**：「`processCaptureRequest` 返回错误才知道拍照失败」→ 错。失败通过 `notify` 的 `ERROR_DEVICE`/`ERROR_REQUEST`/`ERROR_BUFFER` 上报，正常节奏用 `SHUTTER` 上报曝光时间戳（2.5 节、1.2 节第 6 点）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「Provider/Device/Session/Callback」，说不出 `ICameraProvider.hal:121/187`、`ICameraDevice.hal:82/175`、`ICameraDeviceSession.hal:167/245` → 回看 2.1-2.4。
+2. 把请求方向与回调方向说反，或把 `notify` 当成正常回帧的唯一通道 → 回看 1.4 节、2.5 节。
+3. 说不出新增 Provider 要改 manifest/init.rc/`PRODUCT_PACKAGES`/sepolicy 四类配套 → 回看 2.7 节、Q10、第 7 章。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「四层契约 + 版本协商 + buffer/fence 协议」迁移到其他硬件接入场景。
+
+**三句话压缩版**：
+1. **是什么**：Camera HAL3 是 provider → device → session → callback 四层跨进程契约，Provider 管有哪些相机、Device 管能力与 open、Session 管流配置与请求、Callback 管结果与错误回传。
+2. **怎么走**：`CameraProviderManager::initialize` 行 153 枚举（行 167 试 AIDL）→ `setCallback` 行 80 → `getCameraIdList` 行 121 → `getCameraDeviceInterface_V3_x` 行 187 → `getCameraCharacteristics` 行 82 → `open` 行 175 得 session → `configureStreams` 行 167 得 `HalStream` → `processCaptureRequest` 行 245 → `processCaptureResult` 行 113 / `notify` 行 152。
+3. **为什么/边界**：版本只增不改（3.7 `configureStreams_3_7` 行 85、`processCaptureRequest_3_7` 行 122）、buffer 框架分配零拷贝、元数据与图像分离可拆包；ISP/3A 与 AVB 协议栈属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边写 `CameraProviderManager`，向右依次连四个方框：`ICameraProvider`（标 121 枚举 / 187 取接口）→ `ICameraDevice`（82 能力 / 175 open）→ `ICameraDeviceSession`（167 配流 / 245 请求 / 393 flush / 406 close）；从 Session 下方画一条反向箭头回到左边的框架，标 `ICameraDeviceCallback`（113 结果 / 152 notify）；在 Session 框旁标「buffer = native_handle_t + acquire/release fence，数量取 HalStream.maxBuffers」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把一路车载 AVB 摄像头接进相机栈，四层契约分别要怎么落、最容易漏掉哪类配套？
+- 参考思路：AVB provider 实现 `ICameraProvider`（`setCallback`/`getCameraIdList`/`getCameraDeviceInterface`）、device 实现 `getCameraCharacteristics`/`open`/`setTorchMode`、session 实现 `configureStreams`/`processCaptureRequest`/`flush`/`close`；帧以 `StreamBuffer` 回填并带 fence；配套不能漏 init.rc、manifest、`PRODUCT_PACKAGES`、sepolicy（2.7 节 9 步）；细节见 06 篇。
+- **参考思路的正确性提示**：AVB 协议侧实现不在本文基线，本文只给 HAL 契约侧的接入模板。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出四层契约图并标出 121 / 187 / 82 / 175 / 167 / 245 / 113 / 152 八个方法锚点。
+2. 解释「为什么 `configureStreams` 后 buffer 数不能硬编码 3」，并说出 HAL 回填的哪个字段决定它。
+3. 给定「HAL 返回 OK 但 App 拿不到帧」，按「`processCaptureResult` 是否回调 → `notify` 有无 `ERROR_*` → buffer/fence 是否就绪」给出排查顺序。
+
+**回到原文补课路径**：
+- 四层契约：回看 1.1、1.4、2.1、2.2。
+- 流配置与请求语义：回看 2.3、2.4、2.5 与 Q2、Q3。
+- 版本与 AIDL 迁移：回看 1.5、8.3 节与 Q4、Q5。
+- 新增 Provider 工程化：回看 2.6、2.7、第 7 章与 Q10；AVB 实现见 06 篇。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

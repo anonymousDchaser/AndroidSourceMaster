@@ -301,6 +301,92 @@ public static void setOomAdj(int pid, int uid, int amt) {
 
 进程移除时 `ProcessList.remove(pid)` 发 `LMK_PROCREMOVE`（`ProcessList.java:1421-1429`）。
 
+### 2.5.1 LMKD 侧：分类、阈值、事件与算法
+
+> Java 侧只负责「算出 adj 并下发」；真正的「什么时候杀、杀谁」在 native 的 `lmkd`。本小节把两边的契约补齐。
+
+#### 两套分类先分清
+
+**（1）进程侧：adj 档位（该杀谁）**
+
+| 档位 | 典型 adj | 含义 |
+|---|---|---|
+| native | -1000 | native 进程，最不该杀 |
+| system | -900 | system 进程 |
+| persistent | -800 | 常驻进程 |
+| foreground | 0 | 前台 |
+| visible | 100 | 可见 |
+| perceptible | 200 | 可感知 |
+| service | 500 | 服务 |
+| cached | 900-999 | 缓存，最容易被杀 |
+
+**（2）LMKD 侧：内存压力等级（什么时候杀）**
+
+`lmkd.cpp` 定义三级：`VMPRESS_LEVEL_LOW`、`VMPRESS_LEVEL_MEDIUM`、`VMPRESS_LEVEL_CRITICAL`（行 170-175）。两种触发源：
+
+- **vmpressure**（内核 memory cgroup 压力事件）；
+- **PSI**（Pressure Stall Information，`some` / `full`）。
+
+本基线 PSI 默认阈值（`lmkd.cpp:220-224`）：
+
+| 等级 | 触发类型 | 默认阈值 |
+|---|---|---|
+| low | PSI_SOME | 70ms / 1s |
+| medium | PSI_SOME | 100ms / 1s |
+| critical | PSI_FULL | 70ms / 1s |
+
+低内存设备另有 `psi_partial_stall_ms` / `psi_complete_stall_ms` 覆盖（`DEF_PARTIAL_STALL_LOWRAM=200`、`DEF_COMPLETE_STALL=700`，行 156-159、3768-3771）。实际值以 `ro.lmk.*` 与设备配置为准。
+
+#### 阈值 → 事件
+
+1. **LMK_TARGET**：Java 启动时把 6 对 `(minfree, adj)` 下发给 lmkd（`ProcessList.java:347`、`onLmkdConnect:1450`），即第 2.0.4 节的 6 槽表。
+2. **内存跌破某一档 minfree**：lmkd 把「adj ≥ 该档」的进程加入候选，优先杀 adj 最大的。
+3. **PSI/vmpressure 升级**：
+   - low：先回收缓存，尽量不杀；
+   - medium：允许杀 cached（adj 900+）；
+   - critical：扩大候选范围，必要时杀 service/perceptible。
+4. **LMK_KILL_OCCURRED**：lmkd 杀进程后通过 socket 通知 Java（`LMK_KILL_OCCURRED=8`），AMS 据此记录 `REASON_LOW_MEMORY`，进入 ExitInfo。
+
+#### 算法骨架（伪代码）
+
+```text
+on_pressure_event(level):
+    min_adj = level_oomadj[level]
+    while (free_memory < target_for_level):
+        victim = find_and_kill_process(min_adj)
+        if victim == null: break
+        kill_one_process(victim)
+        notify_java(LMK_KILL_OCCURRED, victim)
+```
+
+对应源码：
+
+- `lmkd.cpp:3789 main` → `update_props()`（3740）读取 `ro.lmk.*`；
+- `lmkd.cpp:2874 / 3106` 在压力事件中调用 `find_and_kill_process(...)`；
+- `find_and_kill_process`（2433）扫描 `/proc`，按 `oom_score_adj` 选受害者；
+- `kill_one_process`（2325）执行 kill，并处理 pidfd/per-app memcg；
+- `level_oomadj[VMPRESS_LEVEL_COUNT]`（193）保存每个压力等级对应的最小 adj。
+
+#### 与 Java 的完整契约
+
+```text
+Java OomAdjuster 算出 mCurAdj
+  → ProcessList.setOomAdj(pid, uid, adj)        // ProcessList.java:1396
+  → socket 写 LMK_PROCPRIO
+lmkd 维护 pid→adj 表，按 minfree/PSI 选择受害者
+  → kill(pid)
+  → socket 回 LMK_KILL_OCCURRED
+AMS AppExitInfoTracker 记录 REASON_LOW_MEMORY
+```
+
+**排障提示**：
+
+- `dumpsys activity processes` 看 `oom adj` / `procState`；
+- `dumpsys meminfo` 看各档内存；
+- `getprop ro.lmk.*` 看阈值；
+- `logcat -b events | grep lmk` 看 kill 事件；
+- 进程被杀但 adj 很高，先确认是 LMKD 还是 AMS 主动杀（`am_kill` / ExitInfo reason）。
+
 ### 2.6 LmkdConnection 协议常量
 
 `LmkdConnection` 通过 `LocalSocket`（`SOCKET_SEQPACKET`，地址 `"lmkd"`，`LmkdConnection.java:254-256`）与用户态 lmkd 守护进程通信。协议命令常量（本版本真实行号）：
@@ -660,6 +746,107 @@ graph TD
 - 详见 `ams/11_freezer_phantom`：`mCachedAppOptimizer` 在 adj 变化时冻结/压缩。
 - 详见 `ams/12_exitinfo`：`LMK_PROCKILL` / 进程被杀原因记录。
 - 详见 `ams/08_error_anr`：AMS 主动杀进程（ANR 等）与内存回收是两条不同路径。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 会保留一些「缓存进程」加快下次启动；`oom_adj` 数值越大越容易被杀；进程分前台 / 后台 / 缓存 | 不看本文能说出「内存不够时系统优先杀不重要的后台进程」 | 答不出先补 1.1 与 1.2 |
+| 最近发展区（借力可学会） | `oom_adj` 与 `procState` 两套值同源不同用、adj 常量分档与 900-999 缓存区间、9 层分支判定（命中即停 + 修正）、compute/apply 分离与 `mCurAdj`/`mSetAdj` 差异下发、`mAdjSeq` 环检测、`LMK_PROCPRIO`/`LMK_TARGET`/`LMK_KILL_OCCURRED` 协议、6 槽 minfree 映射、`LowMemDetector` PSI → `AppProfiler` → `onTrimMemory`、`CacheOomRanker` 默认关、32 个缓存进程 / 30 分钟空进程 | 借助 2.0-2.10 的代码锚点与 3.1 时序图，能复述一次「事件 → compute → apply → lmkd → 内核」的完整链路 | 先看 2.0 的分支决策表与 2.1 常量表 → 合上文档口述主链 → 只卡壳处回看对应小节与行号 |
+| 超出当前区（暂不要求） | lmkd 扫描 `/proc` 与 `pidfd`/per-app memcg 的实现细节、内核 lowmemorykiller 选择 victim 的算法、PSI 的 native 监听实现、调度组 cgroup 与进程冻结 | 知道它们属于 lmkd/Native/内核/调度边界即可，不要求能改 | 读第 6 章与 2.5.1；后续看 `ams/11_freezer_phantom`、`ams/12_exitinfo` |
+
+**先行组织者（读前 30 秒）**：把系统想成医院分诊：每个进程是病人，`OomAdjuster` 是分诊护士，先按「当前在做什么」（前台 top / 广播 / 服务回调 / 休眠 top / 都不是）初判等级，再按「有没有可见 Activity、有没有前台服务」修正，得出一个号码牌——**adj 越大越不急、越先被放弃，越小越重要**。护士先把所有号码算好（compute），只有号码比上次真正变了才通知急救中心（apply 差异下发）。护士怕两个病人互为家属绕圈（依赖环），用当天的叫号序号 `mAdjSeq` 标记谁已经算过，绕圈最多重试 10 次。真正的「放弃谁」由急救中心 lmkd 按 6 行「剩余床位低于多少就放弃到哪个号」的表（`LMK_TARGET`）决定；还没到放弃的地步时，先广播「准备节约」（`onTrimMemory`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `OomAdjuster.java:1458` 的 `computeOomAdjLSP` 与 2.0.2 表的 9 层分支（行 1583-1697），以及行 1462 的 `mAdjSeq` 与行 1469 的 `setContainsCycle`。
+2. `OomAdjuster.java:2613-2624` 的 `applyOomAdjLSP` 差异下发 → `ProcessList.java:1396-1416` 的 `setOomAdj` 写 `LMK_PROCPRIO`（行 1406）。
+3. `ProcessList.java:347` 的 `LMK_TARGET` 与行 384-396 的 `mOomAdj`/`mOomMinFreeLow`/`mOomMinFreeHigh`；`AppProfiler.java:952` 的 `updateLowMemStateLSP`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 lmkd、socket、`procState` 这些词，把「内存不够时系统凭什么决定先关谁」讲明白。
+
+**我的 30 秒人话版**：
+> 手机同时开着的应用很多，内存不够时要先挑不重要的关掉。系统会给每个应用进程挂一个号码牌：号码越小越重要（正在屏幕上用的最小），号码越大越可以先关（用完放在后台的最容易被关）。这个号码不是拍脑袋给的：先看它「现在在干什么」——是不是正在前台显示、是不是在收广播、是不是在跑服务，再按有没有看得见的内容修正。所有号码先算好，只有号码真变了才去通知负责关人的急救中心。急救中心手里有一张表：剩余内存跌破哪一档，就关到哪个号码为止，优先关号码最大的。还没到关人的程度时，系统会先提醒应用自己清理（`onTrimMemory`）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么号码牌之外还有「进程状态」 | 1.4 点 1 / Q1：`mCurAdj` 在 `ProcessStateRecord.java:74`，决定先杀谁、经 `setOomAdj` 下发 lmkd；`mCurProcState` 在行 117，取值 `ActivityManager.PROCESS_STATE_*`，决定后台限制力度 | 两套值同一次 `computeOomAdjLSP` 算出，但用途与下发路径不同 |
+| 为什么算出来不立刻通知 | 2.4：`mCurAdj` 是「下次打算下发的」、`mSetAdj`（行 80）是「上次已下发的」；`applyOomAdjLSP` 行 2613 仅当 `mCurAdj != mSetAdj` 才 `setOomAdj` | 差异下发，减少跨进程写；`dumpsys` 与 `/proc` 不一致多为「已算未下发」 |
+| 为什么「不关人」时还要发通知 | `LowMemDetector.java` 行 46/83/90 输出 `ADJ_MEM_FACTOR_*` → `AppProfiler.updateLowMemStateLSP`（行 952）下发 `TRIM_MEMORY_*`（RUNNING_CRITICAL 行 1021 / LOW 行 1024 / MODERATE 行 1027） | 先让应用 `onTrimMemory` 主动释放，杀进程是最后手段（Q7） |
+
+**本轮过关标准**：合上文档，能用「分诊牌 + 差异下发 + 急救中心 6 行表 + 先预警后放弃」讲清主链，并说出「adj 越大越容易被杀」以及「AMS 不直接执行常规内存回收」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`oom_adj` 和 `procState` 是一回事吗？
+   - **答**：不是。`oom_adj` 存于 `ProcessStateRecord.mCurAdj`（`ProcessStateRecord.java:74`），决定 lowmemorykiller 先杀谁，最终写进 `/proc/<pid>/oom_score_adj`；`procState` 存于 `mCurProcState`（行 117），取值 `ActivityManager.PROCESS_STATE_*`，决定后台限制力度（如后台能否拿位置、能否后台启动）。两者在 `computeOomAdjLSP` 同一次计算，但用途与下发路径不同：adj 经 `setOomAdj` 下发 lmkd，procState 用于 AMS 内部后台策略与 `WindowProcessController`。同一 adj 可对应多个 procState（900-999 都算 cached，procState 更细，如 `CACHED_EMPTY` 与 `CACHED_ACTIVITY`）。
+   - **源码证据**：1.4 点 1、3.2 节、Q1。
+2. **追问**：为什么计算时要检测「环」？怎么处理？
+   - **答**：client 与 server 可能互相依赖（A 用 B 的 service，B 又用 A 的），形成跨进程依赖环。`computeOomAdjLSP` 用全局 `mAdjSeq` 标记已算进程（`OomAdjuster.java:1462`）；若再遇到同一 `mAdjSeq` 且未完成，说明成环，调 `setContainsCycle(true)` 并加入 `mProcessesInCycle`（行 1469-1470）。成环进程 adj 暂不可靠，最多重试 10 次（实际 2-3 次）重算（`OomAdjuster.md` 官方说明）。
+   - **源码证据**：1.4 点 4、Q4。
+3. **追问**：adj 是怎么真正写进内核的？为什么用 socket 而不是直接写文件？
+   - **答**：`applyOomAdjLSP` 行 2614 调 `ProcessList.setOomAdj(pid, uid, adj)`；`setOomAdj`（`ProcessList.java` 行 1396-1416）组装 `LMK_PROCPRIO`（行 1406）+ pid + uid + amt 四个 int 写入 lmkd socket（行 1410 `writeLmkd`）。`LmkdConnection` 用 `LocalSocket(SOCKET_SEQPACKET)` 连接 `"lmkd"`（`LmkdConnection.java` 行 254-256），lmkd 再写 `/proc/<pid>/oom_score_adj`；进程移除时 `ProcessList.remove(pid)` 发 `LMK_PROCREMOVE`（`ProcessList.java` 行 1421）。用 socket 是因为由独立 lmkd 统一管控策略与 `{minfree, adj}` 映射，AMS 不直接操作内核文件，解耦（Q5）。另外 `UNKNOWN_ADJ=1001` 在行 1401 直接 return 不下发。
+   - **源码证据**：2.5 节、2.5.1 节、2.6 节、Q5。
+4. **追问**：`LMK_TARGET` 是干什么的？6 个槽位的 minfree 怎么理解？
+   - **答**：`LMK_TARGET = 0`（`ProcessList.java` 行 347）把「adj 档位 → 对应空闲内存阈值」映射下发给 lmkd，数据来自 `mOomAdj`（行 384）与 `mOomMinFreeLow`/`mOomMinFreeHigh`（行 390/396），在 `onLmkdConnect`（行 1450）连接建立时下发（Q6）。6 对 `(minfree, adj)` 见 2.0.4 表（0/100/200/250/900/950 档，低配与高配两套 KB 值）。可用内存每跌破一档 minfree，对应 adj 及更高（更易杀）的进程进入候选集，优先回收 adj 最大的进程。
+   - **源码证据**：2.0.4 节、2.1 节、2.6 节、Q6。
+5. **追问**：低内存时系统除了杀进程还会做什么？`CacheOomRanker` 默认开吗？
+   - **答**：`LowMemDetector` 基于内核 PSI 监听内存压力，输出 `ADJ_MEM_FACTOR_*`（`LowMemDetector.java` 行 46/83/90）；`AppProfiler.updateLowMemStateLSP`（行 952）据此计算 `memFactor`，对前台/缓存进程下发 `TRIM_MEMORY_*`（`RUNNING_CRITICAL` 行 1021 / `RUNNING_LOW` 行 1024 / `RUNNING_MODERATE` 行 1027），缓存进程从 `TRIM_MEMORY_COMPLETE` 到 `BACKGROUND` 逐级降级（行 1057-1073），触发应用 `onTrimMemory` 释放资源（Q7）。`CacheOomRanker` 的 `reRankLruCachedAppsLSP`（行 256）按 LRU（0.35f 行 61）/ uses（0.5f 行 65）/ RSS（0.15f 行 69）加权重排，由 `use_oom_re_ranking`（行 39）控制，**默认 false**（行 40）；默认关闭时走经典 `assignCachedAdjIfNecessary`（`OomAdjuster.java` 行 832/912）把 cached 进程平铺到 900-999 档（Q8）。
+   - **源码证据**：2.7-2.9 节、Q7、Q8。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`dumpsys` 看到的 adj 和 `/proc` 不一致就是 bug」→ 往往是「已算未下发」的中间态，`OomAdjuster.java` 行 2613 只有变化才下发（8.1 第 1 条、Q10）。
+- **反例 2**：「oom_adj 就是内存占用」→ 错，它是优先级分档，900-999 之间任何值都算缓存进程；`CacheOomRanker`（默认关）引入 RSS 权重才是「按占用微调排序」的尝试（8.1 第 2 条、2.8）。
+- **反例 3**：「AMS 直接杀内存进程」→ 常规路径是「AMS 算 adj → lmkd → 内核 lowmemorykiller 杀」；AMS 侧的 `ProcessList.remove` 只发 `LMK_PROCREMOVE` 摘除登记（`ProcessList.java` 行 1421，8.1 第 3 条、第 6 章）。
+- **反例 4**：「`UNKNOWN_ADJ=1001` 也参与 minfree 映射」→ 不会，`setOomAdj` 遇到直接 return 不下发（`ProcessList.java` 行 1401-1402）（2.0.4、2.1）。
+- **反例 5**：「缓存进程一定被平铺到 900-999」→ 仅在 `CacheOomRanker` 默认关闭时如此；开启 `use_oom_re_ranking` 才走重排序（2.8、第 6 章简要说明）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 compute/apply 分离与「有变化才下发」→ 回看 1.4 点 3、2.4、2.5、Q3。
+2. 把 `oom_adj` 与 `procState` 混成一套，或说不出各自的下发路径 → 回看 1.4 点 1、3.2 节、Q1。
+3. 说不出 lmkd 契约（`LMK_PROCPRIO` / `LMK_TARGET` / `LMK_KILL_OCCURRED`）与「AMS 不直接杀」→ 回看 2.5.1、2.6、Q5、Q6、第 6 章。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「优先级分档 + 差异下发 + 第三方执行者」迁移到 adj 不变化类排障场景。
+
+**三句话压缩版**：
+1. **是什么**：AMS 用 `OomAdjuster` 为每个进程同源算出 `oom_adj`（杀谁，经 lmkd 下发）与 `procState`（后台策略）两套值，并借 `LowMemDetector`/`AppProfiler` 提前预警。
+2. **怎么走**：事件 → `updateOomAdjLocked`（行 431）→ `updateOomAdjInnerLSP`（行 754）遍历 LRU（行 814-826）逐进程 `computeOomAdjLSP`（行 1458）按 9 层分支（行 1583-1697）赋 `mCurAdj`/`mCurProcState` → 环检测 `mAdjSeq`（行 1462）→ `assignCachedAdjIfNecessary`（行 832/912）→ `applyOomAdjLSP`（行 2613）差异才 `setOomAdj`（`ProcessList.java` 行 1396）→ `LMK_PROCPRIO` 写 lmkd socket → lmkd 按 `LMK_TARGET`（行 347）的 6 槽 minfree 选受害者 → `LMK_KILL_OCCURRED`（行 355）回 AMS 记 `REASON_LOW_MEMORY`。
+3. **为什么/边界**：内核只支持 6 个槽位所以必须先分档；两套值关注点不同；compute/apply 分离减少与内核交互；`mAdjSeq` 防环；PSI 提前 `onTrimMemory` 而非坐等崩溃；杀进程由 lmkd + 内核决定；lmkd.cpp 内部、内核 victim 选择、PSI native、调度组与冻结属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画 `OomAdjuster` 方框：入口 `updateOomAdjLocked`（431）→ `updateOomAdjInnerLSP`（754，循环 814-826）→ `computeOomAdjLSP`（1458）；旁边竖排 9 层分支顺序「1583 → 1595 → 1603 → 1610 → 1619 → 1627 → 1635」，再接修正「1655 可见性 / 1685 前台服务」，并标「1462 防环、1469 setContainsCycle」；右侧画 `ProcessStateRecord` 两格「`mCurAdj` 74」「`mCurProcState` 117」与「`mSetAdj` 80」；向下箭头标「2613 差异才发」→ `ProcessList.setOomAdj`（1396）→ `LMK_PROCPRIO`（1406）→ lmkd socket；左下角写 `LMK_TARGET`（347）+ 6 槽 minfree 表（384-396）；右下角写 `LMK_KILL_OCCURRED`（355）→ `REASON_LOW_MEMORY`；上方支路「`LowMemDetector` 90（PSI）→ `AppProfiler` 952 → `TRIM_MEMORY_*`（1021/1024/1027）→ `onTrimMemory`」；角标 `CacheOomRanker` 默认 false（40）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：线上发现「某个应用切到后台后 `oom_score_adj` 迟迟不升高」，怎么用本专题框架排查？
+- 参考思路：同——先确认 `updateOomAdjLocked` 是否被触发、`computeOomAdjLSP` 命中了哪一层（行 1583-1697）、以及 `mCurAdj` 与 `mSetAdj` 是否不同（行 2613）；不同——可能被前台服务修正到 `PERCEPTIBLE_APP_ADJ = 200`（行 1685-1697）或被 Activity 可见性修正（行 1655-1666），也可能只是已算未下发（`mCurAdj` 与 `/proc` 不一致，8.1 第 1 条）。验证用 `dumpsys activity oom` / `dumpsys activity processes` 与 `/proc/<pid>/oom_score_adj` 交叉比对（Q10、第 4 步）。
+- **参考思路的正确性提示**：分支精确行号以 2.0.2 表格为准，本题只引该表给出的范围。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 9 层分支判定顺序，标出 `OomAdjuster.java` 行 1458 / 1583-1697 / 2613 与 `ProcessList.java` 行 1396 / 1406。
+2. 解释「同一 adj 可能对应多个 procState」，并说出 `mCurAdj` 与 `mSetAdj` 的区别以及不下发条件（行 2613）。
+3. 给定「某缓存进程被杀但 adj 只有 900」，按 `LMK_TARGET` 6 槽表（行 384-396）→ lmkd PSI 三级（2.5.1）→ `LMK_KILL_OCCURRED`（行 355）给出排查顺序，并举出 `dumpsys` 与 `/proc` 不一致的一种正常原因。
+
+**回到原文补课路径**：
+- 官方总纲：回看第 5 章第 1 步与 `OomAdjuster.md` 摘要。
+- 常量表与分支表：回看 2.0.2、2.1、第 5 章第 2 步、Q2。
+- 计算与下发：回看 2.2-2.5、Q3、Q5、第 5 章第 3 步。
+- 依赖环与 lmkd 契约：回看 1.4 点 4、2.0.4、2.5.1、2.6、Q4、Q6。
+- 压力联动与参数：回看 2.7-2.10、Q7、Q8、Q9。
+- 边界与版本差异：回看第 6 章、第 8 章；衔接 `ams/06_process`、`ams/11_freezer_phantom`、`ams/12_exitinfo`。
 
 ---
 

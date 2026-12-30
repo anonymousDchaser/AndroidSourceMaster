@@ -31,6 +31,42 @@
 | `registerFdForEpoll` | 同上 | 1850 / 1853 |
 | `readNotifyLocked` | 同上 | 2424 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant IR as InputReader
+    participant EH as EventHub
+    participant KRN as 内核设备节点
+    participant NOTIFY as inotify
+    participant PIPE as 唤醒管道
+    IR->>EH: 构造 make_unique EventHub 行 675
+    EH->>EH: 创建 epoll fd 行 675
+    EH->>NOTIFY: 创建 inotify fd 行 690 并 add_watch 行 753 759
+    alt /dev/input 存在
+        EH->>NOTIFY: 监听 /dev/input 行 695
+    else 不存在
+        EH->>NOTIFY: 监听 /dev 本身 行 697
+    end
+    EH->>PIPE: pipe2 创建唤醒管道 行 718 读端 O_NONBLOCK 行 724
+    EH->>EH: mNeedToScanDevices 置 true 行 681
+    IR->>EH: getEvents timeoutMillis buffer 行 1533
+    EH->>EH: scoped_lock mLock 行 1536
+    EH->>EH: 合成 DEVICE_ADDED 行 1586 与 FINISHED_DEVICE_SCAN 行 1613
+    EH->>KRN: openDeviceLocked open 行 1947
+    EH->>KRN: EVIOCGBIT 读能力位 行 2054-2055
+    EH->>EH: 推导 KEYBOARD 行 2070 CURSOR 行 2076
+    EH->>EH: registerFdForEpoll 行 1850-1860
+    EH->>EH: epoll_wait 前 unlock 行 1758
+    KRN-->>EH: epoll 返回可读 fd
+    EH->>KRN: read input_event 批量转换 行 1678-1707
+    EH->>EH: when 行 1699 readTime 行 1700
+    EH-->>IR: 返回 RawEvent 个数
+    IR->>PIPE: wake 写 1 字节 行 1805
+    PIPE-->>EH: epoll 唤醒 awoken 行 1633
+    EH-->>IR: awoken 为真提前返回
+```
+**看图要点**：EventHub 没有自己的线程，只在 `InputReader` 调用 `getEvents` 时被驱动——构造建好 epoll、inotify、唤醒管道三件套，首次扫描走 `openDeviceLocked` 识别设备，稳态在 `epoll_wait` 前后解锁等待，三类 fd 分别处理。
+
 ---
 
 ## Stage 1：先认「数据契约」和「三个 fd」，再看代码
@@ -52,6 +88,29 @@
 3. `FIRST_SYNTHETIC_EVENT = DEVICE_ADDED`（行 239）是分流阈值；`InputReader::processEventsLocked` 用 `type < FIRST_SYNTHETIC_EVENT` 一行判断（`InputReader.cpp` 行 149）。
 4. `mEpollFd`（687）统一等待；`mINotifyFd`（690 + `inotify_add_watch` 753/759）监听设备节点增删；`mWakeReadPipeFd`（718 + epoll 733）接收外部唤醒。`EPOLL_MAX_EVENTS = 16`（头文件 719）限制单次返回。**以上全部在 `InputReader` 线程里执行**，EventHub 自己不起线程。
 5. 行 694 判断 `/dev/input` 是否存在：存在就监听 `/dev/input`（`addDeviceInputInotify`，695）；不存在则监听 `/dev` 本身（697），兼容开发板上设备节点直接挂在 `/dev` 的情况。本基线还多一段 V4L 视频设备扫描分支（705-709）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IR as InputReader
+    participant EH as EventHub
+    participant NOTIFY as inotify
+    participant PIPE as 唤醒管道
+    EH->>EH: new EventHub 构造 行 675
+    EH->>NOTIFY: 创建 mINotifyFd 行 690
+    alt /dev/input 存在
+        EH->>NOTIFY: addDeviceInputInotify 监听 /dev/input 行 695
+    else 不存在
+        EH->>NOTIFY: 监听 /dev 本身 行 697
+    end
+    EH->>NOTIFY: inotify_add_watch 行 753 759
+    EH->>EH: 扫描 V4L 视频设备 行 705-709
+    EH->>PIPE: pipe2 创建唤醒管道 行 718 读端 O_NONBLOCK 行 724
+    EH->>EH: mEpollFd 统一等待 epoll_ctl 行 733
+    EH->>EH: mNeedToScanDevices 置 true 行 681
+    Note over EH: 全部在 InputReader 线程执行 EventHub 不起线程
+```
+**看图要点**：Stage 1 只认三个 fd 的来历——epoll 统一等待、inotify 监听设备节点增删并兼容 `/dev` 挂载、唤醒管道接收外部唤醒，`mNeedToScanDevices` 保证首轮必扫。
 
 **自测问题**：
 - 为什么 `pipe2` 的读端要设 `O_NONBLOCK`（行 724）？（提示：`wake()` 可连写多次，读端必须能一次读空且不阻塞。）
@@ -77,6 +136,26 @@
 4. 因为「关闭全部设备 + 置 `mNeedToScanDevices`」之后要先把控制权还给 reader，让它感知设备配置变化；真正的重扫发生在下一轮 `getEvents`。注释 1554 写明 `return to the caller before we actually rescan`。
 5. 行 1582-1585：内置键盘的 id 被映射为保留值（`mBuiltInKeyboardId` 命中时用 0 / `BUILT_IN_KEYBOARD_ID`），避免与普通设备 id 冲突；移除路径同样处理（1562-1564）。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IR as InputReader
+    participant EH as EventHub
+    IR->>EH: getEvents timeoutMillis buffer 行 1533
+    EH->>EH: scoped_lock mLock 行 1536
+    alt mNeedToReopenDevices 为真
+        EH-->>IR: 行 1547 直接 break 先还控制权
+    end
+    loop for 循环按优先级产出
+        EH->>EH: 上报合成 DEVICE_REMOVED 行 1565
+        EH->>EH: 首次扫描 mNeedToScanDevices 行 1574-1578
+        EH->>EH: 上报合成 DEVICE_ADDED 行 1586 内置键盘映射保留 id 行 1582-1585
+        EH->>EH: 合成 FINISHED_DEVICE_SCAN 行 1613
+    end
+    EH-->>IR: 返回写入的 RawEvent 个数
+```
+**看图要点**：`getEvents` 前半段按固定优先级产出——重开设备直接返回、移除、首次扫描、新增、扫描结束标记，全部先于真实事件；合成事件和真实事件共用同一条返回流。
+
 **自测问题**：
 - 一次 `getEvents` 里能同时返回 `DEVICE_REMOVED` 和 `DEVICE_ADDED` 吗？（答：能，容量够就一直往下填，直到 1618 或真实事件分支。）
 - `mNeedToSendFinishedDeviceScan` 什么时候被置 true？（答：移除、添加、扫描三处，1568/1577/1604。）
@@ -100,6 +179,32 @@
 3. 行 1678-1679 一次 `read` 读 `sizeof(input_event) * capacity`，行 1696 算出条数后逐条转换。容量耗尽时行 1711 `mPendingEventIndex -= 1` 回退一个 fd，下一轮重读同一设备——**这是不丢事件的关键**。
 4. `when = processEventTimestamp(iev)`（1699）取内核时间；`readTime = systemTime(MONOTONIC)`（1700）取当前时间。前者反映「事件何时发生」，后者反映「何时被读到」，差值即 EventHub 侧排队延迟。
 5. 只有 `event != buffer`（已填了数据）或 `awoken` 才 `break`（1741）；否则继续循环，无事件时在 1760 `epoll_wait`。调用前 1758 `mLock.unlock()`、返回后 1762 `mLock.lock()`，让 `requestReopenDevices()` 等外部调用能抢到锁。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IR as InputReader
+    participant EH as EventHub
+    IR->>EH: getEvents 行 1533
+    EH->>EH: 无事件时 unlock 行 1758 再 epoll_wait 行 1760
+    EH->>EH: 返回前重新 lock 行 1762
+    alt inotify fd
+        EH->>EH: 只置 mPendingINotify 行 1624
+    else 唤醒管道 fd
+        EH->>EH: 读空管道并置 awoken 行 1633
+    else 视频设备 fd
+        EH->>EH: readAndQueueFrames 行 1656
+    else 普通设备 fd
+        EH->>EH: read 批量读 input_event 行 1678-1679
+        EH->>EH: 逐条转换 when 行 1699 readTime 行 1700
+        alt 容量耗尽
+            EH->>EH: mPendingEventIndex 减 1 回退行 1711
+        end
+    end
+    EH->>EH: 事件处理完延后 readNotifyLocked 行 1729-1733
+    EH-->>IR: 返回已填 RawEvent 数
+```
+**看图要点**：三类 fd 分派各不相同且 inotify 延后到所有 pending 事件处理完再 `readNotifyLocked`，避免关设备前漏读；容量耗尽回退一个 fd 是「不丢事件」的关键。
 
 **自测问题**：
 - 设备在 inotify 通知之前就被拔掉，`read` 会返回什么？代码怎么兜底？（答：`readSize == 0` 或 `readSize < 0 && errno == ENODEV`，1680-1686 置 `deviceChanged` 并关设备。）
@@ -125,6 +230,27 @@
 4. 行 2054-2055 用 `EVIOCGBIT` 读 key/abs 位图；行 2070 有键盘键或手柄键 → `KEYBOARD`；行 2076 `BTN_MOUSE + REL_X + REL_Y` → `CURSOR`。这些 `classes` 是下一站 `InputDevice::addEventHubDevice` 装配 mapper 的唯一依据。
 5. 行 2013 分配 `mNextDeviceId++`，行 2030 `loadConfigurationLocked()` 读 `.idc`，最后由 `registerFdForEpoll`（1850-1860）以 `EPOLLIN | EPOLLWAKEUP`（1853）加入 epoll。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IR as InputReader
+    participant EH as EventHub
+    participant KRN as 内核设备节点
+    IR->>EH: 触发 openDeviceLocked 行 1932
+    EH->>EH: 按 path 去重 行 1937-1941
+    EH->>KRN: open O_RDWR O_CLOEXEC O_NONBLOCK 行 1947
+    EH->>KRN: EVIOCGNAME EVIOCGID EVIOCGPHYS EVIOCGUNIQ
+    Note over EH: 名字与 mExcludedDevices 比对 行 1966
+    EH->>EH: mNextDeviceId 递增 行 2013
+    EH->>EH: loadConfigurationLocked 读 idc 行 2030
+    EH->>KRN: EVIOCGBIT 读 key abs 位图 行 2054-2055
+    EH->>EH: 推导 KEYBOARD 行 2070 与 CURSOR 行 2076
+    EH->>EH: registerFdForEpoll 行 1850-1860
+    EH->>EH: epoll_ctl 加入 EPOLLIN EPOLLWAKEUP 行 1853
+    EH-->>IR: 设备进 mOpeningDevices 合成 DEVICE_ADDED 行 1586
+```
+**看图要点**：`openDeviceLocked` 把内核身份与能力位翻译成 `classes`，去重、排除名单、`.idc` 配置、epoll 注册依次落定，设备类别只在 EventHub 这一层推导。
+
 **自测问题**：
 - `mNextDeviceId` 从几开始？在哪递增？（答：构造 677 初始化为 1；2013 递增。）
 - 为什么设备类别不在 `InputReader` 里判断？（提示：能力位只有 EventHub 读过，分层职责。）
@@ -149,6 +275,37 @@
 4. 因为 `requestReopenDevices()` 需要拿 `mLock` 改 `mNeedToReopenDevices`；若 `epoll_wait` 期间持锁，这个请求会被拖到下一次有事件时才生效（可能是永久）。
 5. 来自 `InputReader::loopOnce`（`InputReader.cpp` 行 95/99）：有配置变更给 0，否则按 `mNextTimeout` 换算；超时 `pollResult == 0` 时把 `mPendingEventCount` 清零并返回 0。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant KRN as 内核设备节点
+    participant NOTIFY as inotify
+    participant EH as EventHub
+    participant IR as InputReader
+    participant PIPE as 唤醒管道
+    participant EXT as 外部调用方
+    KRN->>NOTIFY: 设备节点新增或删除
+    NOTIFY-->>EH: epoll 通知 inotify fd
+    IR->>EH: getEvents 行 1533
+    EH->>EH: 读 inotify 置 mPendingINotify 行 1624
+    EH->>EH: 事件处理完调 readNotifyLocked 行 2424
+    alt IN_DELETE
+        EH->>EH: closeDeviceByPathLocked 行 2448 进 mClosingDevices
+    else IN_CREATE
+        EH->>EH: openDeviceLocked 行 2445 进 mOpeningDevices
+    end
+    EH-->>IR: continue 回到循环头上报增删 行 1736-1738
+    Note over EH,IR: 下次合成 DEVICE_REMOVED 行 1565 或 DEVICE_ADDED 行 1586
+    EXT->>EH: requestReopenDevices 需要拿 mLock
+    EH-->>EXT: epoll_wait 期间已 unlock 行 1758
+    EXT->>EH: 置 mNeedToReopenDevices 并 wake
+    EH->>PIPE: write 1 字节 行 1805
+    PIPE-->>EH: epoll 唤醒 awoken 行 1633
+    EH->>EH: 读空管道 行 1639-1641
+    EH-->>IR: awoken 为真返回 让上层重扫
+```
+**看图要点**：热插拔走 inotify 延后处理并靠合成事件通知上层，外部唤醒走 `wake` 写 1 字节管道打断 `epoll_wait`，两者都依赖 `epoll_wait` 前后释放锁才生效。
+
 **自测问题**：
 - 设备热插拔后，reader 是靠返回值还是靠合成事件知道的？（答：靠合成事件；返回值只表示「有 N 条 RawEvent」。）
 - 为什么 `readNotifyLocked` 之后要 `continue`？（答：设备链表变了，必须回到循环头部先上报增删，1736-1738。）
@@ -167,6 +324,29 @@ adb shell getevent -lt /dev/input/event0                                  # 对�
 ```
 
 **观察重点**：`getevent -il` 打印的 KEY/ABS/REL 能力位，就是 `openDeviceLocked` 里 `EVIOCGBIT` 读出来的位图；`getevent -lt` 的时间戳列对应 `RawEvent.when`（内核时间），不是打印时刻。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DEV as 开发者
+    participant ADB as adb shell
+    participant EH as EventHub
+    participant KRN as 内核设备节点
+    DEV->>ADB: dumpsys input 截取 Event Hub State
+    ADB->>EH: EventHub dump
+    EH-->>ADB: 返回设备列表与 Classes
+    ADB-->>DEV: 对照 openDeviceLocked 推导结果
+    DEV->>ADB: ls -l /dev/input
+    ADB-->>DEV: 对应行 694 的判断对象
+    DEV->>ADB: getevent -il /dev/input/event0
+    ADB->>KRN: EVIOCGBIT 读能力位
+    KRN-->>ADB: 返回 KEY ABS REL 位图
+    ADB-->>DEV: 对应行 2054 的能力位读取
+    DEV->>ADB: getevent -lt /dev/input/event0
+    ADB-->>DEV: type code value 与内核时间戳
+    Note over DEV,ADB: 时间戳列对应 RawEvent.when 不是打印时刻
+```
+**看图要点**：`getevent -il` 打印的能力位就是 `openDeviceLocked` 里 `EVIOCGBIT` 读出的位图，`getevent -lt` 的时间戳对应 `RawEvent.when`，与 `dumpsys input` 的 `Classes` 对不上时先查 `.idc` 覆盖或 `mExcludedDevices`。
 
 **自测问题**：`dumpsys input` 里某个设备的 `Classes` 与 `getevent -il` 的能力位对不上，最可能是哪一步没走？（提示：`.idc` 覆盖或 `mExcludedDevices`，行 2030/1966。）
 

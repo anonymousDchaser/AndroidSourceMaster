@@ -25,6 +25,41 @@
 | dumpsys 分支 | 同上 | 7016 / 7021 / 7026 / 7031 / 7036 |
 | ANR 判定入口 | `AnrController.java` | 48 / 63 / 88 / 106 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ATMS as ActivityTaskManagerService
+    participant SS as SystemServer
+    participant WMS as WindowManagerService
+    participant IMS as InputManagerService
+    participant IMC as InputManagerCallback
+    participant ANR as AnrController
+    participant DUMPSYS as dumpsys window
+
+    ATMS->>ATMS: new WindowManagerGlobalLock 行 374
+    ATMS->>ATMS: mGlobalLockWithoutBoost 同对象别名 行 382
+    SS->>ATMS: getGlobalLock 行 1168
+    SS->>WMS: 传递锁引用
+    WMS->>ATMS: 构造取 atm.getGlobalLock 行 1219
+    WMS->>WMS: addWindow 锁外 checkAddPermission 行 1488
+    WMS->>WMS: 行 1500 进入 synchronized mGlobalLock
+    WMS->>WMS: relayoutWindow 行 2344 持锁
+    WMS->>WMS: pokeDrawLock 行 2319-2326 持锁查窗口
+    WMS->>WMS: setCurrentUser 行 3694-3717 持锁重排
+    IMS->>IMC: notifyInputChannelBroken 回调 行 76-87
+    IMC->>WMS: synchronized mGlobalLock 入锁 行 81
+    IMC->>WMS: windowState.removeIfPossible 行 85
+    WMS->>WMS: doStartFreezingDisplay 行 6175 回调 ATMS 行 6188
+    WMS->>ATMS: startLaunchPowerMode 行 6188
+    ATMS-->>WMS: 返回
+    IMS->>ANR: ANR 类回调 行 97-105 不入锁
+    DUMPSYS->>WMS: doDump 行 6941 子命令持锁
+    WMS-->>DUMPSYS: 输出窗口状态
+```
+
+**看图要点**：一把 ATMS 创建的 WindowManagerGlobalLock 串起 WMS 热路径、IMS 回调与 dumpsys，所有排障手段都围绕定位它的持有者与等待者。
+
 ---
 
 ## Stage 1：这把锁到底是什么——一个空类的使命
@@ -42,6 +77,27 @@
 1. 行 8 `public class WindowManagerGlobalLock {}`，行 9 直接结束，**没有字段也没有方法**。`synchronized` 只要求非 null 对象，空类完全够用。
 2. 注释行 4-6 说明：`frameworks/base/services/core/Android.bp` 里有一段针对 WM 临界区的 CPU boost 模式匹配，需要一个**具体类型**来识别 `synchronized (mGlobalLock)`，因此不能用 `Object`。
 3. ATMS 行 374 `final WindowManagerGlobalLock mGlobalLock = new WindowManagerGlobalLock();` 是唯一创建点；行 382 `final Object mGlobalLockWithoutBoost = mGlobalLock;` 是同一对象的 `Object` 类型别名，用于已经处在 boost 作用域内时跳过重复提升（如计算 oom-adj）。行 962-963 `getGlobalLock()` 暴露实例。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ATMS as ActivityTaskManagerService
+    participant WGL as WindowManagerGlobalLock
+    participant BP as CPU boost 规则
+
+    ATMS->>WGL: new WindowManagerGlobalLock 唯一创建点 行 374
+    WGL-->>ATMS: 返回锁实例
+    ATMS->>ATMS: mGlobalLockWithoutBoost 赋值为同一对象 行 382
+    Note over ATMS: 处于 boost 作用域内可跳过重复提升 如计算 oom-adj
+    ATMS-->>ATMS: getGlobalLock 暴露实例 行 962-963
+    BP->>WGL: 按具体类型识别 synchronized mGlobalLock 注入 CPU boost 注释行 4-6
+    WGL-->>BP: 类型锚点成立
+    Note over WGL: 行 8-9 空类 无字段无方法 synchronized 只要求非 null 对象
+    Note over ATMS: 两个字段指向同一对象 锁的是对象不是变量名
+```
+
+**看图要点**：空类无字段无方法，但它是 CPU boost 注入的类型锚点；mGlobalLockWithoutBoost 只是同一对象的别名，不是第二把锁。
 
 **自测问题**：
 - 把 `WindowManagerGlobalLock` 换成 `new Object()` 会破坏什么？（提示：类型锚点与 CPU boost 注入。）
@@ -66,6 +122,28 @@
 3. SystemServer 存引用是为了在后续启动阶段把锁交给其它服务/工具（以及保持生命周期），它不做窗口决策。
 4. WMS 行 7177 还有一个 `getGlobalLock()` 对外返回，供同进程其它组件使用。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ATMS as ActivityTaskManagerService
+    participant SS as SystemServer
+    participant WMS as WindowManagerService
+
+    ATMS->>ATMS: 创建 WindowManagerGlobalLock 行 374
+    SS->>ATMS: atm.getGlobalLock 行 1168
+    ATMS-->>SS: 返回同一实例
+    SS->>SS: 保存到 mWindowManagerGlobalLock 字段 行 463
+    SS->>WMS: 传递锁引用
+    WMS->>ATMS: 构造函数 atm.getGlobalLock 行 1219
+    ATMS-->>WMS: 返回同一实例
+    Note over WMS: 字段声明行 597 final WindowManagerGlobalLock
+    WMS-->>SS: getGlobalLock 对外暴露 行 7177
+    Note over ATMS,WMS: 同一把锁串起 ATMS 与 WMS 以及 IMS 回调
+```
+
+**看图要点**：锁由 ATMS 创建，SystemServer 只搬运引用，WMS 构造时取同一实例，三者共享的始终是同一个对象。
+
 **自测问题**：
 - 为什么说「全局」不是指「全系统所有锁」，而是指「ATMS/WMS/IMS 回调共用一把」？
 - 如果 WMS 自己 `new` 一把锁，`setCurrentUser` 还能保证 Activity 栈与窗口树同时更新吗？
@@ -88,6 +166,34 @@
 2. 行 2319-2326：`pokeDrawLock` 是 App 的「我还在画」心跳，要查 `windowForClientLocked` 并调 `window.pokeDrawLockLw(mDrawLockTimeoutMillis)`，必须与窗口删除/布局互斥，否则会操作已销毁窗口。
 3. 行 2333 签名，行 2344 `synchronized (mGlobalLock)`；每帧 relayout 都会进来，所以它是锁竞争最热的位置。
 4. 行 3695 持锁到 3716：换用户（3696-3697）、通知 Policy（3698）、整树 `switchUser`（3702）、`performSurfacePlacement`（3703）、按用户改密度（3710-3714）。其中布局是重操作，是「切用户卡顿」的主要来源。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant APP as App
+    participant UC as UserController
+    participant WMS as WindowManagerService
+
+    APP->>WMS: addWindow 行 1484
+    WMS->>WMS: mPolicy.checkAddPermission 锁外 行 1488
+    alt 权限检查失败
+        WMS-->>APP: 直接返回 行 1490-1491
+    else 权限通过
+        WMS->>WMS: 取 callingUid 与 callingPid 并 clearCallingIdentity 锁外 行 1495-1497
+        WMS->>WMS: synchronized mGlobalLock 行 1500
+    end
+    APP->>WMS: pokeDrawLock 行 2319-2326
+    WMS->>WMS: 持锁查 windowForClientLocked 与 pokeDrawLockLw
+    APP->>WMS: relayoutWindow 行 2333
+    WMS->>WMS: 行 2344 进入 synchronized mGlobalLock 每帧热点
+    UC->>WMS: setCurrentUser 行 3694
+    WMS->>WMS: 行 3695 到 3716 持锁换用户 switchUser 与布局
+    Note over WMS: 锁内重活是切用户卡顿的主要来源 行 3703 performSurfacePlacement
+    Note over WMS: 锁内不做 I/O 与跨进程重计算 是 WMS 定制铁律
+```
+
+**看图要点**：addWindow 把权限检查与清身份放锁外，pokeDrawLock 与 relayoutWindow 必须持锁，setCurrentUser 的锁内布局是最重的部分。
 
 **自测问题**：
 - `mDrawLockTimeoutMillis` 从哪来？厂商能否改？（提示：行 557 字段、行 1233-1234 读资源 `config_drawLockTimeoutMillis`。）
@@ -113,6 +219,35 @@
 3. 行 6144-6149 `updateFocusedWindowLocked`，Trace tag 为 `wmUpdateFocus`；systrace 里能直接看到这段耗时。
 4. 行 6160 是 4 参 `startFreezingDisplay`，行 6174 `Trace.traceBegin(..., "WMS.doStartFreezingDisplay")`，行 6175 调 `doStartFreezingDisplay`（声明在行 6179）；行 6185 `mScreenFrozenLock.acquire()`，行 6188 `mAtmService.startLaunchPowerMode(...)`，行 6190 `mDisplayFrozen = true`。**WMS 持全局锁回调 ATMS**，若 ATMS 侧反向等待 WMS 的其它锁，就构成环。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant IMS as InputManagerService
+    participant IMC as InputManagerCallback
+    participant WMS as WindowManagerService
+    participant ANR as AnrController
+    participant ATMS as ActivityTaskManagerService
+
+    IMS->>IMC: notifyInputChannelBroken 回调 行 76-87
+    IMC->>WMS: synchronized mService.mGlobalLock 入锁 行 81
+    IMC->>WMS: mInputToWindowMap.get token 行 82
+    WMS-->>IMC: 返回 WindowState
+    IMC->>WMS: windowState.removeIfPossible 行 85
+    IMS->>IMC: ANR 类回调 行 97-105
+    IMC->>ANR: 转给 mAnrController 不入锁
+    ANR-->>IMC: 处理完成
+    WMS->>WMS: updateFocusedWindowLocked 行 6144 Trace tag wmUpdateFocus
+    WMS->>WMS: startFreezingDisplay 行 6160 与 doStartFreezingDisplay 行 6175
+    WMS->>WMS: mScreenFrozenLock.acquire 行 6185
+    WMS->>ATMS: startLaunchPowerMode 行 6188
+    ATMS-->>WMS: 返回
+    WMS->>WMS: mDisplayFrozen 置 true 行 6190
+    Note over WMS: 持全局锁回调 ATMS 是死锁风险点
+```
+
+**看图要点**：IMS 不持锁，入锁的是 WMS 侧 InputManagerCallback；ANR 回调不入锁，冻结屏幕在持全局锁时回调 ATMS 是死锁风险点。
+
 **自测问题**：
 - 为什么说「IMS 与 WMS 共享锁」这个说法只说对了一半？
 - 冻结屏幕期间为什么只允许跟踪一个 Display？（提示：行 6193-6194 注释。）
@@ -135,6 +270,37 @@
 2. 行 7000-7006 proto 分支在 `synchronized (mGlobalLock)` 内 `dumpDebugLocked`；行 7016 `lastanr`、7021 `policy`、7026 `animator`、7031 `sessions`、7036 `displays`、7041 `tokens`、7046 `windows` 每个分支都持锁。**dump 是只读观察，但会阻塞 addWindow/relayout/pokeDrawLock**，线上避免频繁 `-a`。
 3. 先看 `adb shell dumpsys window lastanr`（行 7016-7019 调 `dumpLastANRLocked`，实现行 6870），它直接给最后一次 ANR 的窗口现场。
 4. `-a` 走 `dumpAll = true`，输出全量状态；`--proto` 走行 7000-7006 的 `ProtoOutputStream`。两者持锁时间都更长。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant WMS as WindowManagerService
+    participant DUTIL as DumpUtils
+    participant PO as ProtoOutputStream
+
+    ADB->>WMS: dumpsys window 子命令
+    WMS->>WMS: doDump 行 6941
+    WMS->>DUTIL: checkDumpPermission 行 6957
+    DUTIL-->>WMS: 权限通过
+    alt 子命令为 lastanr
+        WMS->>WMS: synchronized mGlobalLock 行 7016
+        WMS->>WMS: dumpLastANRLocked 行 6870
+        WMS-->>ADB: 最后一次 ANR 的窗口现场
+    else 子命令为 policy 或 windows 或 displays 等
+        WMS->>WMS: 各分支 synchronized mGlobalLock 行 7021 到 7046
+        WMS-->>ADB: 对应窗口状态
+    else 参数为 proto
+        WMS->>PO: dumpDebugLocked 行 7000-7006
+        PO-->>WMS: 写入 proto 数据
+        WMS-->>ADB: ProtoOutputStream 输出
+    end
+    Note over WMS: 帮助文本行 6970-7000 列出 lastanr policy animator sessions surfaces displays tokens windows
+    Note over WMS: dump 持锁会阻塞 addWindow 与 relayout 线上避免频繁 -a
+```
+
+**看图要点**：dumpsys window 必须先过 dump 权限，各子命令分支都在全局锁内输出，线上排查优先用 lastanr 或精准子命令而不是 -a。
 
 **自测问题**：
 - 为什么 `dumpsys window displays` 比 `dumpsys window -a` 更适合线上排查？
@@ -192,6 +358,36 @@ adb shell atrace wm am input --time=5 > wm_trace.txt
 2. `waiting to lock ... held by tid=N` 是**等待者**视角；持有者线程块里会有 `locked <0x...>` 或直接停在临界区方法上。
 3. 只有把「持有者栈顶方法」映射回源码行，才能判断是正常长操作还是异常卡死；映射方法就是本文 Stage 3/4 的清单。
 4. 如果 trace 里根本找不到 `WindowManagerGlobalLock`，说明这次卡顿不是这把锁造成，转去查 Binder、AMS 锁或 SF。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant SS as system_server
+    participant AT as atrace
+    participant TR as trace 文本
+    participant WMS as WindowManagerService
+
+    ADB->>ADB: dumpsys window lastanr 先拿 ANR 现场 行 7016
+    ADB->>SS: adb root 与 kill -3 抓 Java trace
+    SS-->>ADB: 生成 /data/anr 转储
+    ADB->>AT: atrace wm am input --time=5
+    AT-->>ADB: 输出 wm_trace 时间线
+    ADB->>TR: 搜索 WindowManagerGlobalLock
+    TR-->>ADB: waiting to lock 与 held by tid 记录
+    ADB->>SS: 按 tid 反查持有者线程名
+    SS-->>ADB: 返回线程名与栈顶方法
+    alt 栈顶是 setCurrentUser 或 performSurfacePlacement 或 doStartFreezingDisplay
+        ADB->>WMS: 映射回 Stage 3 与 Stage 4 持锁清单
+    else 等待者是 relayoutWindow 或 pokeDrawLock 或 notifyInputChannelBroken
+        ADB->>WMS: 判断应用每帧布局或绘制心跳被卡
+    end
+    WMS-->>ADB: 定位持有者与等待方
+    Note over ADB: 找不到 WindowManagerGlobalLock 则不是这把锁造成 转查 Binder 或 AMS 或 SF
+```
+
+**看图要点**：先拿 lastanr 与 Java trace，再在 trace 里搜 WindowManagerGlobalLock 找 waiting to lock 与 held by tid，把持有者栈顶映射回 Stage 3 与 Stage 4 的持锁清单。
 
 **自测问题**：
 - trace 显示 `main` 在 `setCurrentUser` 持锁，某个 `Binder:` 线程在 `relayoutWindow` 等待，这解释了什么用户现象？

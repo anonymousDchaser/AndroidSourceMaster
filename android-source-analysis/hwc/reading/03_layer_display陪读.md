@@ -21,6 +21,45 @@
 | hotplug 断开 | 同上 | 960 |
 | `DisplayDevice` 构造 | `.../DisplayDevice.cpp` | 61 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant C2L as Hwc2 Layer
+    participant DD as DisplayDevice
+    participant HAL as Composer HAL
+    SF->>HWC: createLayer 行248
+    HWC->>C2D: 把 display id 转成 HWC display
+    C2D->>C2L: HWC2 Display createLayer 行127
+    C2L->>HAL: 创建 HAL 侧 layer 保存 hwc2_layer_t
+    C2L-->>SF: 返回 HWC2 Layer 便捷封装
+    HAL->>HWC: onHotplug 回调 行136
+    alt connected 为真
+        HWC->>HWC: onHotplugConnect 行902 分配 PhysicalDisplayId 建 HWCDisplay
+    else connected 为假
+        HWC->>HWC: onHotplugDisconnect 行960 标记 display 无效
+    end
+    HWC->>SF: 通知热插拔
+    SF->>SF: 先通知 Scheduler 再走 processDisplayHotplugEventsLocked
+    SF->>DD: 创建 DisplayDevice DisplayDevice.cpp 行61
+    DD->>C2D: 持有 HWC2 Display
+    CE->>CE: 为每个输出每个层维护 OutputLayer 与 Output
+    CE->>CE: OutputLayer updateCompositionState 行284 计算合成类型
+    CE->>HWC: OutputLayer writeStateToHWC 行357 写状态
+    HWC->>C2D: validate 行539
+    C2D->>HAL: 提交校验
+    HAL-->>C2D: 返回 change 列表
+    C2D->>C2D: getChangedCompositionTypes 行161 被拒层变 CLIENT
+    CE->>C2D: setClientTarget 行460 把 GPU 目标交给 HWC
+    C2D->>C2D: acceptChanges 行121 固化结果
+    HWC->>C2D: present 后 getReleaseFences 行383 回收 buffer
+    Note over DD,HWC: SF 对象先失效 HAL 句柄后释放 避免 present 引用已释放对象
+```
+**看图要点**：SF Layer 与 HWC Layer 是两层对象；热插拔走「回调 → 标记与建 HWCDisplay → SF 通知 Scheduler → 建 DisplayDevice」；validate 用 change 列表回退 CLIENT，present 后用 release fence 回收 buffer。
+
 ---
 
 ## Stage 1：Display 是「屏」，Layer 是「层」
@@ -33,6 +72,27 @@
 1. `HWComposer::createLayer`（248）把 display id 转成 HWC display，再调 `HWC2::Display::createLayer`（127）。
 2. `HWC2::Layer` 是 SF 侧的便捷封装，内部保存 HAL 的 `hwc2_layer_t`；上层只认 `HWC2::Layer`。
 3. 一个 display 可以有多个 layer；layer 的 z-order、composition type、buffer 都由 SF 通过 `HWC2::Layer` 设置。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant C2L as Hwc2 Layer
+    participant HAL as Composer HAL
+    SF->>HWC: createLayer 行248
+    HWC->>HWC: 把 display id 转成 HWC display
+    HWC->>C2D: HWC2 Display createLayer 行127
+    C2D->>HAL: 创建 HAL 侧 layer 保存 hwc2_layer_t
+    C2D-->>HWC: 返回 layer
+    HWC-->>SF: 返回 HWC2 Layer 便捷封装
+    Note over C2L: HWC2 Layer 内部保存 HAL 的 hwc2_layer_t 上层只认它
+    SF->>C2L: 设置 z-order composition type buffer
+    C2L->>HAL: 经 HWC2 Layer 下发到 HAL
+    Note over SF: createLayer 失败时 SF Layer 仍存在 HWC layer 是它的后端
+```
+**看图要点**：`HWComposer::createLayer` 把 display id 转成 HWC display 后调 `HWC2::Display::createLayer`，SF 只拿 `HWC2::Layer` 封装，不直接持有 HAL handle。
 
 **自测问题**：`createLayer` 失败时，SF 的对应 Layer 还会存在吗？（提示：SF Layer 先建，HWC layer 是它的后端。）
 
@@ -49,6 +109,27 @@
 2. `SurfaceFlinger` 收到 hotplug 后先通知 Scheduler，再走 `processDisplayHotplugEventsLocked` 创建/销毁 `DisplayDevice`。
 3. 热插拔期间 layer 可能还在被 present 引用；立刻释放会踩空指针，所以要走「标记 + 延迟清理」。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant HAL as Composer HAL
+    participant HWC as HWComposer
+    participant SF as SurfaceFlinger
+    participant DD as DisplayDevice
+    HAL->>HWC: onHotplug 回调 行136
+    HWC->>HWC: shouldIgnoreHotplugConnect 去抖
+    alt connected 为真
+        HWC->>HWC: onHotplugConnect 行902 分配 PhysicalDisplayId 建 HWCDisplay 读 identification 与模式
+    else connected 为假
+        HWC->>HWC: onHotplugDisconnect 行960 标记 display 无效 等 SF 清理
+    end
+    HWC->>SF: 上报热插拔
+    SF->>SF: 先通知 Scheduler
+    SF->>DD: processDisplayHotplugEventsLocked 创建或销毁 DisplayDevice
+    Note over SF,HWC: 热插拔期间 layer 可能仍被 present 引用 立刻释放会踩空指针 采用标记加延迟清理
+```
+**看图要点**：连接负责分配 id、建 `HWCDisplay` 与读 identification，断开只标记无效，等 SF 侧事务清理后再释放，避免 present 中途踩空。
+
 **自测问题**：热插拔抖动（快速插拔）时，哪一层负责去抖？（提示：`shouldIgnoreHotplugConnect` 与 SF 的事件队列。）
 
 ---
@@ -63,6 +144,31 @@
 1. `validate`（539）让 HAL 预演；`getChangedCompositionTypes`（161）返回 HAL 要求改的 layer + 新 type。
 2. 被拒的 layer 通常变成 `CLIENT`，由 GPU 先合成到 client target；`setClientTarget`（460）把 GPU 目标交给 HWC。
 3. `acceptChanges`（121）固化结果；present 之后 `getReleaseFences`（383）回收每个 layer 的 buffer。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant HAL as Composer HAL
+    SF->>HWC: 触发 validate
+    HWC->>C2D: validate 行539 让 HAL 预演
+    C2D->>HAL: 提交层状态预演
+    HAL-->>C2D: 返回校验结果
+    HWC->>C2D: getChangedCompositionTypes 行161
+    C2D-->>HWC: 返回被拒 layer 与新 type
+    alt HAL 拒绝某层 DEVICE
+        HWC->>HWC: 被拒层改为 CLIENT 回退 GPU
+        HWC->>C2D: setClientTarget 行460 把 GPU 目标交给 HWC
+    else 全部接受
+        Note over HWC: 维持原 composition type
+    end
+    HWC->>C2D: acceptChanges 行121 固化结果
+    HWC->>C2D: present 后 getReleaseFences 行383 回收 buffer
+    Note over HWC: 不调 acceptChanges 直接 present 会导致 HAL 与 SF 认知不一致
+```
+**看图要点**：validate 只预演，被拒层在 change 列表里变 `CLIENT` 并由 `setClientTarget` 提交 GPU 结果，`acceptChanges` 固化后 present 再用 `getReleaseFences` 回收。
 
 **自测问题**：如果 SF 不调用 `acceptChanges` 直接 present，会发生什么？（提示：HAL 状态与 SF 认知不一致。）
 
@@ -79,6 +185,25 @@
 2. `DisplayDevice` 销毁走 SF 的显示移除流程；HWC display 在 `onHotplugDisconnect` 后由 `HWComposer` 清理。
 3. 两者生命周期不完全同步：SF 对象先失效，HAL 句柄后释放，避免 present 中引用已释放对象。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant DD as DisplayDevice
+    participant C2D as Hwc2 Display
+    participant HWC as HWComposer
+    SF->>DD: 构造 DisplayDevice DisplayDevice.cpp 行61
+    DD->>C2D: 持有 HWC2 Display
+    DD->>DD: getId 返回 SF 的 PhysicalDisplayId
+    HWC->>HWC: 维护 display id 映射表
+    Note over DD,HWC: SF PhysicalDisplayId 与 HWC display id 通过映射表关联
+    SF->>DD: 显示移除流程 销毁 DisplayDevice
+    DD->>C2D: SF 对象先失效
+    HWC->>HWC: onHotplugDisconnect 行960 后由 HWComposer 清理 HAL 句柄
+    Note over DD,HWC: 两者生命周期不完全同步 避免 present 引用已释放对象
+```
+**看图要点**：`DisplayDevice` 持有 `HWC2::Display`，其 `getId` 是 SF 的 `PhysicalDisplayId`，与 HWC display id 靠映射表对应，销毁时 SF 对象先失效、HAL 句柄后释放。
+
 **自测问题**：`dumpsys SurfaceFlinger` 里看到的 display id 是 SF 的还是 HWC 的？（提示：两者都有，注意看字段名。）
 
 ---
@@ -93,6 +218,29 @@
 1. present 返回的 release fence 表示 HWC 已不再读该 buffer；提前销毁 layer 会导致 fence 无主。
 2. `OutputLayer::updateCompositionState`（284）计算 layer 的可见区域/合成类型；`writeStateToHWC`（357）把状态写进 HWC 命令缓冲。
 3. 销毁顺序：SF 事务移除 layer → OutputLayer 不再写状态 → HWC layer 销毁 → buffer 释放。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant OL as OutputLayer
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    OL->>OL: updateCompositionState 行284 计算可见区域与合成类型
+    OL->>HWC: writeStateToHWC 行357 把状态写进 HWC 命令缓冲
+    HWC->>C2D: present 返回 release fence
+    C2D->>C2D: getReleaseFences 行383 取每层 release fence
+    HWC->>HWC: presentAndGetReleaseFences 行516 统一收口
+    Note over HWC: release fence signal 表示 HWC 已不再读该 buffer 提前销毁 layer 会导致 fence 无主
+    SF->>SF: 事务移除 layer
+    SF->>OL: OutputLayer 不再写状态
+    HWC->>C2D: HWC layer 销毁
+    C2D->>C2D: buffer 释放
+    alt release fence 一直不 signal
+        Note over HWC: layer 销毁卡在 buffer 回收与 present 完成
+    end
+```
+**看图要点**：`writeStateToHWC` 写入状态，present 后靠 release fence 确认 HWC 不再读 buffer，销毁顺序是 SF 事务移除 layer → 停止写状态 → 销毁 HWC layer → 释放 buffer。
 
 **自测问题**：如果 release fence 一直不 signal，layer 销毁会卡在哪？（提示：buffer 回收与 present 完成。）
 

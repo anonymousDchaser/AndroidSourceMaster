@@ -24,19 +24,37 @@
 | `PackageSetting` | `.../pm/PackageSetting.java` | 77 |
 | `PackageUserStateImpl` | `.../pm/pkg/PackageUserStateImpl.java` | 47 |
 
+**全景时序图**：
+
 ```mermaid
-graph LR
-    MEM["内存 PackageSetting 与 PackageUserState"]
-    XML["packages.xml"]
-    BAK["packages-backup.xml"]
-    LIST["packages.list"]
-    MEM -->|writeLPr 行2450| BAK
-    BAK -->|rename 行2469| XML
-    XML -->|readLPw 行2985| MEM
-    MEM -->|writePackageListLPr 行2564| LIST
+sequenceDiagram
+    participant ST as Settings
+    participant MEM as 内存 PackageSetting
+    participant XML as packages.xml
+    participant BAK as packages-backup.xml
+    participant LIST as packages.list
+    participant ADB as adb shell
+    participant PKM as PackageManagerService
+    ST->>XML: 行696 行697 行698 定义三个文件路径
+    Note over ST,XML: packages.xml 权威状态 packages-backup.xml 上一版备份 packages.list 摘要
+    alt 备份文件存在
+        ST->>BAK: readLPw 行2985 优先读备份
+        BAK-->>ST: readPackageLPw 行3670 恢复包状态
+    else 无备份
+        ST->>XML: 读 packages.xml
+        XML-->>ST: 恢复包 权限 shared-user 等顶层标签
+    end
+    ST->>MEM: 还原 PackageSetting 行77 与 PackageUserStateImpl 行47
+    ST->>BAK: writeLPr 行2450 先 rename packages.xml 为备份
+    ST->>XML: 用 TypedXmlSerializer 写新文件
+    ST->>ST: flush 与 FileUtils.sync 行2551 到 2553
+    ST->>BAK: 落盘成功后删除备份 行2557
+    ST->>LIST: writePackageListLPr 行2564
+    ADB->>PKM: dumpsys package 包名
+    PKM-->>ADB: 输出解析后的包状态
 ```
 
-**看图要点**：`packages.xml` 是「包状态的权威持久化」，`packages-backup.xml` 是上一版备份，`packages.list` 是给 `installd`/`am` 的摘要。三者用途不同，不要把 `packages.list` 当数据库。
+**看图要点**：`packages.xml` 是「包状态的权威持久化」，`packages-backup.xml` 是上一版备份，`packages.list` 是给 `installd`/`am` 的摘要。全景图串起「备份优先恢复 → 内存模型 → rename 备份 → 写新文件 → fsync → 删备份 → 写摘要」的闭环；三者用途不同，不要把 `packages.list` 当数据库。
 
 ---
 
@@ -53,6 +71,29 @@ graph LR
 3. `packages.list`（行 698）是「包名 + uid + 调试标志 + 数据目录 + ABI」的摘要，给 `installd`、`am`、`ps` 等工具快速使用。
 4. 三个文件都在 `/data/system/`；`Settings` 还维护 `mKernelMappingFilename` 等辅助文件。
 5. `Settings` 不是数据库，没有事务；它用「备份 + rename + fsync」模拟原子性。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ST as Settings
+    participant MEM as 内存 PackageSetting
+    participant XML as packages.xml
+    participant BAK as packages-backup.xml
+    participant LIST as packages.list
+    participant TOOL as installd 与 am
+    ST->>ST: 行175 类 行371 mSettingsFilename
+    ST->>XML: 行696 定义权威状态文件
+    ST->>BAK: 行697 定义写入前上一版备份
+    ST->>LIST: 行698 定义包名 uid 数据目录 ABI 摘要
+    Note over XML,BAK: 读取时备份存在则优先读备份
+    XML-->>MEM: 恢复包名 codePath 版本 签名 权限 每用户状态
+    BAK-->>MEM: 上次写入可能失败时的回退来源
+    LIST-->>TOOL: 提供包名 uid 调试标志 数据目录 ABI
+    MEM->>ST: 修改后靠备份 rename fsync 模拟原子性
+```
+
+**看图要点**：三个文件各司其职：`packages.xml` 权威、`packages-backup.xml` 回退、`packages.list` 摘要；备份存在时优先读备份，写路径靠备份加 rename 保证一致性。
 
 **自测问题**：
 - 为什么 `packages.list` 不能替代 `packages.xml`？
@@ -73,6 +114,36 @@ graph LR
 3. XML 顶层标签包括 `package`、`permissions`、`permission-trees`、`shared-user`、`preferred-activities`、`renamed-package` 等（行 3054-3070）。
 4. `readPackageLPw`（行 3670）恢复单个包：包名、codePath、版本、签名、`sharedUserId`、安装来源、每用户状态。
 5. 读取时会做版本迁移与容错：缺失字段用默认值，未知标签跳过并记录 `mReadMessages`，避免一个坏节点导致整机起不来。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ST as Settings
+    participant BAK as mBackupSettingsFilename
+    participant XML as packages.xml
+    participant RPL as readPackageLPw
+    participant MEM as mPackages 与 mSettings
+    participant PM as PackageManagerService
+    ST->>BAK: readLPw 行2985 检查备份是否存在
+    alt 备份存在 行2987 到 2992
+        ST->>BAK: 优先读备份
+        BAK-->>ST: 返回上一版包状态
+        ST->>XML: 删除可能损坏的 packages.xml 行2993 到 3000
+    else 无备份
+        ST->>XML: 读 packages.xml
+        alt packages.xml 也不存在 行3018 到 3027
+            ST-->>PM: 返回 false 走首次开机初始化
+        else 文件存在
+            XML-->>ST: 顶层标签 package permissions shared-user 等 行3054 到 3070
+        end
+    end
+    ST->>RPL: readPackageLPw 行3670
+    RPL->>MEM: 恢复包名 codePath 版本 签名 sharedUserId 安装来源 每用户状态
+    Note over RPL: 缺失字段用默认值 未知标签跳过并记录 mReadMessages
+```
+
+**看图要点**：`readLPw` 先判备份、再判主文件、都不存在才返回 false 走首次开机；`readPackageLPw` 恢复单包字段，并对缺失字段与未知标签做容错。
 
 **自测问题**：
 - `packages.xml` 被截断时，系统会读到什么状态？
@@ -95,6 +166,33 @@ graph LR
 5. 接着写 `packages.list`（`writePackageListLPr`，行 2564）、用户限制、运行时权限等辅助文件。
 6. 任何 `IOException` 都会删除半成品 `packages.xml`（行 2575-2581），保留备份，等待下次重启恢复。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ST as Settings
+    participant XML as packages.xml
+    participant BAK as packages-backup.xml
+    participant LIST as packages.list
+    ST->>ST: writeLPr 行2450
+    alt 主文件存在且备份不存在 行2468 到 2474
+        ST->>BAK: rename packages.xml 成 packages-backup.xml
+    else 备份已存在 行2475 到 2478
+        ST->>XML: 删除旧 packages.xml 保留更老备份
+    end
+    ST->>XML: 新建并用 TypedXmlSerializer 写 packages version permissions shared-user 行2483 到 2547
+    ST->>ST: flush 与 FileUtils.sync 行2551 到 2553
+    ST->>BAK: 落盘成功后删除备份 行2557
+    ST->>ST: 设置文件权限 0660 行2558 到 2561
+    ST->>LIST: writePackageListLPr 行2564
+    ST->>ST: 写用户限制与运行时权限等辅助文件
+    alt 发生 IOException 行2575 到 2581
+        ST->>XML: 删除半成品 packages.xml 保留备份
+    end
+```
+
+**看图要点**：先 rename 旧主文件为备份，再写新文件并 `fsync`，成功才删备份；中途 `IOException` 删除半成品、保留备份供下次重启回退。
+
 **自测问题**：
 - 掉电发生在 rename 之后、新文件写完之前，重启会读到哪一版？
 - 为什么写完还要 `fsync`，只 `close` 不够吗？
@@ -114,6 +212,30 @@ graph LR
 3. `PackageSetting.getUserStates()` 是一个 `SparseArray`，按 userId 存 `PackageUserState`；这解释了「同一个包在用户 0 装了、在用户 10 没装」。
 4. `getPackageLPr`（行 793）按包名取 `PackageSetting`；它是 PKMS 内部最常用的查询入口之一。
 5. 调试：`adb root` 后 `adb shell cat /data/system/packages.xml` 看原始状态；`dumpsys package <包名>` 看解析后的结果；`pm list packages --user <id>` 看某用户的安装集合。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant PKM as PackageManagerService
+    participant PS as PackageSetting
+    participant PUS as PackageUserStateImpl
+    participant ST as Settings
+    participant ADB as adb shell
+    participant FS as packages.xml
+    PKM->>ST: getPackageLPr 行793 按包名取 PackageSetting
+    ST->>PS: 返回包级状态 包名 codePath 版本 签名 sharedUserId ABI
+    PS->>PUS: getUserStates 按 userId 返回 SparseArray 中用户态 行47
+    Note over PUS: installed stopped hidden enabledState installReason
+    ADB->>FS: adb root 后 cat /data/system/packages.xml
+    FS-->>ADB: 输出原始 XML 状态
+    ADB->>PKM: dumpsys package 包名
+    PKM-->>ADB: 输出解析后的包状态与用户态
+    ADB->>PKM: pm list packages --user id
+    PKM-->>ADB: 输出该用户的安装集合
+```
+
+**看图要点**：包级 `PackageSetting` 与用户级 `PackageUserStateImpl` 分开存放，`getUserStates` 按 userId 取用户态；三条调试命令分别看原始 XML、解析结果与单用户集合。
 
 **自测问题**：
 - 卸载某个用户的包，`PackageSetting` 会被删除吗？

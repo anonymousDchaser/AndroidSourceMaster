@@ -725,6 +725,103 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 以太网/交换机的基本概念、车载布线与 PoE、Android 相机有 Camera2 与 HAL 两层 | 不看本文能说出「AVB 摄像头为什么没有 MIPI 接口」 | 答不出先补 1.1 的 AVB 标准族；否则直接进入 1.3 两条路径 |
+| 最近发展区（借力可学会） | 两条落地路径的分叉点（是否经过 CameraService）、AVB 到 HAL 契约的映射、`StreamBuffer` 三字段（`buffer`/`acquireFence`/`releaseFence`）、时间戳换算到 `CLOCK_BOOTTIME`、丢帧上报、选型表 | 借助 1.3/2.2/2.3 的契约方法与方案锚点，能说出 HAL 路径要实现的 3 个方法与 4 个约束 | 先看 1.3/2.2/2.3 → 合上文档口述 → 只卡壳处回看对应节 |
+| 超出当前区（暂不要求） | 具体 AVB 协议栈（genavb/厂商 SDK）API、MJPEG/H.264 解码器实现、gPTP servo 算法、内核 socket 细节 | 知道它们属于厂商协议栈与解码边界即可 | 读第 6 章边界说明；HAL 契约见 04 篇，buffer/fence 见 07 篇 |
+
+**先行组织者（读前 30 秒）**：把 AVB 摄像头想成「挂在网线上的快递站」——摄像头按时间表把视频包裹发到交换机，机顶盒（AVB 协议栈）按 gPTP 时间签收、拆包（解码），然后有两条送法：要么把包裹交给小区物业（CameraService）再按楼栋分给住户（Camera2 App），要么自己直接送到某一家门口（私有服务/JNI）；物业那条路规则多但住户都能用，直送那条快但只服务一家。
+
+**本专题 3 个契约/方案锚点（记住这 3 处，方案骨架就散不了）**：
+1. Provider 契约：`ICameraProvider.hal:121` 的 `getCameraIdList` 与 `:187` 的 `getCameraDeviceInterface_V3_x`；2.6 追加 `getConcurrentStreamingCameraIds` 查询并发（2.2 节接口锚点）。
+2. Device/Session 契约：`ICameraDevice.hal:175` 的 `open`、`ICameraDeviceSession.hal:167` 的 `configureStreams` 与 `:245` 的 `processCaptureRequest`（2.2 节、2.6 节骨架）。
+3. 回帧契约：`ICameraDeviceCallback.hal:113` 的 `processCaptureResult` 与 `:152` 的 `notify`，配合 `types.hal` 中 `StreamBuffer`（行 428-508）与 `CaptureResult` 的 `SENSOR_TIMESTAMP`（2.3、2.4 节）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借契约锚点起步）**：不用 gPTP、AVTP、gralloc 这些词，把「网线摄像头怎么被车机上的 App 当普通相机用」讲明白。
+
+**我的 30 秒人话版**：
+> 车载摄像头可以挂在网线上，按统一的时间表把一帧帧画面发过来。车机要让它像普通摄像头一样被 App 用，有两条路：一条是「装成正规相机」——写一个转接程序，让系统相机服务认识它，由系统统一发许可、管谁占着、给画面盘子；另一条是「自己拉专线」——写个私有服务直接把画面送给自家 App，快，但许可、占用、生命周期都得自己兜。前者能被所有相机 App 用，后者只能自家 App 用。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「装成正规相机」要写哪几个东西 | 2.2 节接口锚点与 2.6 节骨架：实现 `ICameraProvider`（`setCallback`/`getCameraIdList`/`getCameraDeviceInterface_V3_x`）、`ICameraDevice`（`open` 等）、`ICameraDeviceSession`（`configureStreams`/`processCaptureRequest` 等） | 就是按 HAL3 四层契约实现 Provider/Device/Session 三件套 |
+| 系统给的「画面盘子」到底是什么 | 2.3 节 `types.hal:428-508` 的 `StreamBuffer`：`buffer` 是 gralloc 句柄，只在首次出现时非空，之后靠 `bufferId` 找（2.3 节） | 盘子是系统分配的共享内存，HAL 不能自己 malloc，写入前要等 `acquireFence` |
+| 为什么不能收到包就出图 | 2.1 节关键点：presentation time 是「应该显示的时间」不是「到达时间」；2.4 节时间基要用 `CLOCK_BOOTTIME` | 要按时间表调度并换算时间戳，否则多路拼接会抖 |
+| 「自己拉专线」具体是什么 | 2.7 节做法 B1 私有 AIDL + Surface、B2 JNI 直连 `ANativeWindow_fromSurface`（2.7 节） | 私有 AIDL 服务把帧写进 App 的 Surface，或 JNI 直接调厂商库；不经 CameraService |
+
+**本轮过关标准**：合上文档，能用「快递站 + 物业 vs 专线」讲清两条路径的分叉点与代价，并说出 HAL 路径回帧时必须把 `buffer` 与 `acquireFence` 置空。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照文档契约）**：
+1. **追问**：AVB 摄像头和普通 MIPI 摄像头在 Android 里本质区别是什么？框架要改吗？
+   - **答**：不需要改框架。对 CameraService 来说两者都是 `ICameraProvider`；差别在 HAL 内部——MIPI 由 ISP/CSI 出帧，AVB 还要「收流、抖动缓冲、解码、时间戳换算」，且 presentation time 必须换算到 `CLOCK_BOOTTIME`（Q1、2.1 节）。
+   - **源码证据**：2.2 节「AVB 概念 → Camera HAL 对应」映射表；1.5 节「只有 Camera HAL 侧接口、buffer/fence 语义是源码实测」的边界声明。
+2. **追问**：`processCaptureResult` 回帧时，为什么 `StreamBuffer.buffer` 和 `acquireFence` 必须为 null，`releaseFence` 却要给？
+   - **答**：`buffer` 是 gralloc 句柄，框架首次下发后由 HAL 按 `bufferId` 维护映射，回帧只认 `bufferId`（`types.hal:460-464`、`:891-893`）；输出 buffer 的 `acquireFence` 归框架所有，回帧填 null（`:911`）；`releaseFence` 是 HAL 告诉消费者「我写完了，你可以读了」的同步信号，可以是有效 fence 或 null（`:492-508`）（2.3 节、Q3）。
+   - **源码证据**：2.3 节 `StreamBuffer` 字段说明；2.6 节「关键约束」第 1-3 条。
+3. **追问**：AVB 协议栈只提供「回调 YUV」，HAL 怎么写才不会阻塞 `processCaptureRequest`？
+   - **答**：HAL 内起接收线程把回调帧放进有界队列，`processCaptureRequest` 只登记 pending frame（记录 `frameNumber` 与 `outputBuffers` 映射）并立即返回 `processed`；解码/拷贝线程按 presentation time 取帧，等 `acquireFence`、`GraphicBufferMapper::lock` 写入、`unlock`、组 `CaptureResult` 回调 `processCaptureResult`（2.6 节 `AvbCameraSession.cpp` 骨架、Q10）。队列要有背压与丢帧策略，不能无限增长。
+   - **源码证据**：2.6 节 `processCaptureRequest` 与 `AvbDecoder::onFrameDecoded` 方案代码；2.4 节丢帧策略；Q10。
+4. **追问**：为什么 AVB 摄像头注册成 `external/0` 而不是 `internal`？帧丢了没人知道行不行？
+   - **答**：`external` 允许热插拔且避免与内置相机抢 id，`LENS_FACING_EXTERNAL` 在 `CameraCharacteristics.java:1604` 体现，插拔必须走 `ICameraProviderCallback.cameraDeviceStatusChange`（Q2、2.2 节、2.8 节 manifest 说明）。丢帧不能静默：请求超时用 `notify(ERROR_REQUEST)`、解码失败用 `notify(ERROR_BUFFER)`、断流用 `notify(ERROR_DEVICE)`，框架帧率统计与 DVR 连续性依赖这些通知（2.4 节、Q6）。
+   - **源码证据**：2.2 节映射表最后两行（丢帧/超时、设备插拔）；2.4 节丢帧策略；2.8 节 manifest 写法。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「AVB 就是 Camera2 的一种」→ 错。AVB 是网络传输标准，Camera2 是 Android API，两者通过 HAL 适配（8.1 节第 1 条）。
+- **反例 2**：「CameraNDK 能绕过 Camera2，所以 AVB 走 NDK 就能直连」→ 错。NDK 仍走 CameraService；真正绕过的是 App 层私有服务/JNI 直连，且会失去 Camera2/CTS 能力（2.9 节对照表、8.1 节第 4 条）。
+- **反例 3**：「收到 AVTP 包就能立刻出图」→ 错。要等 presentation time、解码、写 buffer、给 release fence；且 presentation time 要换算到 `CLOCK_BOOTTIME`，不能直接用到达时间（2.1 节、2.4 节、8.1 节第 3 条）。
+- **反例 4**：「AVB 流是组播，所以可以随便多开」→ 错。多订阅会翻倍占用带宽与解码资源，CameraService 默认独占，第二个 client 被拒（8.1 节第 2 条、Q7）。
+- **反例 5**：「`configureStreams` 里 `maxBuffers` 可以照抄 3」→ 错。要按解码延迟与抖动缓冲给，`usage` 也要与 gralloc 分配一致，否则 GPU/编码器采样失败（2.5 节格式协商、Q8）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「AVB 走 HAL 或不走 HAL」，说不出 `getCameraIdList`、`configureStreams`、`processCaptureRequest`、`processCaptureResult` 四个契约方法 → 回看 1.3、2.2、2.6。
+2. 把 `buffer`/`acquireFence`/`releaseFence` 的置空规则说反，或说不出 `bufferId` 的作用 → 回看 2.3 节与 Q3。
+3. 说不清两条路径的代价差异（权限/并发/生命周期 vs 延迟/私有协议），或把 CameraNDK 当成绕道路径 → 回看 1.4 评述、2.7、2.9、2.10 节。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「两条落地路径 + HAL 契约适配」的框架迁移到其他网络外设（如车载以太网雷达、音频）的 Android 接入。
+
+**三句话压缩版**：
+1. **是什么**：AVB 摄像头是以太网上的 AVTP 音视频流，接入 Android 只有两条路——HAL 层实现标准 Camera Provider 伪装成相机，或 App 层私有 AIDL/JNI 直连当视频源。
+2. **怎么走**：HAL 路径走 `ICameraProvider`（`getCameraIdList` / `getCameraDeviceInterface_V3_x`）→ `ICameraDevice.open` → `ICameraDeviceSession.configureStreams` → `processCaptureRequest` → 解码写 gralloc、等 `acquireFence`、给 `releaseFence` → `processCaptureResult` 回 `StreamBuffer`（`buffer` 与 `acquireFence` 置空）→ `notify(SHUTTER)` 尽早发；App 路径由私有 AIDL 写 Surface 或 JNI 直写 `ANativeWindow`。
+3. **为什么/边界**：HAL 路径换来权限、并发、生命周期与 Camera2/CTS，代价是两次 binder 与解封装；App 路径延迟最低但全部自管；协议栈 SDK、解码器实现与 gPTP servo 属边界之外，本基线无 AVB 实现，所有方案需以厂商文档为准。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧画 `AVB 摄像头 → 交换机 → AVB 协议栈（gPTP/SRP/AVTP 抖动缓冲）`，分叉成两条箭头：上箭头进 `AVB Camera Provider` → `CameraService` → `Camera2/NDK App`；下箭头进 `私有 AIDL/JNI` → `私有 App`；在上路旁标「`configureStreams` → `processCaptureRequest` → `processCaptureResult`，`buffer`/`acquireFence` 回帧置空，`releaseFence` 有效或 null，`SENSOR_TIMESTAMP` 用 `CLOCK_BOOTTIME`」；下路旁标「Surface/ANativeWindow，自管并发」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：若要把一路车载以太网雷达（同样走时间敏感网络）接成 Android 上的数据处理源，什么时候该学 AVB HAL 路径、什么时候该学 App 私有路径？
+- 参考思路：需要被标准框架/多 App 使用且有权限与生命周期要求时走「实现标准 Provider」；只有单一私有 App、追求极致延迟或私有协议时走「私有 AIDL/JNI + Surface/ANativeWindow」。判断依据是 2.10 节选型表的六行条件，AVB 侧协议栈细节需按厂商文档核实。
+- **参考思路的正确性提示**：雷达接入不在本文范围，本文只提供两条路径的选型框架，不引用具体实现行号。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出两条路径全景图并标出 `ICameraProvider.hal:121`、`:187`、`ICameraDeviceSession.hal:167`、`:245`、`ICameraDeviceCallback.hal:113`、`:152` 六个锚点。
+2. 解释回帧时 `buffer`、`acquireFence`、`releaseFence` 三个字段的规则，并说明为什么这样设计。
+3. 给定「倒车影像延迟超过 200ms、且只有车机唯一 App 使用」，按选型表给出路径建议并列出至少三个理由。
+
+**回到原文补课路径**：
+- 概念与两条路径：回看 1.1、1.2、1.3、1.4 与 5 节第 1 步。
+- 契约映射与 buffer/fence：回看 2.2、2.3、2.4、2.5 与 Q3、Q4、Q5。
+- HAL 骨架与配置清单：回看 2.6、2.8、8.3 节与 Q8、Q10。
+- 私有方案与选型：回看 2.7、2.9、2.10 节与 Q7、Q9；HAL 契约细节见 04 篇，buffer 见 07 篇，CPU 见 08 篇。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

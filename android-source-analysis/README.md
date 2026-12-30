@@ -48,7 +48,7 @@ Boot 是整条启动链的地基：**init → ServiceManager → Zygote → Syst
 
 | 目录 | 篇数 | 行数 | 内容 | 入口 |
 |---|---|---|---|---|
-| `ams/` | 41 | 20,660 | Activity/Service/广播/Provider/进程/内存/ANR/多用户/冻结/退出追踪 + 10 篇定制 Demo + 13 篇源码陪读 | [ams/README](ams/README.md) |
+| `ams/` | 41 | 20,869 | Activity/Service/广播/Provider/进程/内存/ANR/多用户/冻结/退出追踪 + 10 篇定制 Demo + 13 篇源码陪读 | [ams/README](ams/README.md) |
 | `wms/` | 41 | 21,057 | 启动/窗口添加/层级树/多屏/动画/焦点/Surface 生命周期/系统窗口/拖拽/全局锁/投屏安全 + 10 篇 Demo + 13 篇陪读 | [wms/README](wms/README.md) |
 | `ims/` | 37 | 20,033 | 启动/EventHub/Reader/Dispatcher/焦点/Channel/应用侧接收/ANR/注入映射/延迟 + 10 篇 Demo + 11 篇陪读 | [ims/README](ims/README.md) |
 | `sf/` | 32 | 14,955 | 总览/一帧旅程/VSync/BufferQueue/合成策略/性能 + 10 篇 Demo + 8 篇陪读 | [sf/README](sf/README.md) |
@@ -59,7 +59,7 @@ Boot 是整条启动链的地基：**init → ServiceManager → Zygote → Syst
 | `perf_debug/` | 17 | 8,139 | 动效打断/WinScope/Systrace/Perfetto/10 个深度故障案例/名词表 | [perf_debug/README](perf_debug/README.md) |
 | `cross_module/` | 1 | 1,184 | startActivity 到首帧上屏的端到端链路 | [正文](cross_module/01_startactivity_to_firstframe/从startActivity到首帧上屏.md) |
 
-合计 **319 篇 / 149,577 行**（含本 README 与 `_SPEC.md`）。
+合计 **319 篇 / 149,786 行**（含本 README 与 `_SPEC.md`）。
 
 > 每个体系另有「Android 14/15/16 版本演进与差异」专题，给出新版变化、优点/代价、对定制与排障的影响，以及新版 AOSP 路径与版本 tag；新版内容基于公开 AOSP/官方文档，非 Android 13 基线实测，行号需在对应版本复核。
 
@@ -108,6 +108,7 @@ Boot 是整条启动链的地基：**init → ServiceManager → Zygote → Syst
 3. **Mermaid 图**的节点与 participant 标签禁止出现 `( ) [ ] { } < > ; #` 与引号、反引号。
 4. **换行符**统一 LF，禁止污染。
 5. **本基线差异**：凡与社区 AOSP 不一致处必须显式标注。
+6. **学习法章节**：每个编号专题在 1–8 章之后固定附第 9 章「维果茨基 ZPD 学习路径与费曼三轮迭代」（三区定位 + 3 轮费曼：门外汉 / 同事 / 面试官，含卡壳点、追问、反例、迁移与通关自测），详见 [`_SPEC.md`](_SPEC.md) 一.8。
 
 ## 六、生成 HTML 阅读版
 
@@ -144,6 +145,7 @@ python build_html.py
 ## 八、使用建议
 
 1. **先读 README 再读正文**：每个体系的 README 有功能地图、阅读顺序、速查表，比直接翻目录高效。
-2. **陪读文档配合专题用**：专题讲「是什么」，陪读讲「下一步打开哪个文件、看哪几行、怎么自测」。
+2. **陪读文档配合专题用**：专题讲「是什么」，陪读讲「下一步打开哪个文件、看哪几行、怎么自测」。每篇陪读先看 Stage 1 之前的**全景时序图**建立全局，再按每个 Stage 的**局部时序图**对照源码逐段读。
 3. **遇到行号对不上**：先确认基线版本（TP1A / MTK 分支），社区版 AOSP 会有偏移；本库行号只对本基线负责。
 4. **定制前先找属性开关**：所有定制方案都设计了 `persist.sys.*` 开关，改之前先确认能关掉。
+5. **用第 9 章检验是否真学会**：每个专题读完 1–8 章后，用第 9 章的 ZPD 三区判断自己缺哪块脚手架，再做 3 轮费曼（讲给门外汉 → 讲给同事 → 讲给面试官）；卡壳点按图索骥回到对应章节与行号，能独立讲清「三句话 + 手绘板书 + 通关自测」才算过关。

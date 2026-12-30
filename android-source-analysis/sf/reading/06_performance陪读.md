@@ -21,6 +21,40 @@
 
 **先记住三句话**：①卡顿先量化——帧耗时 vs `frameIntervalNanos`；②再分段——App 段 / SF 段 / HWC 呈现段；③最后下钻——每段用对应工具找函数。带着这三句话进 Stage 1。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant Chrog as Choreographer.java 行290
+    participant App as App
+    participant FT as FrameTimeline.cpp
+    participant SF as SurfaceFlinger.cpp 行2727
+    participant Out as Display.cpp 行321
+    participant FRO as FrameRateOverrideMappings.cpp
+    participant ADB as dumpsys 与 atrace
+    Chrog->>Chrog: 行290 mFrameIntervalNanos 等于 1000000000 除以 getRefreshRate
+    Note over Chrog: 60Hz 约 16.6ms 90Hz 约 11.1ms 120Hz 约 8.3ms
+    Chrog->>Chrog: 行999 scheduleVsyncLocked 按需订阅
+    App->>FT: addSurfaceFrame 行829 提交 App 侧
+    SF->>FT: setSfWakeUp 行835 记 SF 段起点
+    SF->>FT: setSfPresent 行842 记 SF 段终点
+    FT->>FT: setGpuFence 行886 与 onPresent 行1014
+    FT->>FT: classifyJank 行890 算 presentDelta 与 deadlineDelta
+    alt 与 presentThreshold 比较
+        FT->>FT: LatePresent 或 EarlyPresent 或 OnTimePresent
+    end
+    SF->>SF: 行2733 recordFrameDuration 记录 frameTime 到 present 后墙钟时间
+    SF->>SF: 行2735 onPostComposition 返回 true 再 scheduleComposite
+    SF->>Out: 行2662 收集 layers 与行2666 layersWithQueuedFrames
+    Out->>Out: 行321-322 usesClientComposition 与 usesDeviceComposition
+    SF->>SF: 行2688 devOptForceClientComposition 等于 mDebugDisableHWC
+    FRO->>SF: 行4058-4064 triggerOnFrameRateOverridesChanged 通知 App
+    SF->>SF: 行2248 setVsyncEnabled 行4114 关屏调 false
+    ADB->>SF: dumpsys gfxinfo 包名 与 --timestats 与 --frametimeline
+    ADB->>ADB: atrace gfx view sched freq idle --time 5 看谁在等谁
+    ADB-->>App: 分段定责 App 段看 gfxinfo SF 段看 timestats
+```
+**看图要点**：帧预算来自 Choreographer 行 290，分段由 FrameTimeline 行 835 与 842 打点、行 890 分类，SF 侧耗时看行 2733 的 recordFrameDuration，合成开销受行 2662 与 2666 的层数和行 2688 的强制开关影响。
+
 ---
 
 ## Stage 1：帧预算的标尺——16.6ms 从哪来
@@ -35,6 +69,29 @@
   1. 行 203 是字段声明 `private long mFrameIntervalNanos;`，行 290 `mFrameIntervalNanos = (long)(1000000000 / getRefreshRate());`——**一帧预算 = 1 秒 / 刷新率**；行 300–303 `getRefreshRate()` 通过 `Display.getRefreshRate()` 取实际刷新率，不是写死 60。
   2. 演算：60Hz → 1e9/60 ≈ 16.6ms；90Hz → ≈11.1ms；120Hz → ≈8.3ms。预算变短，同样慢的 App 更容易超阈值，这就是「高刷暴露卡顿」的算术原因。
   3. 行 999 `private void scheduleVsyncLocked()`，行 1001 `Trace.traceBegin(..., "Choreographer#scheduleVsyncLocked")`；调用点在行 699/825/833/982——**按需订阅**，静止画面不需要新帧时不会去排 VSync。这正是省电的基础。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Chrog as Choreographer.java
+    participant Disp as Display
+    participant App as App
+    Chrog->>Chrog: 行203 字段 private long mFrameIntervalNanos
+    Chrog->>Disp: 行300-303 getRefreshRate 调 Display.getRefreshRate
+    Disp-->>Chrog: 返回当前显示刷新率 不是写死 60
+    Chrog->>Chrog: 行290 1000000000 除以 getRefreshRate 向下取整
+    alt 60Hz
+        Chrog-->>App: 预算约 16.6ms
+    else 90Hz
+        Chrog-->>App: 预算约 11.1ms
+    else 120Hz
+        Chrog-->>App: 预算约 8.3ms
+    end
+    Chrog->>Chrog: 行999 scheduleVsyncLocked 行1001 Trace.traceBegin
+    Chrog->>Chrog: 调用点行699 825 833 982 按需订阅
+    Note over Chrog: 静止画面不排 VSync 是省电基础
+```
+**看图要点**：mFrameIntervalNanos 在行 290 由 1000000000 除以 getRefreshRate 得出，刷新率在行 300 到 303 取自当前 Display，行 999 的 scheduleVsyncLocked 是按需订阅。
+
 - **自测问题**：60Hz 下一帧耗时 20ms 算掉帧吗？（超过 16.6ms 即计为 janky；但可能只是延迟一帧显示，真正「丢帧」要看 FrameTimeline 与缓冲是否有可用槽。）
 
 ---
@@ -51,6 +108,28 @@
   1. 行 767 `FrameTimeline` 构造函数、行 778 `onBootFinished`、行 785 `registerDataSource`（perfetto 数据源）；行 835 `setSfWakeUp(token, wakeUpTime, refreshRate)` 记 SF 段起点，行 842 `setSfPresent(sfPresentTime, ...)` 记 SF 段终点——**「SF 段」就是这两行之间的耗时**。
   2. 行 890–924 `DisplayFrame::classifyJank`：行 903–904 算 `presentDelta = 实际 present - 预测 present`；行 908–912 算 `combinedEndTime = max(SF endTime, GPU fence signalTime)`，再得 `deadlineDelta = combinedEndTime - 预测 endTime`；行 916–918 算 `deltaToVsync = |presentDelta| % vsyncPeriod`；行 920–924 与 `presentThreshold` 比较得出 `LatePresent / EarlyPresent / OnTimePresent`。**所以 jank 分类是「相对预测与 vsync 周期」的判定，不是简单的「超 16.6ms」。**
   3. 行 886–888 `setGpuFence` 把 GPU fence 挂到 DisplayFrame；行 1014–1023 `DisplayFrame::onPresent` 把结果分发给各 SurfaceFrame（行 1021 `surfaceFrame->onPresent(...)`）。呈现段的耗时通过 fence signal time 体现。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant FT as FrameTimeline.cpp
+    participant App as App
+    participant SF as SurfaceFlinger
+    FT->>FT: 行767 构造函数 行778 onBootFinished 行785 registerDataSource
+    App->>FT: 行829 addSurfaceFrame App 侧提交
+    SF->>FT: 行835 setSfWakeUp token wakeUpTime refreshRate SF 段起点
+    SF->>FT: 行842 setSfPresent sfPresentTime SF 段终点
+    FT->>FT: 行903-904 算 presentDelta 实际 present 减 预测 present
+    FT->>FT: 行908-912 combinedEndTime 取 SF endTime 与 GPU fence signalTime 最大值
+    FT->>FT: 行908-912 算 deadlineDelta 与行916-918 deltaToVsync
+    alt 与 presentThreshold 比较
+        FT->>FT: 行920-924 LatePresent 或 EarlyPresent 或 OnTimePresent
+    end
+    FT->>FT: 行886-888 setGpuFence 挂到 DisplayFrame
+    FT->>FT: 行1014-1023 onPresent 行1021 分发给各 SurfaceFrame
+    Note over FT: SF CPU 段快但 GPU fence 晚 signal 时 GPU 等待仍被计入
+```
+**看图要点**：SF 段由行 835 到行 842 界定，行 908 到 912 用 SF endTime 与 GPU fence signalTime 的最大值算截止偏差，所以 GPU 晚 signal 会被行 920 到 924 判为 LatePresent。
+
 - **自测问题**：如果 SF 的 CPU 段很快但 GPU fence 很晚 signal，`classifyJank` 会认为这帧快吗？（不会；行 908–912 用 `combinedEndTime = max(sfEnd, gpuFence)`，GPU 等待被计入。）
 
 ---
@@ -67,6 +146,32 @@
   1. 行 2727 `mCompositionEngine->present(refreshArgs)` 之后，行 2733 `mTimeStats->recordFrameDuration(frameTime, systemTime())`——量的是从 `frameTime`（`MessageQueue.cpp:54` 的 `systemTime()`）到 present 之后的耗时，即**SF 处理这一帧的墙钟时间**，不是 GPU 呈现时间。
   2. 行 6085 `{"--timestats"s, protoDumper(&SurfaceFlinger::dumpTimeStats)}`，行 6092 `{"--frametimeline"s, argsDumper(&SurfaceFlinger::dumpFrameTimeline)}`——**两个出口都存在**；另有行 6080 `--latency`（`dumpStatsLocked`）。
   3. 行 2735–2737：`if (mScheduler->onPostComposition(presentTime)) scheduleComposite(FrameHint::kNone)`——调度器认为还需要下一帧时会立刻再排一帧，这是「动画持续帧」的驱动点；卡顿分析里要区分「持续合成」与「掉帧后补帧」。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger.cpp
+    participant ADB as adb shell
+    SF->>SF: 行2727 mCompositionEngine present refreshArgs
+    SF->>SF: 行2733 mTimeStats recordFrameDuration frameTime 与 systemTime
+    SF->>SF: 行2735-2737 if mScheduler onPostComposition presentTime 则 scheduleComposite kNone
+    alt 调度器认为还需下一帧
+        SF->>SF: 持续动画立刻再排一帧
+    else 无后续帧
+        SF->>SF: 停止合成
+    end
+    ADB->>SF: dumpsys SurfaceFlinger --timestats
+    SF->>SF: 行6085 注册 protoDumper dumpTimeStats
+    SF-->>ADB: 返回 SF 墙钟时间分段
+    ADB->>SF: dumpsys SurfaceFlinger --frametimeline
+    SF->>SF: 行6092 注册 argsDumper dumpFrameTimeline
+    SF-->>ADB: 返回帧时间线
+    ADB->>SF: dumpsys SurfaceFlinger --latency
+    SF->>SF: 行6080 注册 dumpStatsLocked
+    SF-->>ADB: 返回延迟统计
+    Note over ADB: timestats 的 SF 段超时先查合成 层数与合成方式
+```
+**看图要点**：recordFrameDuration 行 2733 量的是 frameTime 到 present 之后的墙钟时间，行 2735 的 onPostComposition 返回 true 会再排一帧，dumpsys 出口分别是行 6080、6085、6092。
+
 - **自测问题**：`--timestats` 的 SF 段超时，应该先查 App 还是先查合成？（先查合成：层数、合成方式；App 段要看 gfxinfo / FrameTimeline 的 App 侧。）
 
 ---
@@ -87,6 +192,28 @@
   2. 行 2688 `devOptForceClientComposition = mDebugDisableHWC` 是**调试强制**；而 `Display.cpp` 行 321–322 的 `usesClientComposition` / `usesDeviceComposition` 是**协商结果**（HWC 说某些层叠不了才走 GPU）。两者都导致 Client 合成，但成因不同：前者人为，后者能力受限。
   3. `BufferQueueCore.cpp` 行 120 `mMaxBufferCount(BufferQueueDefs::NUM_BUFFER_SLOTS)` 定义默认最大槽数；改槽数会影响三缓冲的延迟/平滑平衡，属于「有测量才动」的参数，不是优化首选。
   4. `SurfaceFlinger.cpp` 行 2820–2826：`clientCompositionRecord` 记录 `hadClientComposition / reused / changed`，行 2825 是 skip validation 的 TODO——**「是否重用了 client composition」本身就是性能统计维度**。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger.cpp
+    participant Disp as Display.cpp
+    participant Core as BufferQueueCore.cpp
+    participant ADB as adb shell
+    SF->>SF: 行2662-2665 traverseInZOrder 收集 refreshArgs.layers 决定层数输入
+    SF->>SF: 行2666-2670 收集 layersWithQueuedFrames
+    alt 调试强制 Client
+        SF->>SF: 行2688 devOptForceClientComposition 等于 mDebugDisableHWC
+    else 协商结果 Client
+        Disp->>Disp: 行321-322 usesClientComposition 或 usesDeviceComposition
+    end
+    SF->>SF: 行2820-2826 clientCompositionRecord 记录 hadClientComposition 与 reused 与 changed
+    SF->>SF: 行2825 skip validation 的 TODO
+    Core->>Core: 行120 mMaxBufferCount 默认槽数上限 改动影响延迟与平滑
+    ADB->>ADB: --timestats 分段后定责
+    Note over ADB: 全 Client 合成可能是层数多或 HWC 能力不足 不一定是 SF bug
+```
+**看图要点**：输入规模由行 2662 与 2666 的两处收集决定，行 2688 是人为调试强制而 Display 行 321 到 322 是协商结果，BufferQueueCore 行 120 的槽数是需要测量才动的参数。
+
 - **自测问题**：全 Client 合成一定是 SF 的 bug 吗？（不一定：可能是层数多/特效多的业务侧原因，也可能是 HWC 能力不足的驱动侧原因；先用 `--timestats` 分段再定责。）
 
 ---
@@ -106,6 +233,28 @@
   1. `FrameRateOverrideMappings.cpp` 行 22 `getFrameRateOverrideForUid`、行 54 `getAllFrameRateOverrides`、行 86 `dump`、行 110 `updateFrameRateOverridesByContent`、行 124 `setGameModeRefreshRateForUid`、行 134 `setPreferredRefreshRateForUid`；`SurfaceFlinger.cpp` 行 4058–4064 `triggerOnFrameRateOverridesChanged` 调 `mScheduler->onFrameRateOverridesChanged(...)` 通知 App 连接。
   2. 两条路径：SF 侧 `SurfaceFlinger.cpp:2248 setVsyncEnabled(bool)`（行 4114 有 `setVsyncEnabled(false)` 调用）；App 侧 `Choreographer.java:999 scheduleVsyncLocked()` 按需订阅。静止时两边都不再请求新帧。
   3. 不是。帧率覆盖是**按窗口/UID 指定目标 fps**，让该窗口以较低帧率运行以省电；物理屏刷新率最终由面板/驱动决定（见 07 定制的「切频闪烁」问题）。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant FRO as FrameRateOverrideMappings.cpp
+    participant SF as SurfaceFlinger.cpp
+    participant App as App 连接
+    participant ADB as adb shell
+    FRO->>SF: 行134 setPreferredRefreshRateForUid 行124 setGameModeRefreshRateForUid
+    FRO->>FRO: 行22 getFrameRateOverrideForUid 行54 getAllFrameRateOverrides
+    FRO->>FRO: 行110 updateFrameRateOverridesByContent 行86 dump
+    SF->>SF: 行4058-4064 triggerOnFrameRateOverridesChanged
+    SF->>App: mScheduler onFrameRateOverridesChanged 通知 App 连接
+    alt 静止画面省电
+        SF->>SF: 行2248 setVsyncEnabled false 行4114 调用处
+        App->>App: Choreographer 行999 scheduleVsyncLocked 不再订阅
+    end
+    Note over FRO: 帧率覆盖按窗口或 UID 指定目标 fps 不是改物理屏刷新率
+    ADB->>SF: dumpsys SurfaceFlinger grep frame rate override
+    SF-->>ADB: 返回覆盖映射 行86 dump 输出
+```
+**看图要点**：帧率覆盖接口在 FrameRateOverrideMappings 行 22、54、86、110、124、134，变更经 SurfaceFlinger 行 4058 到 4064 通知 App，省电靠 SF 行 2248 与 App 行 999 两条按需路径。
+
 - **自测问题**：90Hz 设备播放 30fps 视频，用帧率覆盖有什么好处？（让视频窗口按 30fps 更新而不是跟着 90Hz 重复合成，减少 SF 与 GPU 工作量、省电。）
 
 ```bash

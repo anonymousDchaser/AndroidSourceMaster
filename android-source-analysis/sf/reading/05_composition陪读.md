@@ -21,6 +21,45 @@
 
 **先记住三句话**：①SF 不画像素，只「排层 + 决策 + 交给 HWC」；②validate 是**每帧协商**，不是启动问一次；③present 之后还有一步取 release fence，缓冲才算归还。带着这三句话进 Stage 1。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant MQ as MessageQueue.cpp 行39 到 65
+    participant SF as SurfaceFlinger.cpp 行2630
+    participant Disp as Display.cpp 行264
+    participant HWC as HWComposer.cpp 行407
+    participant Out as Output.cpp 行1045
+    participant GPU as GPU RenderEngine
+    participant ADB as adb dumpsys
+    MQ->>SF: commit 行56 再 composite 行60
+    SF->>SF: 行2662 traverseInZOrder 收集 refreshArgs.layers
+    SF->>SF: 行2666 收集 layersWithQueuedFrames
+    SF->>Disp: chooseCompositionStrategy 行264
+    alt 断连或无 HalDisplayId 虚拟屏
+        Disp-->>SF: 行264-277 返回 false
+    else 有 HAL 显示
+        Disp->>HWC: getDeviceCompositionChanges 行279-305
+        HWC->>HWC: 行432 canSkipValidate 行450 presentOrValidate 行470 validate
+        HWC-->>Disp: 返回 changedTypes 与 displayRequests
+        Disp->>Disp: 行311 applyCompositionStrategy 得出 usesClientComposition 与 usesDeviceComposition
+    end
+    SF->>Out: prepareFrame 行1045 或 prepareFrameAsync 行1072
+    alt 需要 Client 合成
+        Out->>Out: 行1088 dequeueRenderBuffer 行1299 composeSurfaces
+        GPU-->>Out: 产出 client target 与 fence
+        Out->>HWC: setClientTarget 行395 与行402
+    else 纯 Device 合成
+        Out->>HWC: 直接传原始 layer
+    end
+    SF->>Out: present 行2727 调 Output present 行464
+    Out->>HWC: presentAndGetReleaseFences 行516
+    HWC->>HWC: 行543 present 行547 getReleaseFences 行550 存 releaseFences
+    SF->>SF: 行2733 recordFrameDuration 行2735 onPostComposition
+    SF->>SF: releaseBuffer 归还 BufferQueue
+    ADB->>SF: dumpsys 查 client composition 与 --list 行6082
+```
+**看图要点**：每帧先按行 2662 的 Z 序收集层，再经 Display 行 264 与 HWComposer 行 407 每帧协商，需要 GPU 时由 Output 行 1045 形成 client target，最后 Output 行 464 与 HWComposer 行 516 完成 present 与 release fence 闭环。
+
 ---
 
 ## Stage 1：找到合成入口——谁调用 composite，层从哪来
@@ -37,6 +76,32 @@
   1. `MessageQueue.cpp` 行 39–45：`mFramePending.exchange(true)` 保证同一时刻只排队一条帧消息，行 56 `commit` → 行 60 `composite` → 行 61 `sample`；行 57 的 `if (!commit(...)) return` 是「没活不画」的早退分支。
   2. `SurfaceFlinger.cpp` 行 2642 从 `mDisplays` 取各 Display 的合成输出；行 2662–2665 用 `mDrawingState.traverseInZOrder` 按 Z 序收集 `refreshArgs.layers`——**SF 消费的是 WMS 已经排好的层序**；行 2666–2670 单独收集 `mLayersWithQueuedFrames`（本帧有新 buffer 的层），用于优化合成范围。
   3. 行 2688 `refreshArgs.devOptForceClientComposition = mDebugDisableHWC`：调试开关可强制全 Client 合成，行 2690–2693 的 `mDebugFlashDelay` 也会强制走 GPU——这是读「怎么强制某合成方式」的第一手证据。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant VSync as VSync 回调
+    participant MQ as MessageQueue.cpp
+    participant SF as SurfaceFlinger.cpp
+    VSync->>MQ: 帧消息到达
+    MQ->>MQ: 行39-45 mFramePending.exchange true 只排一条
+    MQ->>SF: commit 行56
+    alt commit 返回 false
+        MQ->>SF: 行57 if not commit return 早退
+    else commit 成功
+        MQ->>SF: composite 行60
+        SF->>SF: 行2642 从 mDisplays 取各 Display 合成输出
+        SF->>SF: 行2662-2665 mDrawingState.traverseInZOrder 收集 refreshArgs.layers
+        SF->>SF: 行2666-2670 收集 mLayersWithQueuedFrames
+        opt 调试开关
+            SF->>SF: 行2688 devOptForceClientComposition 等于 mDebugDisableHWC
+            SF->>SF: 行2690-2693 mDebugFlashDelay 强制 GPU
+        end
+        MQ->>SF: sample 行61
+    end
+    Note over SF: SF 消费的是 WMS 已经排好的层序
+```
+**看图要点**：composite 行 2630 内行 2662 的 traverseInZOrder 收集全量层、行 2666 再收集有新 buffer 的层，行 2688 与 2690 到 2693 是调试强制开关。
+
 - **自测问题**：把窗口透明度从 0.5 改成 0.8，会不会新增一个 Layer？（不会；属性经 Transaction 修改现有 Layer，层数是 WMS/SF 创建时决定的。）
 
 ---
@@ -55,6 +120,36 @@
   1. `Display.cpp` 行 264–277：断连或无 HAL display id 直接返回 false（虚拟屏路径）；行 279–305 调用 `hwc.getDeviceCompositionChanges(...)`，把「是否需要 Client 合成」和 `earliestPresentTime` / `previousPresentFence` / `expectedPresentTime` 一起交给 HWC。
   2. `HWComposer.cpp` 行 432–448 的 `canSkipValidate` lambda：**有 client composition 就必须 validate**（行 433–436）；否则若 HAL 支持 `ExpectedPresentTime`（行 440）可直接跳过。行 450–467 走 `presentOrValidate`（行 454），`state == 1` 表示 present 成功并置 `validateWasSkipped = true`（行 464）；行 470 是常规 `validate` 路径。
   3. `Display.cpp` 行 311–317 `applyCompositionStrategy` 把 HWC 返回的 `changedTypes` / `displayRequests` / `layerRequests` / `clientTargetProperty` 应用到各层；行 321–322 据此得出 `usesClientComposition` / `usesDeviceComposition` 两个标志——**「谁 Client 谁 Device」是协商后的结果，不是 SF 拍脑袋定的**。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant Disp as Display.cpp
+    participant HWC as HWComposer.cpp
+    SF->>Disp: chooseCompositionStrategy 行264
+    alt mIsDisconnected 或无 HalDisplayId
+        Disp-->>SF: 行264-277 返回 false 虚拟屏路径
+    else 有 HAL 显示
+        Disp->>HWC: getDeviceCompositionChanges 行279-305 传 anyLayersRequireClientComposition 与时间戳
+        HWC->>HWC: 行432-448 canSkipValidate
+        alt 有 client composition
+            HWC->>HWC: 行433-436 必须 validate
+        else 无 client composition 且 HAL 支持 ExpectedPresentTime 行440
+            HWC->>HWC: 行440 可跳过 validate
+        end
+        alt 走 presentOrValidate
+            HWC->>HWC: 行454 presentOrValidate state 等于 1 表示 present 成功 行464 validateWasSkipped
+        else 常规路径
+            HWC->>HWC: 行470 validate
+        end
+        HWC-->>Disp: 返回 changedTypes displayRequests layerRequests clientTargetProperty
+        Disp->>Disp: 行311-317 applyCompositionStrategy
+        Disp->>Disp: 行321-322 得出 usesClientComposition 与 usesDeviceComposition
+    end
+    Note over Disp: 谁 Client 谁 Device 是协商结果 不是 SF 拍脑袋
+```
+**看图要点**：Display 行 264 先分流断连或虚拟屏，行 279 交 HWComposer 行 432 的 canSkipValidate 与行 454 的 presentOrValidate 或行 470 的 validate 协商，行 311 到 322 再把结果应用为两个标志。
+
 - **自测问题**：某一层被 HWC 标记改动为 Client 后，谁负责把它画出来？（CompositionEngine 的 GPU 路径，见 Stage 3。）
 
 ---
@@ -73,6 +168,37 @@
   1. `Output.cpp` 行 1045–1063 是同步 `prepareFrame`：协商 → `applyCompositionStrategy` → `finishPrepareFrame`；行 1072–1117 是异步版：行 1079 发起 `chooseCompositionStrategyAsync`，行 1080–1082 **先复用上一帧结果画**，行 1099 比较 `changes == previousChanges`，命中走 `CompositionStrategyPredictionHit`（行 1112），未命中则 `resetCompositionStrategy` 并重新应用（行 1102–1107）。这是「每帧协商但有缓存/预测」的真实落地。
   2. `HWComposer.cpp` 行 395–397 签名：`displayId`、`slot`、`acquireFence`、`target`、`dataspace`；行 402 `hwcDisplay->setClientTarget(slot, target, acquireFence, dataspace)` 直接委托 HAL；行 403 检查返回值。语义是「GPU 合成结果这一层何时可读（fence）用什么格式/buffer  fed 给 HWC」。
   3. 不是。client target 来自 `Output.cpp` 行 1088 `dequeueRenderBuffer` / 行 1299 `composeSurfaces` 的输出，属 SF 自己的合成目标缓冲池，与 App 窗口 buffer 是两个池。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant Out as Output.cpp
+    participant Disp as Display
+    participant GPU as GPU RenderEngine
+    participant HWC as HWComposer.cpp
+    participant HAL as HWC HAL
+    SF->>Out: prepareFrame 行1045 或 prepareFrameAsync 行1072
+    alt 同步 prepareFrame
+        Out->>Out: 协商 再 applyCompositionStrategy 再 finishPrepareFrame 行1045-1063
+    else 异步 prepareFrameAsync
+        Out->>Disp: 行1079 chooseCompositionStrategyAsync
+        Out->>Out: 行1080-1082 先复用上一帧结果画
+        alt changes 等于 previousChanges 行1099
+            Out->>Out: 行1112 CompositionStrategyPredictionHit
+        else 未命中
+            Out->>Out: 行1102-1107 resetCompositionStrategy 并重新应用
+        end
+    end
+    Out->>Out: 行1088 dequeueRenderBuffer 从合成目标缓冲池取 buffer
+    Out->>GPU: 行1299 composeSurfaces GPU 绘制
+    GPU-->>Out: 输出 client target 与 acquireFence
+    Out->>HWC: setClientTarget displayId slot acquireFence target dataspace 行395
+    HWC->>HAL: hwcDisplay setClientTarget slot target acquireFence dataspace 行402
+    HWC->>HWC: 行403 检查返回值
+    Note over Out: client target 来自 SF 自己的缓冲池 不是 App 窗口 buffer
+```
+**看图要点**：Output 行 1045 与行 1072 两条准备路径中异步版在行 1099 比较 changes 命中行 1112 预测，行 1088 取的是 SF 自己的渲染缓冲，经行 1299 GPU 绘制后由行 395 交给 HWC。
+
 - **自测问题**：`acquireFence` 表达什么？（GPU 合成结果何时可读；HWC 必须等它 signal 后才能拿这块 buffer 去叠。）
 
 ---
@@ -92,6 +218,33 @@
   1. `SurfaceFlinger.cpp` 行 2727 `mCompositionEngine->present(refreshArgs)` **就在 `composite` 函数体内**——专题的「三阶段」是概念划分，读码要合并理解；行 2733 `recordFrameDuration`、行 2735 `onPostComposition`、行 2739/2740 `postFrame/postComposition` 是收尾。
   2. `Output.cpp` 行 464 `Output::present` → 行 493 `finishFrame` → 行 1142–1167 `composeSurfaces` → 行 1612 `postFramebuffer`。`HWComposer.cpp` 行 526–532：若 Stage 2 走了 `presentOrValidate` 且已 present 成功，这里只 `executeCommands` 并取回 `presentError`，避免二次 present。
   3. `HWComposer.cpp` 行 543 `hwcDisplay->present` → 行 547 `getReleaseFences` → 行 550 存入 `displayData.releaseFences`；SF 据此 `releaseBuffer` 归还 BufferQueue，App 才能继续 dequeue。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger.cpp
+    participant Out as Output.cpp
+    participant HWC as HWComposer.cpp
+    participant HAL as HWC HAL
+    SF->>Out: mCompositionEngine present refreshArgs 行2727
+    Out->>Out: Output present 行464
+    Out->>Out: finishFrame 行493
+    Out->>Out: composeSurfaces 行1142-1167 行1299
+    Out->>Out: postFramebuffer 行1612
+    Out->>HWC: presentAndGetReleaseFences 行516
+    alt validateWasSkipped 且已 present 成功
+        HWC->>HWC: 行526-532 executeCommands 取回 presentError 避免二次 present
+    else 常规路径
+        HWC->>HAL: 行543 hwcDisplay present
+    end
+    HWC->>HWC: 行547 getReleaseFences 行550 存入 displayData.releaseFences
+    HWC-->>Out: 返回 releaseFences
+    Out-->>SF: present 完成
+    SF->>SF: 行2733 recordFrameDuration 行2735 onPostComposition 行2739-2740 postFrame
+    SF->>SF: releaseBuffer 归还 BufferQueue App 可继续 dequeue
+    Note over SF: present fence 表何时上屏 release fence 表何时可复用
+```
+**看图要点**：present 在 composite 内由行 2727 调 Output 行 464 与行 493，HWComposer 行 516 在 validateWasSkipped 命中时走行 526 到 532 快速路径否则行 543 present，行 547 取回的 release fence 才是缓冲归还依据。
+
 - **自测问题**：present fence 与 release fence 的区别？（present fence 表示「这帧何时真正上屏」；release fence 表示「该层缓冲何时可复用」。）
 
 ---
@@ -108,6 +261,25 @@
   1. `adb shell dumpsys SurfaceFlinger | grep -iE "client composition|device composition"` 看合成方式；行 6085 注册了 `--timestats`，行 6092 注册了 `--frametimeline`。
   2. `--list` 对应行 6082 的 `listLayersLocked`，其实现行 6155–6157 用 `mCurrentState.traverseInZOrder`——与 Stage 1 行 2662 的 `mDrawingState.traverseInZOrder` 是同一套 Z 序语义。
   3. 视频层通常 device 直通：解码输出格式硬件可直接叠合，走 GPU 是浪费带宽。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant SF as SurfaceFlinger
+    ADB->>SF: dumpsys SurfaceFlinger 并 grep client composition 与 device composition
+    SF-->>ADB: 当前各层合成方式 来自 usesClientComposition 与 usesDeviceComposition
+    ADB->>SF: dumpsys SurfaceFlinger --list
+    SF->>SF: 行6082 注册 行6155-6157 listLayersLocked 按 mCurrentState.traverseInZOrder
+    SF-->>ADB: 层列表 与行2662 mDrawingState.traverseInZOrder 同一 Z 序语义
+    ADB->>SF: dumpsys SurfaceFlinger --timestats
+    SF-->>ADB: 行6085 注册 dumpTimeStats 输出
+    ADB->>SF: dumpsys SurfaceFlinger --frametimeline
+    SF-->>ADB: 行6092 注册 dumpFrameTimeline 输出
+    ADB->>ADB: 打开视频播放器观察视频层通常 device 直通
+    Note over ADB: 全 Client 合成说明每帧全屏 GPU 合成且功耗高
+```
+**看图要点**：--list 走行 6082 与 6155 到 6157 的 Z 序输出，--timestats 与 --frametimeline 分别在行 6085 与行 6092 注册，合成方式通过 grep client composition 与 device composition 直接读出。
+
 - **自测问题**：全 Client 合成说明什么？（每帧都全屏 GPU 合成、功耗高；可能是层数多、特效多或 HWC 能力受限，是优化信号。）
 
 ```bash

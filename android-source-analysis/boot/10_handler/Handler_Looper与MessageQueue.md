@@ -634,6 +634,97 @@ adb shell dumpsys activity processes
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 Handler 的 API 再讲一遍，而是把「知道 post/sendMessage」变成「能讲清谁持有谁、消息怎么排队、主线程为什么卡」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到卡顿 / ANR 取证。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 线程与主线程的概念；回调 / 任务队列的基本直觉；知道 ANR 与主线程阻塞有关 | 不看本文能说出「为什么 UI 操作必须在主线程」 | 答不出先补 `boot/09_binder` 的线程模型 |
+| 最近发展区（借力可学会） | 一线程一 Looper、`prepareMainLooper`、`Looper.loop` 与 `loopOnce`、`MessageQueue.enqueueMessage` 的有序插入、`next` 的 `nativePollOnce` / 同步屏障 / IdleHandler、`dispatchMessage` 三级分派、HandlerThread、Choreographer 与 VSync、`log.looper` 慢日志、系统服务的 ServiceThread | 借助 1.4 对象关系与 2.1-2.8 锚点，能复述消息从入队到回调的完整一生 | 先看 1.3、1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | native Looper 的 epoll 实现细节、Choreographer 帧调度细节（`sf/03_vsync_sync`）、AMS/WMS 具体业务 | 知道它们属于 native / SF / 业务专题即可 | 读第 6 章边界说明；后续看 `boot/09_binder`、`boot/07_troubleshooting` |
+
+**先行组织者（读前 30 秒）**：把 Looper 想成「每个线程自带的一个排队窗口」——Looper 是窗口本身，MessageQueue 是按「何时该办」排好的队伍，Handler 是投递员（只负责往某个窗口塞单子），Message 是单子；窗口只有一个人（Looper 所在线程），按队伍顺序一张张叫号，轮到谁就由投递员交给对应窗口办。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `frameworks/base/core/java/android/os/Looper.java` 行 108 的 `prepare`、行 127 的 `prepareMainLooper`、行 159 的 `loopOnce`、行 260 的 `loop`。
+2. `frameworks/base/core/java/android/os/MessageQueue.java` 行 319 的 `next`（行 335 `nativePollOnce`、行 342-348 同步屏障）、行 549-601 的 `enqueueMessage`（行 598 `nativeWake`）。
+3. `frameworks/base/core/java/android/os/Handler.java` 行 97-108 的 `dispatchMessage`；主线程入口在 `ActivityThread.java` 行 7917 的 `Looper.prepareMainLooper()` 与行 7946 的 `Looper.loop()`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Looper、MessageQueue、nativePollOnce 这些词，讲清「为什么一个线程里的任务能按顺序、可延迟地执行」。
+
+**我的 30 秒人话版**：
+> 每个线程都可以有一个「排队窗口」，窗口只有一个人办事，所以任务天然按顺序来，不用到处加锁。别的线程想让它干活，不是直接冲进去做，而是把一张写着「干什么、什么时候办」的单子交到投递员（Handler）手里，投递员按时间把单子插进队伍（MessageQueue）。窗口没单子时就睡觉，不耗电；有新单子插进来就把窗口叫醒。窗口取到单子就按单子类型交给对应的人处理。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 窗口为什么会睡觉、又有谁叫醒 | `MessageQueue.next` 的 `nativePollOnce`（行 335）、`enqueueMessage` 的 `nativeWake`（行 598）（2.4、2.3 节） | 没消息时睡眠；新消息插到队首或更早时 `nativeWake` 唤醒，空闲不占 CPU |
+| 一个线程能有几个窗口 | `Looper.prepare`（行 108）用 `ThreadLocal` 存 Looper，行 116 写入（2.1 节） | 一个线程只能一个 Looper；但可以有多个 Handler 投递到同一个 Looper |
+| 为什么主线程不能被 quit | `prepareMainLooper`（行 127）用 `prepare(false)`；`MessageQueue.quit` 对 main queue 抛异常（行 425-428）（Q2） | 主线程退出意味着 UI / 输入 / 生命周期消息全部停止，进程等同死亡 |
+
+**本轮过关标准**：合上文档，能用「窗口 + 队伍 + 投递员 + 单子」讲清 Handler/Looper/MessageQueue 的关系，并说出「为什么一个线程可以有很多 Handler 但只能有一个 Looper」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：延迟消息需要额外的定时器线程吗？如果不需要，靠什么醒来？
+   - **答**：不需要。`enqueueMessage` 按 `when` 插入有序链表（`MessageQueue.java:549-601`），`next` 算出 `nextPollTimeoutMillis = msg.when - now` 交给 `nativePollOnce` 睡眠（`:335`）；新消息插到队首或更早时会 `nativeWake`（`:598`），到期由内核 / 管道唤醒。
+   - **源码证据**：2.3、2.4 节、Q5；`MessageQueue.java:549-601/335/598`。
+2. **追问**：同步屏障是什么？为什么会让「线程没 ANR、界面却不动」？
+   - **答**：`postSyncBarrier`（`MessageQueue.java:472`）插入 `target == null` 的特殊节点，`next` 遇到它只放行 `isAsynchronous()` 消息（`:342-348`）；`ViewRootImpl.scheduleTraversals` 投屏障（行 2329）、traversal 后移除（行 2346），保证渲染优先。若屏障未配对移除，后续同步消息永远取不到。
+   - **源码证据**：2.4、2.6 节、Q4；`MessageQueue.java:342-348/472`、`ViewRootImpl.java:2329/2346`。
+3. **追问**：往已经退出的 HandlerThread 发消息会崩溃吗？为什么调用方常常不知道？
+   - **答**：不会崩。`enqueueMessage` 检查 `mQuitting`，打 `sending message to a Handler on a dead thread` 警告后调用 `msg.recycle()` 并返回 false；调用方通常不检查 `sendMessage` 的返回值，所以表现为消息静默丢失。
+   - **源码证据**：2.3 节、Q6；`MessageQueue.java:559-564`、`Looper.quitSafely` 行 396。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Handler 就是线程」→ 错。Handler 只是投递器，执行线程由 Looper 决定（1.5 表、8.1 节第 1 条）。
+- **反例 2**：「`sendMessage` 一定立即执行」→ 错。它只入队，执行看 Looper 何时取到（1.5 表、2.3 节）。
+- **反例 3**：「VSync 来了就一定会立刻绘制」→ 错。Choreographer 的 `onVsync` 只是把 `doFrame` 包成消息 `sendMessageAtTime` 投到主线程队列（行 1278），真正执行在行 1296，仍受前面消息影响（2.6 节、Q9）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不清 `Looper.prepare`、`prepareMainLooper`、`loop` 三者的关系 → 回看 2.1、2.2、Q1。
+2. 把 `post` 和 `sendMessage` 的分派路径说成一回事 → 回看 2.5、Q3。
+3. 解释不了 `nativePollOnce` 与 `nativeWake` 的配合 → 回看 2.3、2.4、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 Handler 体系，并能把同一框架迁移到「主线程卡顿定位」。
+
+**三句话压缩版**：
+1. **是什么**：Handler/Looper/MessageQueue 是 Android Java 层的线程内消息循环：Looper 与线程一对一，Handler 绑定 Looper 投递，MessageQueue 按 `when` 排序。
+2. **怎么走**：`Looper.prepare`（108）→ `enqueueMessage`（549-601）按 `when` 插入并在需要时 `nativeWake`（598）→ `next`（319）经 `nativePollOnce`（335）取队首、遇屏障只放异步 → `Looper.loopOnce`（159）分发 → `dispatchMessage`（97-108）三级分派 → `Message.recycle`（308）回池。
+3. **为什么/边界**：一线程一 Looper 带来无锁串行；延迟消息靠有序链表 + 睡眠唤醒而非定时器；`nativePollOnce` 底层、Choreographer 帧细节属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画一个方框「线程」；框内画 `Looper (ThreadLocal)`，下面连 `MessageQueue（按 when 排序的链表）`；外面画多个 Handler 箭头指向 MessageQueue，每条标 `sendMessage / post`；从 MessageQueue 向左下画 `nativePollOnce 335` / `nativeWake 598`，向右画 `onVsync 1244 → sendMessageAtTime 1278 → doFrame 1296`，向右下画 `postSyncBarrier 472 / removeSyncBarrier 2346` 的屏障虚线；右侧标 `log.looper.<uid>.<线程名>.slow`（`:277-283`）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：用户反馈「滑动时掉帧，但没 ANR」，怎么用主线程消息循环定位？
+- 参考思路：先怀疑主线程队列前面有长同步消息；用 `adb shell setprop log.looper.<uid>.main.slow 1` 后复现，看 `>>>>> Dispatching` 到 `<<<<< Finished` 的间隔与 `Slow dispatch/delivery` 慢日志（`Looper.java:277-283/294-304`）；再看是否有同步屏障未配对移除（`MessageQueue.java:472`、`ViewRootImpl.java:2329/2346`）；检查 Choreographer 的 `doFrame` 是否被前面消息拖延（`:1278/1296`），以及 IdleHandler 是否做过重活。
+- **参考思路的正确性提示**：属性名里的 uid 以目标进程实际 uid 为准，命令来自 Q8、2.2、2.4 节。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 Handler → MessageQueue → Looper 的对象关系与 `enqueueMessage 549` / `next 319` / `loop 260` 三处锚点。
+2. 解释延迟消息、同步屏障、消息回收各自的实现位置与边界。
+3. 给定「主线程卡顿但没 ANR」，按慢日志、同步屏障、Choreographer、IdleHandler 写出排查顺序。
+
+**回到原文补课路径**：
+- 对象模型与 prepare：回看 2.1、2.2、Q1、Q2。
+- 入队、阻塞、屏障与 IdleHandler：回看 2.3、2.4、Q4、Q5。
+- 分发与 HandlerThread：回看 2.5-2.7、Q3、Q6。
+- 真实系统与调试：回看 2.8、Q8-Q10、8.2 节；Binder 线程模型见 `boot/09_binder`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

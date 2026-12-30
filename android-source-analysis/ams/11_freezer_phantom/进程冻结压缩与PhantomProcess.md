@@ -556,6 +556,106 @@ adb logcat -s CachedAppOptimizer ActivityManager | grep -iE "freez|compact"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节把「知道后台 App 会被冻结」推进到「讲得出冻结、压缩、幽灵进程三条资源治理路径」：先用 ZPD 定位缺口，再用费曼三轮逐层压实；每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+| --- | --- | --- | --- |
+| 已会区（独立完成） | 知道 Android 会冻结后台 App 省电、会做内存压缩；知道「冻结」和「杀进程」不是一回事 | 不看本文能说出「冻结为什么能省电又不丢状态」 | 答不出先回 1.1 与 1.2 |
+| 最近发展区（借力可学会） | `COMPACT_ACTION_FILE/ANON/FULL` 与降级、`compactAppSome` / `compactAppFull`、`freezeAppAsyncLSP` 去抖、`freezeProcess` 先 `freezeBinder` 后 `setProcessFrozen`、`TXNS_PENDING_WHILE_FROZEN` / `SYNC_RECEIVED_WHILE_FROZEN` 两个位、`unfreezeAppInternalLSP` 杀进程、`PhantomProcessList` 的 cgroup 扫描与 `MAX_PHANTOM_PROCESSES` 裁剪 | 借助 2.1-2.8 的锚点，能复述「adj 达 `CACHED_APP_MIN_ADJ` → 去抖 → 冻结 → Binder 冲突 → 重试或杀」 | 先读 2.2-2.5 → 合上口述 → 卡壳处只回看对应行 |
+| 超出当前区（暂不要求） | native `/proc/<pid>/reclaim` 写入细节、`IPCThreadState::freeze` 内部、cgroup v1/v2 内核实现、lmkd 协同 | 知道它们属于 native/内核边界即可 | 读 2.6 与第 6 章；与 lmkd 的边界见 8.5 |
+
+**先行组织者（读前 30 秒）**：把 cached 进程想成「候场演员」——`OomAdjuster` 看 adj 决定谁进候场区；进候场后先整理行李（compact），再让他睡觉（freeze）；睡前要摘掉对讲机（Binder），睡时有人发必须等回复的消息，就只能把他请走（`REASON_FREEZER`）；至于 App 自己带进来却没登记的小跟班，`PhantomProcessList` 按时点名，超编就裁掉。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `CachedAppOptimizer.java` 行 1707 的 `Process.setProcessFrozen(pid, uid, true)` 与行 1689 的 `freezeBinder(pid, true)`：先冻 Binder 再冻调度。
+2. `CachedAppOptimizer.java` 行 1090 的 `app.kill("Sync transaction while frozen", REASON_FREEZER, SUBREASON_FREEZER_BINDER_TRANSACTION)`：解冻时发现同步事务就杀。
+3. `PhantomProcessList.java` 行 136 的 `lookForPhantomProcessesLocked` 与行 431 的 `MAX_PHANTOM_PROCESSES`：扫描与超限裁剪。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借候场演员的比喻起步）**：不用 adj、cgroup 这些词，把「为什么后台 App 不杀但也不让动、为什么它偶尔又会被杀」讲明白。
+
+**我的 30 秒人话版**：
+> 后台用不上的 App 不用马上杀：先把它的空闲内存收一收，再让它「暂停」（不是死，一叫就醒）。但它暂停前要拔掉跨进程对讲机；暂停期间有人发必须等回话的消息，系统就只能把它杀掉。另外，App 自己偷偷发起的子进程系统不记账，会按名单点数，太多就按忙闲裁掉。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+| --- | --- | --- |
+| 冻结和杀进程的区别 | `CachedAppOptimizer.java` 行 1707 的 `setProcessFrozen`、行 1162 的 `unfreezeProcess`；Q1 说明解冻即可恢复 | 冻结只是暂停线程调度，只有 Binder 冲突或超限裁剪才会杀 |
+| 为什么冻结前要先 freezeBinder | `CachedAppOptimizer.java` 行 1689 的 `freezeBinder(pid, true)`；行 1739 的 `getBinderFreezeInfo` 检查 `TXNS_PENDING_WHILE_FROZEN`（常量 4，行 172-176） | 不先冻 Binder，对端同步等待会超时或 ANR；有事务在途要解冻后重试 |
+| 压缩有哪几档、什么时候降级 | `CachedAppOptimizer.java` 行 99-102 的 `COMPACT_ACTION_*`；行 516 `compactAppSome`、行 549 `compactAppFull`、行 646 `compactProcess`；行 1249 `resolveCompactionAction`、行 1268 降级 | 分 FILE / ANON / FULL，swap 不足时 FULL 降为 FILE |
+| 幽灵进程是哪来的 | `PhantomProcessRecord.java` 行 43-46 的注释、`PhantomProcessList.java` 行 117-119 的 cgroup 路径、行 136 的扫描 | App fork 出的、AMS 没有其 `ProcessRecord` 但仍在 cgroup 占资源的子进程 |
+| 冻结是实时的吗 | `CachedAppOptimizer.java` 行 1045 的 `freezeAppAsyncLSP`、行 1055 延迟、行 134 的 `DEFAULT_FREEZER_DEBOUNCE_TIMEOUT = 600_000L` | 有去抖，默认 10 分钟，避免在 cached 边缘反复冻/解冻 |
+
+**本轮过关标准**：合上文档，能说出冻结与杀进程的差别、压缩三档与降级条件、幽灵进程是什么，以及冻结为什么要去抖。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 5 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：压缩和冻结分别由谁、在什么时机触发？
+   - **答**：都由 `OomAdjuster` 随 adj 变化触发。`onOomAdjustChanged`（行 1226）在从 perceptible 降到 home 时做 `compactAppSome`（行 1237），进入 cached 时做 `compactAppFull`（行 1242）；冻结在 `updateAppFreezeStateLSP`（行 3096），`curAdj >= CACHED_APP_MIN_ADJ` 时 `freezeAppAsyncLSP`（行 3116），否则 `unfreezeAppLSP`（行 3118）。
+   - **源码证据**：`OomAdjuster.java` 行 1226、行 1237、行 1242、行 3096、行 3116、行 3118；Q4。
+2. **追问**：冻结后检测到还有 Binder 事务在途怎么办？
+   - **答**：`freezeProcess`（行 1649）先 `freezeBinder` 行 1689，再 `setProcessFrozen` 行 1707；行 1739 用 `getBinderFreezeInfo` 看是否含 `TXNS_PENDING_WHILE_FROZEN`（值 4），有则解冻、解 Binder 并 `rescheduleFreeze` 重试。native 侧入口是 `IPCThreadState::freeze(pid, freeze, 100)`（cpp 行 475）与 `getProcessFreezeInfo`（cpp 行 486）。
+   - **源码证据**：`CachedAppOptimizer.java` 行 1649、行 1689、行 1707、行 1739、行 172-176；`com_android_server_am_CachedAppOptimizer.cpp` 行 475、行 486。
+3. **追问**：为什么解冻时可能直接把进程杀掉？
+   - **答**：`unfreezeAppInternalLSP`（行 1063）先查 `getBinderFreezeInfo`（行 1070），若 `SYNC_RECEIVED_WHILE_FROZEN`（值 1）置位，说明冻结期间收到必须回复的同步事务，行 1090 按 `REASON_FREEZER` / `SUBREASON_FREEZER_BINDER_TRANSACTION` 杀；`ASYNC_RECEIVED_WHILE_FROZEN`（值 2）只是缓冲，不杀。
+   - **源码证据**：`CachedAppOptimizer.java` 行 1063、行 1070、行 1090、行 172-176；Q9。
+4. **追问**：幽灵进程怎么被发现、怎么裁剪、CPU 怎么算账？
+   - **答**：`lookForPhantomProcessesLocked`（行 136）扫描 `cgroup.procs`，路径为 `CGROUP_V1 = "/acct/uid_"` 或 `CGROUP_V2 = "/sys/fs/cgroup/uid_"`（行 117-119），`getCgroupFilePath`（行 220）拼 `/pid_<pid>/cgroup.procs`；`trimPhantomProcessesIfNecessary`（行 423）超过 `MAX_PHANTOM_PROCESSES`（行 431）时按父进程 oom adj 排序杀最不重要者（行 436-461），`killPhantomProcessGroupLocked`（行 496）杀整个进程组；CPU 由 `updateProcessCpuStatesLocked`（行 539）重新扫描并归算父 App，`pruneStaleProcessesLocked`（行 472）清理已退出者。
+   - **源码证据**：`PhantomProcessList.java` 行 117-119、行 136、行 220、行 423、行 431、行 496、行 539、行 472；Q7、Q8。
+5. **追问**：freezer 开关怎么管？设备不支持会退化到什么策略？
+   - **答**：`enableFreezer`（行 681）用 `mFreezerDisableCount` 引用计数管理开关，避免多个使用者互相覆盖；`isFreezerSupported`（行 768）经 `getFreezerCheckPath`（行 763）读 `"FreezerState"`（cpp 行 508）；不支持时 `freezeBinder` / `setProcessFrozen` 不生效，退化为仅压缩/低内存杀进程。
+   - **源码证据**：`CachedAppOptimizer.java` 行 681、行 768、行 763；cpp 行 508；Q5。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「冻结 = 杀进程」→ 错，冻结只是暂停线程调度（写 freezer cgroup），进程还活着，解冻可恢复（8.1）。
+- **反例 2**：「压缩 = 把内存还给系统」→ 不完全，压缩是回收进程自己的空闲页，降低被杀概率，不等于系统内存回收（8.1）。
+- **反例 3**：「冻结是即时的」→ 错，`mFreezerDebounceTimeout` 默认 `600_000L`（行 134），有去抖。
+- **反例 4**：「冻结期间收到任何 Binder 消息都会被杀」→ 只有 `SYNC_RECEIVED_WHILE_FROZEN=1` 的同步事务会杀；异步是 `ASYNC_RECEIVED_WHILE_FROZEN=2`。
+- **反例 5**：「幽灵进程都是恶意行为」→ 未必，正常多进程架构或 WebView 沙箱也会 fork，只是超 `MAX_PHANTOM_PROCESSES` 才裁剪（8.1）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 分不清 `SYNC_RECEIVED_WHILE_FROZEN`、`ASYNC_RECEIVED_WHILE_FROZEN`、`TXNS_PENDING_WHILE_FROZEN` 三个位的值与后果 → 回看 2.5 与 Q2。
+2. 说不出压缩和冻结的触发入口（`onOomAdjustChanged` 行 1226、`updateAppFreezeStateLSP` 行 3096）→ 回看 2.3。
+3. 把 cgroup 路径与裁剪阈值说错 → 回看 2.7 与 Q7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清冻结、压缩与幽灵进程，并能把「adj 驱动 → 资源动作 → 冲突处置」迁移到其他内存治理场景。
+
+**三句话压缩版**：
+1. **是什么**：冻结是暂停线程调度、压缩是回收空闲页、PhantomProcess 是治理 AMS 不记账的 fork 子进程，三者分别由 `OomAdjuster`、`CachedAppOptimizer`、`PhantomProcessList` 管。
+2. **怎么走**：`onOomAdjustChanged` 行 1226 触发压缩（行 1237 / 1242）→ `updateAppFreezeStateLSP` 行 3096 → `freezeAppAsyncLSP` 行 1045 去抖 → `freezeProcess` 行 1649 先 `freezeBinder` 行 1689 再 `setProcessFrozen` 行 1707 → 解冻 `unfreezeAppInternalLSP` 行 1063 → 同步冲突行 1090 按 `REASON_FREEZER` 杀；幽灵进程另走 `lookForPhantomProcessesLocked` 行 136 → `trimPhantomProcessesIfNecessary` 行 423。
+3. **为什么/边界**：冻结省电但有 Binder 冲突代价；压缩分档防止 swap 不足时加重 IO；cgroup 扫描补上记账缺口；`/proc/<pid>/reclaim` 与 `IPCThreadState::freeze` 属 native/内核边界。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画 `OomAdjuster` 两个出口：`onOomAdjustChanged` 行 1226 → `compactAppSome` / `compactAppFull`；`updateAppFreezeStateLSP` 行 3096 → 右框 `CachedAppOptimizer`，框内按顺序写「`freezeAppAsyncLSP` 行 1045 去抖 → `freezeBinder` 行 1689 → `setProcessFrozen` 行 1707 → 检查 `TXNS_PENDING_WHILE_FROZEN`」；下方画解冻箭头到「`unfreezeAppInternalLSP` 行 1063 → `SYNC_RECEIVED_WHILE_FROZEN` → 杀（行 1090）」；最右另画 `PhantomProcessList` 扫描 `cgroup.procs` → 超 `MAX_PHANTOM_PROCESSES` → 杀整组。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：车机常驻 App 的子进程数量暴涨，而且主进程被冻结后 Binder 回调断掉，怎么排查？
+- 参考思路：子进程查 cgroup（`cat /sys/fs/cgroup/uid_0/pid_<pid>/cgroup.procs`）与 `dumpsys activity processes | grep -iE "frozen|procState"`；裁剪逻辑看 `trimPhantomProcessesIfNecessary` 行 423 与 `MAX_PHANTOM_PROCESSES` 行 431，并看 `updateProcessCpuStatesLocked` 行 539 是否把 CPU 归算父 App；Binder 断掉先看是否命中 `SYNC_RECEIVED_WHILE_FROZEN` 被行 1090 杀，退出原因去 `ams/12_exitinfo` 查 `REASON_FREEZER` 与 `SUBREASON_FREEZER_BINDER_TRANSACTION`（8.5 有衔接）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档写出压缩三档与 FULL 的降级条件，并说出 `resolveCompactionAction` 行 1249 的判定入口。
+2. 画出冻结前 / 冻结中 / 解冻时的三个 Binder 标志位，说明哪个会杀进程、哪个会触发重试。
+3. 给定「后台进程偶发被杀」，区分 lmkd 与 freezer：用退出原因 `REASON_FREEZER` / `SUBREASON_FREEZER_BINDER_TRANSACTION` 与 `unfreezeAppInternalLSP` 行 1090 给判断顺序。
+
+**回到原文补课路径**：
+- 常量与压缩：回看 2.1-2.2 与 Q3。
+- 冻结与 Binder 冲突：回看 2.3-2.5 与 Q2、Q9。
+- 幽灵进程：回看 2.7-2.8 与 Q6-Q8。
+- 命令与易错点：回看 8.1-8.4；与 lmkd 边界看 8.5。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
 
 ---

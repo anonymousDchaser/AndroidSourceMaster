@@ -460,6 +460,109 @@ adb shell cat /data/anr/traces.txt
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节把「背过一些 dumpsys 命令」推进到「能用五层证据模型定位到某个决策点」：先用 ZPD 定位缺口，再用费曼三轮逐层压实；每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+| --- | --- | --- | --- |
+| 已会区（独立完成） | 会用 `dumpsys activity` 与 `logcat` 看进程和 Activity；遇黑屏/ANR 知道先抓日志再动手 | 不看本文能说出「为什么不能一上手就重启设备」 | 答不出先回 1.2 与 1.4 评述 |
+| 最近发展区（借力可学会） | 五层证据模型、Activity 启动三段（`execute` / `executeRequest` / `startActivityInner`）、`startProcessAsync` 与 `attachApplicationLocked`、Service 20s/200s 与 `serviceTimeout`、ANR 落盘链路（`AnrHelper` + `/data/anr` + EventLog）、`dumpsys activity` 各子命令与 `am_anr` / `am_kill` 字段 | 能借 2.1-2.4 的锚点，对一个症状说出「先抓哪层证据、再对照哪个决策点」 | 先读第 1.3 与 2.1-2.4 → 合上口述 → 卡壳处只回看对应小节 |
+| 超出当前区（暂不要求） | WMS / SF / IMS 内部排障、lmkd 内核参数调优、厂商定制差异（8.5 已给衔接） | 知道它们属于「图形 / 内核 / 厂商」边界即可 | 读第 6 章与 8.5；各专题见 `ams/02`、`ams/07`、`sf/` |
+
+**先行组织者（读前 30 秒）**：把排障想成「五层楼验尸」——App 层、system_server 层、内核层、图形层、系统级各有一份证据；先固定现场再分层，永远从「事件时间线」倒推到「决策点」；一重启或清数据，`/data/anr` 和 dropbox 可能被覆盖，证据就没了。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `ActivityStarter.java` 行 648 的 `execute` → 行 848 的 `executeRequest` → 行 1777 的 `startActivityInner`：Activity 启动三段分流。
+2. `ActiveServices.java` 行 209 / 212 的 20s / 200s 超时与行 5733 的 `serviceTimeout`。
+3. `AnrHelper.java` 行 77 的 `appNotResponding` 与 `ActivityManagerService.java` 行 6582 的入口转发；`AppErrors.java` 行 1095 的 `handleShowAnrUi` 决定弹框/杀进程。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借五层证据模型起步）**：不用 Binder、adj 这些词，把「应用起不来/卡死/被杀，怎么不靠猜就能找到是哪一层的锅」讲明白。
+
+**我的 30 秒人话版**：
+> 系统里应用起不来、卡死、被杀，表面看都一样，其实分属不同层：可能是决定层没把进程拉起来，可能是窗口没加上，可能是画面没合成，也可能是内存不够被杀。排查就是先抓现场（当前状态、事件时间线、现场栈），按应用、系统服务、内核、图形、系统五层一一对照，把证据钉到某一层的某个决定点。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+| --- | --- | --- |
+| 黑屏但进程在，先看哪 | `dumpsys activity activities` 的 `mResumedActivity` / `topResumedActivity`；`ActivityStarter.java` 行 648 / 848 / 1777 三段 | 有 `ActivityRecord` 无 resumed → 查进程（`startProcessAsync` ATMS 行 4808、`attachApplicationLocked` AMS 行 4766）；有进程无窗口 → 转 WMS |
+| ANR 日志在哪、怎么看 | `/data/anr/traces.txt` 或 `/data/anr/anr_*`、`dumpsys activity anr`、EventLog `am_anr`；`AnrHelper.java` 行 37 / 77 / 100 | 入队后串行消费抓栈，`AppErrors.handleShowAnrUi` 行 1095 决定弹框或杀；`am_anr` 只是摘要 |
+| 进程被杀是 LMK 还是 AMS | `dmesg` 过滤 `lmkd`、`dumpsys activity processes`、`dumpsys meminfo` | 先确认杀进程者；LMK 看 minfree/adj，AMS 看 `killAppProcessLocked`（Q5） |
+| 系统自己倒了怎么办 | `logcat -b system`、dropbox、Watchdog dump；关键字 `WATCHDOG KILLING SYSTEM PROCESS` | 看 Watchdog dump 的持锁线程与等待链，不要只看被杀进程（Q7） |
+
+**本轮过关标准**：合上文档，能说出五层证据各看什么、Activity 启动三段的三个方法名、四类超时/ANR 证据各在哪个文件。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 6 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么顺序必须是「先抓快照、再看日志、最后改代码」？
+   - **答**：第 3 章评述明确说顺序不能反；快照是故障后不可重现的状态，重启或清数据会丢失现场，且 `AppErrors.handleShowAnrUi` 之后状态可能已变化。
+   - **源码证据**：第 3 章评述与 1.3 五层证据模型；8.1 第 5 条「重启设备再查」。
+2. **追问**：Service 超时与 FGS 超时怎么区分？
+   - **答**：Service 超时看 `ActiveServices.java` 行 209 / 212 的 20s / 200s 与 `serviceTimeout` 行 5733；FGS 启动超时是 `ForegroundServiceDidNotStartInTimeException`，查 `startForeground` 是否按时调用与通知渠道/权限是否合法（Q3）。
+   - **源码证据**：`ActiveServices.java` 行 209、行 212、行 5733；Q3；2.3 节。
+3. **追问**：Provider 卡死为什么是「先杀后 ANR」？
+   - **答**：Provider 启动时反向依赖调用方或 `onCreate` 做重活会导致 publish 超时；排查看 `dumpsys activity providers`、`mLaunchingProviders` 与 ANR trace，处理方向是拆掉启动期跨进程依赖、初始化异步化。
+   - **源码证据**：Q6 的证据与处理；1.1 对 `ContentProviderHelper`（`ContentProviderHelper.java:158`）的职责界定。
+4. **追问**：怎么证明「不是 AMS 的锅」？
+   - **答**：给出「AMS 在何时做了什么决策」的链路证据：AMS 线程栈、`dumpsys activity` 时间戳、EventLog、trace；若 AMS 在等 Binder / WMS / SF，就明确下游。
+   - **源码证据**：Q10 的证据与处理；8.4 高分思路「层 → 证据 → 决策点」。
+5. **追问**：多用户下 App 起不来要查什么？
+   - **答**：`pm list packages --user <id>` 与 `dumpsys activity processes --user <id>`；确认包是否安装到该用户、用户是否已解锁、组件是否在该用户被禁用，再看 AMS 的 user 启动流程。
+   - **源码证据**：Q9；8.5 的多用户衔接（`ams/09_multiuser`）。
+6. **追问**：冻结导致的 Binder 调用超时怎么识别？
+   - **答**：`dumpsys activity processes` 过滤 `frozen`、`dumpsys activity exit-info`；根因是 cgroup freezer 冻结、App 进入 cached 或被省电策略冻结；处理是提前台服务或加白名单，先确认是被冻结而非崩溃。
+   - **源码证据**：Q8；8.5 指向 `ams/11_freezer_phantom`、`ams/12_exitinfo`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「黑屏一定是 AMS 没拉起进程」→ 也可能是 Activity 在 `onCreate` 卡死或 WMS 没加窗；8.1 第 1 条还补了 SF 没合成的可能（Q1）。
+- **反例 2**：「进程消失就是 LMK 杀的」→ 也可能是 AMS 的 `killAppProcessLocked`、厂商保活或崩溃（8.4 面试陷阱；Q5）。
+- **反例 3**：「ANR 就是主线程卡住」→ 还可能是 Input / Service / Broadcast 超时或 Binder 阻塞（8.4 面试陷阱）；Q2 的 `Input dispatching timed out` 要同时看 focused window。
+- **反例 4**：「只看 logcat 就够了」→ 错，`am_anr`、`am_proc_died`、`am_kill` 在 EventLog 更完整（8.1 第 2 条）。
+- **反例 5**：「重启后再查也一样」→ 错，现场丢了，`/data/anr` 和 dropbox 可能被覆盖（8.1 第 5 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出五层证据各看什么、先抓哪层 → 回看 1.3 与 1.4。
+2. 分不清 `ActivityStarter.java` 行 648 / 848 / 1777 各自做什么 → 回看 2.1 与 第 5 章第 2 步。
+3. 只会说「ANR 看 trace」，说不出 `AnrHelper.java` 行 77 与 `/data/anr` 的关系 → 回看 2.2 与 Q2。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 AMS 排障，并能把「层 → 证据 → 决策点」迁移到任意一个启动慢/ANR/被杀类故障。
+
+**三句话压缩版**：
+1. **是什么**：AMS 是决策层，故障表现为启动慢、界面不出、ANR、被杀、广播超时、Provider 卡死，排障核心是先用 `dumpsys`、EventLog、`/data/anr`、trace 把证据钉在某一层。
+2. **怎么走**：先抓 `dumpsys activity` 快照与 EventLog 时间线 → 对照 `ActivityStarter` 三段（行 648 / 848 / 1777）与 `ActiveServices` 超时（行 209 / 212、行 5733）→ 看 `/data/anr` 主线程栈与 `am_anr` / `am_kill` 的 reason → 再用 `dmesg`、`dumpsys meminfo` 排除内核/内存。
+3. **为什么/边界**：顺序不能反（先快照再日志再代码）；同一症状可能来自 App / system_server / 内核 / 图形四层；厂商定制会改变默认行为，需用本基线事实校正（1.2 第 5 条）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧画四个症状方框（黑屏/启动慢、ANR、被杀、广播超时）→ 中间一列五层证据（App、system_server、内核、图形、系统级）→ 右侧写决策点：`ActivityStarter` 行 648/848/1777、`ActiveServices.java` 行 5733、`AnrHelper.java` 行 77、`AppErrors.java` 行 1095；底部写取证顺序：`logcat -b events` → `dumpsys activity` → `/data/anr` → `dumpsys meminfo`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现象是「后台进程频繁被杀」，按「层 → 证据 → 决策点」怎么给出排查方案？
+- 参考思路：先看 EventLog 的 `am_kill` reason 与 `am_proc_died` 的死前 adj：`low memory` 指向 lmkd（`dmesg | grep lmkd`、`dumpsys meminfo` 与 minfree），`stop` / `empty` 指向 AMS 生命周期，`am_crash` 指向崩溃；再看 `dumpsys activity processes` 的 `adj` 与 `dumpsys activity exit-info <包名>`（8.2 命令）。处理方向不要盲目提 adj（8.2 案例二结论：降内存 / 调 minfree / 修生命周期）。冻结类原因见 `ams/11_freezer_phantom`。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档画出五层证据模型与四类症状的对照，并说出每层一条命令。
+2. 说明 `ActivityStarter.java` 三段（行 648 / 848 / 1777）与 `startProcessAsync`（ATMS 行 4808）、`attachApplicationLocked`（AMS 行 4766）在启动失败分流中的作用。
+3. 给定「黑屏 + 有 `ActivityRecord` 无 resumed」，按第 2 章 2.1 的失败点表与第 4 章 Q1 给出定位顺序。
+
+**回到原文补课路径**：
+- 证据模型与故障树：回看 1.3-1.4。
+- 启动三段与失败点：回看 2.1、第 5 章第 2 步、Q1。
+- ANR / Service / Provider：回看 2.2-2.3 与 Q2、Q3、Q6。
+- 进程 / 内存 / 冻结 / 多用户：回看 Q5、Q8、Q9、Q10 与第 5 章第 4 步。
+- 易错点与陷阱：回看 8.1、8.4。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
 
 ---

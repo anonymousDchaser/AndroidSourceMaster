@@ -490,6 +490,100 @@ adb shell ls -l /data/dalvik-cache/
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | APK 里是 DEX 字节码；ART 可以解释执行也可以 JIT；「编译」是把字节码提前变成更高效的执行格式 | 不看本文能说出「为什么安装完还可能要再编译一次」 | 答不出先补 1.1 的编译过滤器表与 `/data/dalvik-cache` 说明 |
+| 最近发展区（借力可学会） | 过滤器光谱 `verify`→`quicken`→`speed-profile`→`speed`→`everything`；reason 与 `pm.dexopt.<reason>` 属性映射；`DexOptHelper`→`PackageDexOptimizer`→`Installer.dexopt`→`installd`→`dex2oat` 主链；后台与手动触发 | 借助 2.1-2.6 的代码锚点与 3 节的时序图，能口述一次 dexopt 的完整下发链并区分 reason/filter | 先看 2.1/2.2/2.3 → 合上文档复述链路 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `dex2oat` 的编译算法与优化 pass、profile 的采集/云下发体系、存储配额与 vold 细节 | 知道它们属于 ART/Play 体系与 installd/vold 边界即可，不要求能改 | 读第 6 章边界说明；后续看 `17_version_diff` 与 `18_debugging` |
+
+**先行组织者（读前 30 秒）**：把 dexopt 想成「饭店后厨提前备菜」——触发方点菜（reason），总管 `DexOptHelper` 接单，配菜员 `PackageDexOptimizer` 选菜、占灶台（`mInstallLock`）并留灯（wake lock），传菜窗口 `Installer.dexopt` 把单子递进后厨 `installd`，厨师 `dex2oat` 按火候（compiler filter）出菜到 `/data/dalvik-cache`。PKMS 只点单和定火候，不下厨。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `DexOptHelper.performDexOptInternal` 行 422 与 `performDexOptInternalWithDependenciesLI` 行 437：查包、清 Binder 身份、处理依赖。
+2. `PackageDexOptimizer.performDexOpt` 行 216 与 `acquireWakeLockLI` 行 231：`mInstallLock` 内选包并持锁编译。
+3. `Installer.dexopt` 行 611 与 `mInstalld.dexopt` 行 623：PKMS 与 installd 的权限边界。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 vdex、oat、JIT 这些词，把「为什么手机要提前加工 App 代码」讲明白。
+
+**我的 30 秒人话版**：
+> 手机里的 App 代码先是一份「通用讲义」（DEX），系统有两种用法：要么逐行照着念（解释执行，慢），要么提前把讲义改写成机器更顺手的格式（dexopt，快）。系统不会在装 App 那一秒就把整本都改写完，而是分场合：刚装完只做「检查一遍写得对不对」（`verify`），夜里充电空闲时再按平时最常用的部分做「重点精讲」（`speed-profile`），系统大升级之后可能整本重印（`boot-after-ota` 配 `speed`）。点单的场合叫 reason，要加工多少叫 compiler filter，中间靠 `pm.dexopt.<reason>` 这组属性翻译。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「通用讲义」加工完变成什么、放哪 | 产物是 oat/vdex，在 `/data/dalvik-cache`（或 `/data/app/.../oat`）；1.1、8.4 | dexopt 是提前 AOT 加速，不是取消 JIT，冷门方法仍可走 JIT |
+| 「点单」和「火候」为什么分开 | `DexoptOptions` 行 24、96-101；`getCompilerFilterForReason` 行 121 | reason 是场景、filter 是强度，靠属性映射，显式 filter 可以覆盖 |
+| 为什么 PKMS 不自己编译 | `Installer.dexopt` 行 611 → `mInstalld.dexopt` 行 623 → fork dex2oat（2.3） | system_server 不能直接执行 native 编译，权限与属主由 installd 一侧管 |
+
+**本轮过关标准**：合上文档，能用「通用讲义提前加工」讲清 reason 与 filter 是两套概念，并说出 install 为什么轻、bg-dexopt 为什么重。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么安装时不干脆 `speed` 全量编译？
+   - **答**：安装要在用户等待时间内完成，`install`/`install-fast` 默认偏轻，重编译交给后台或首次启动 JIT；`performDexOpt` 还要持 `mInstallLock` 并拿 wake lock，全量编译会拉长持锁并耗电。
+   - **源码证据**：2.2 行 216-233、2.5 的 reason 表、2.6 `onStartJob` 行 330。
+2. **追问**：reason 和 filter 哪个优先？
+   - **答**：调用方显式传了 compilerFilter 就覆盖；否则按 compilationReason 走 `getCompilerFilterForReason` 行 121 读属性映射并校验，非法值回退默认（`getDefaultCompilerFilter` 行 131）。
+   - **源码证据**：2.4 行 92-101、2.5 行 199-211。
+3. **追问**：后台 dexopt 凭什么挑时候跑？存储不足怎么办？
+   - **答**：由 JobScheduler 触发 `BackgroundDexOptService.onStartJob` 行 330，先判断 `pm.isStorageLow()`，低存储直接 `markPostBootUpdateCompleted` 返回（行 348）；否则 `getOptimizablePackages` 行 354 取可优化包。
+   - **源码证据**：2.6 行 229-242。
+4. **追问**：system_server 为什么不能走同一个 `performDexOpt`？
+   - **答**：`PackageDexOptimizer.performDexOpt` 对 `PLATFORM_PACKAGE_NAME` 直接抛 `IllegalArgumentException`（2.2 行 115-117），system_server 走 `DexManager` 特殊路径，因为它是 boot classpath 加载的，不属普通安装包流程。
+   - **源码证据**：2.2 行 115-117、2.1 描述。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「dexopt 就是编译成机器码，做完就不会慢」→ 错。产物是 oat/vdex，热点由 `speed-profile` 覆盖、冷门方法仍走 JIT（8.4、Q5）。
+- **反例 2**：「`speed` 永远最优」→ 错。全量产物大、编译久，低存储设备优先 `speed-profile`（Q10、8.1）。
+- **反例 3**：「dexopt 失败只查 PKMS 日志」→ 错。`Installer.dexopt` 只是 Binder 下发，真正的失败要看 `installd`/`dex2oat` 日志与 `/data/dalvik-cache` 产物（3 节评述、Q9）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 reason 与 filter 是两回事，也讲不出 `pm.dexopt.<reason>` → 回看 1.4、2.4、2.5。
+2. 把 `DexOptHelper` 与 `PackageDexOptimizer` 的职责说混 → 回看 2.1、2.2。
+3. 不知道 `cmd package compile` 最终进哪条链、`-m`/`-f` 什么含义 → 回看 2.6、Q8。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到手动编译、OTA 后编译等场景。
+
+**三句话压缩版**：
+1. **是什么**：dexopt 是 PKMS 编排、installd/dex2oat 执行的 AOT 预编译，产物为 oat/vdex。
+2. **怎么走**：触发方构造 `DexoptOptions` → `DexOptHelper.performDexOptWithStatus` 行 405 → `PackageDexOptimizer.performDexOpt` 行 216（持 `mInstallLock`、wake lock）→ `Installer.dexopt` 行 611 → `mInstalld.dexopt` 行 623 → installd fork dex2oat。
+3. **为什么/边界**：reason 经属性映射到 filter，在启动性能、存储与耗时之间折中；后台靠 `BackgroundDexOptService.onStartJob` 行 330 受空闲/充电/存储约束；dex2oat 算法与 profile 采集属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧写触发方（安装/开机/OTA/后台/`cmd package compile`）→ 中间竖排三框 `DexOptHelper`（查包/清身份/依赖）→ `PackageDexOptimizer`（canOptimize/`mInstallLock`/wake lock）→ `Installer.dexopt 611` → 右侧 `installd`→`dex2oat`→oat/vdex；三框上方画一条 reason→`pm.dexopt.<reason>`→filter 的属性箭头；在 `Installer` 与 installd 之间画双竖线，标注「权限边界，失败先看右侧日志」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：`cmd package compile -m speed-profile -f <包名>` 与 OTA 后 `boot-after-ota` 触发的 dexopt，在链路上哪里汇合、策略上哪里不同？
+- 参考思路：同——都构造 `DexoptOptions` 进 `DexOptHelper`→`PackageDexOptimizer`→`Installer.dexopt`；不同——手动命令的 filter 由 `-m` 显式指定（2.6、Q8），OTA 走 `boot-after-ota` reason 由 `getCompilerFilterForReason` 行 121 读属性映射，触发时机是开机/重启后。
+- **参考思路的正确性提示**：`PackageManagerShellCommand.runCompile` 行 1771 与 `-f` 强制语义来自本文 2.6/Q8 的引用，答题时只给机制描述，不展开命令行选项实现。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档画出「触发方→DexOptHelper→PackageDexOptimizer→Installer→installd→dex2oat」并标出行 405 / 216 / 611 / 623。
+2. 解释 reason 与 filter 的区别，并说出映射属性在哪一行被读取（`getCompilerFilterForReason` 行 121）。
+3. 给定「某 App 安装后冷启动慢且存储吃紧」，用 reason/filter 与后台策略给出排查与调参顺序（对照 Q10、2.6）。
+
+**回到原文补课路径**：
+- 编排与边界：回看第 2 章 2.1-2.3。
+- filter/reason 映射：回看 1.4、2.4、2.5。
+- 后台与手动触发：回看 2.6 与 Q8。
+- 调试验证：回看 8.2 的 4 条 adb 命令；版本差异见 8.3 与 `17_version_diff`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

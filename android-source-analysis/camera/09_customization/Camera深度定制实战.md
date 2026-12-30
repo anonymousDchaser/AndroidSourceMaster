@@ -586,6 +586,100 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 10 个案例再念一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮接住同事追问、第 3 轮压缩成面试答复并迁移到新需求。每轮卡壳都回填到本专题的源码锚点。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Camera2 基本调用 `openCamera` / `createCaptureSession` / `setRepeatingRequest`；知道 App / 系统 / HAL 分层 | 不看本文能说出「一次打开到出帧至少经过哪几层」 | 答不出先补 `02_camera2_app` 与 1.1 |
+| 最近发展区（借力可学会） | 六个职责面、20 个 hook 点、`CameraService::connect` 与 `handleEvictionsLocked` 的分工、低延迟 / 双路 / 仲裁三个案例 | 借助 1.4 职责面图与 2.1 总表，能对任一需求说出「改哪层、改哪个方法、怎么回退」 | 先看 1.5 与 2.1 → 合上文档口述案例 07/10 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 厂商 HAL 内部 3A/ISP 调优、具体 SELinux 策略细节、MTK provider 全量实现 | 知道它们属于厂商域与产品配置即可，不要求能改 | 读第 6 章边界说明；交给 HAL / 平台团队 |
+
+**先行组织者（读前 30 秒）**：把 Camera 栈想成一栋六层楼——App 是前台点单，`CameraService` 是门卫（谁能进门、冲突时谁被请出去），`Camera3Device` 是调度室（请求按什么节奏下发），输出流是出货口，HAL provider 是户口本（相机存不存在），调试观测是监控摄像头。定制不是拆楼，而是先定位楼层、再找最小的那扇门、最后装一个默认关闭的开关。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `CameraService::connect`（`CameraService.cpp:1589`）与 `handleEvictionsLocked`（`:1385`）：一次打开能否成功、冲突时踢谁，都在这两处拍板。
+2. `Camera3Device::capture`（`Camera3Device.cpp:755`）与 `RequestThread::threadLoop`（`:3403`）：请求从入队到批量下发的节奏。
+3. `Camera3OutputStream::queueBufferToConsumer`（`Camera3OutputStream.cpp:341`）：所有输出帧进入 BufferQueue 的统一收口。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、HAL、BufferQueue 这些词，把「改相机为什么要先想清楚改哪一层」讲明白。
+
+**我的 30 秒人话版**：
+> 相机不是 App 一个人的事：App 只能决定「拍哪个相机、要多大、要几张」；能不能打开、被别人抢时谁让路，是系统门卫说了算；相机到底存不存在，由厂商给系统的名单决定。所以改相机前先问自己一句：这个需求该在 App 改、系统改，还是名单改？选错楼层，轻则白改，重则所有 App 都拍不了。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么隐藏一路相机不能在 App 里过滤 | provider 的 `getCameraIdList`（厂商 `HidlCameraProvider.cpp:365`）决定列表，`addHidlProviderLocked`（`CameraProviderManager.cpp:1752`）负责注册（2.6 节） | 名单在 provider 手里，第三方 App 也会去问它 |
+| 为什么冲突要系统裁决而不是 App 重试 | `CameraService::connect`（`CameraService.cpp:1589`）做校验后落到 `connectHelper`（`:1756`），`handleEvictionsLocked`（`:1385`）按优先级驱逐（2.3 节） | App 互相重试只会加剧争抢；仲裁必须集中且确定 |
+| 倒车为什么慢、从哪改 | `configureStreams`（`Camera3Device.cpp:1322`）定 buffer，`RequestThread::threadLoop`（`:3403`）定下发节奏，`openCamera`（`CameraManager.java:825`）定开得早不早（案例 07） | 慢可能卡在打开、配流、请求节奏三处，要一起量 |
+
+**本轮过关标准**：合上文档，能用「六层楼 + 门卫 + 户口本 + 开关」讲清一个定制需求该落哪一层，并说出为什么所有改动都要属性默认关。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：接住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：隐藏相机为什么不能只在 App 列表里过滤？
+   - **答**：App 过滤只对自家 App 有效，第三方仍能通过 `CameraManager` 看到；必须在 HAL provider 的 `getCameraIdList`（厂商 `HidlCameraProvider.cpp:365`）过滤，同时保证 ID 稳定。
+   - **源码证据**：2.1 hook 点 16/17、2.6 节、Q2。
+2. **追问**：倒车低延迟只把 buffer 数调小就够了吗？
+   - **答**：不够。buffer 由 `configureStreams`（`Camera3Device.cpp:1322`）决定，但请求下发节奏在 `RequestThread::threadLoop`（`:3403`）和 `sendRequestsBatch`（`:3202`）；打开阶段还有 `CameraService::connect`（`CameraService.cpp:1589`）的排队。只减 buffer 可能撕裂或掉帧。
+   - **源码证据**：2.4 节、案例 07、Q3。
+3. **追问**：多个 App 抢相机，先打开的为什么也会被踢？
+   - **答**：仲裁看进程优先级与状态，不看先后；`handleEvictionsLocked`（`CameraService.cpp:1385`）结合 `:1425-1467` 的优先级计算与 `wouldEvict` 判定驱逐集合。要固定优先级应在仲裁层做白名单，而不是让 App 互抢。
+   - **源码证据**：2.3 节、Q5、案例 10。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「多摄切换就是关掉旧相机再开新相机」→ 错。优先用逻辑相机的物理流（`getPhysicalCameraIds` 见 `CameraCharacteristics.java:698`，`setPhysicalCameraKey` 见 `CaptureRequest.java:915`），否则黑屏时间长（案例 04、Q7）。
+- **反例 2**：「水印统一加在 `queueBufferToConsumer` 最省事」→ 错。它是所有输出流的统一收口（`Camera3OutputStream.cpp:341`），无条件处理会拖慢预览；必须只对 DVR 流打标处理（2.5 节、Q6）。
+- **反例 3**：「属性开关代码里读一下就够了」→ 错。没在 `property_contexts` 声明，`setprop` 会被拒绝，现场无法回退（2.7 节、Q9）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出六个职责面，或把 App 接入面与 HAL provider 面混在一起 → 回看 1.4、1.5。
+2. 把 `connect`（`CameraService.cpp:1589`）和 `handleEvictionsLocked`（`:1385`）的职责说不清 → 回看 2.3。
+3. 讲不出开关默认关 + 原路径保留 + 文档回退三件套 → 回看 2.7、第 5 章第 4 步。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 Camera 定制的方法论，并能迁移到同专题里未做过的需求。
+
+**三句话压缩版**：
+1. **是什么**：Camera 定制是按六个职责面在 Camera2 / CameraService / Camera3Device / 输出流 / HAL provider 上找最小 hook 点，改变相机的枚举、打开、出流与仲裁。
+2. **怎么走**：需求归类到职责面 → 查 2.1 hook 总表 → 加 `persist.sys.camera.demo.*` 开关默认关 → 小步改 → `dumpsys media.camera -v 1`、`atrace -a cameraserver camera`、`logcat -b all -s CameraService Camera3Device` 验证 → 保留回退三件套。
+3. **为什么/边界**：分层决定切口；CameraService 是仲裁中心；可回退是硬要求；厂商 3A/ISP 调优与具体 SELinux 策略属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画六个方框：App 接入、会话请求、流与 buffer、CameraService 仲裁、HAL provider、调试观测 → 标出各自代表文件。
+- 中间画主链：`openCamera`（`CameraManager.java:825`）→ `connect`（`CameraService.cpp:1589`）→ `createCaptureSession`（`CameraDevice.java:243`）→ `configureStreams`（`Camera3Device.cpp:1322`）→ `setRepeatingRequest`（`CameraCaptureSession.java:601`）→ `capture`（`Camera3Device.cpp:755`）→ `threadLoop`（`:3403`）→ `queueBufferToConsumer`（`Camera3OutputStream.cpp:341`）。
+- 在 `connect` 旁补一支 `handleEvictionsLocked`（`:1385`），在 provider 旁补 `getCameraIdList`（厂商 `HidlCameraProvider.cpp:365`），最后用虚线框把开关 `persist.sys.camera.demo.*` 与回退路径圈住。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：产品要新增一路虚拟 AVB 相机，并允许系统隐藏原厂某路相机，怎么落？
+- 参考思路：同——仍按职责面定位，属于 HAL provider 面；改 provider 的 `getCameraIdList`（`HidlCameraProvider.cpp:365`）与 `getCameraDeviceInterface_V3_x`（`:400/438`），并通过 `addHidlProviderLocked`（`CameraProviderManager.cpp:1752`）或本基线可用的 `addAidlProviderLocked`（`:1704`）被框架认知；不同——这是风险最高的楼层，必须带属性开关与整机回归。
+- **参考思路的正确性提示**：AIDL/HIDL 轨道的取舍见第 8 章版本差异，落地前以实际 manifest 声明为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出六个职责面与主链，并标出 `1589`、`1385`、`755`、`3403`、`341` 五个行号。
+2. 给定「两个 App 抢相机，导航必须让路给倒车」，说出该改哪里、为什么不能只改 App、白名单与回退怎么设计。
+3. 给出「倒车首帧慢 1 秒」，用打开、配流、请求节奏、输出处理四段给出排查顺序与各自对应的方法。
+
+**回到原文补课路径**：
+- 分层与职责面：回看 1.2-1.5。
+- 打开仲裁：回看 2.3、案例 10、Q5。
+- 请求与流：回看 2.4、2.5、案例 07/08。
+- 开关与回退：回看 2.7、第 4 章各案例「风险与回退」、Q9。
+- 全链路衔接：见第 7 章模块关系图与第 8 章易错点。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

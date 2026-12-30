@@ -32,6 +32,42 @@
 | WindowState 持有 server | `.../wm/WindowState.java` | 2869 / 2874 / 2875 / 2877 / 2879 |
 | IMS 转发 | `frameworks/base/services/core/java/com/android/server/input/InputManagerService.java` | 784-785 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant WMS as WindowManagerService
+    participant WS as WindowState
+    participant DISP as InputDispatcher
+    participant NAT as InputTransport
+    participant CONN as Connection
+    participant JNI as android_view_InputChannel
+    participant APP as App 进程
+    WMS->>WMS: 检查 outInputChannel 与 INPUT_FEATURE_NO_INPUT_CHANNEL 行 1713-1714
+    WMS->>WS: win.openInputChannel 行 1716
+    WS->>DISP: createInputChannel name 行 2874 5501
+    DISP->>NAT: openInputChannelPair socketpair SEQPACKET 行 361
+    NAT->>NAT: 两端设 SO_SNDBUF SO_RCVBUF 32KB 行 370-374
+    NAT->>NAT: new BBinder token 共享 行 376
+    NAT-->>DISP: 返回 server 与 client 两端 行 380 384
+    DISP->>CONN: new Connection serverChannel false 行 5519
+    DISP->>DISP: mConnectionsByToken emplace 行 5524
+    DISP->>DISP: mLooper addFd 回调 handleReceiveCallback 行 5529
+    DISP-->>WS: return clientChannel 行 5534
+    WS->>WS: mInputToWindowMap put token 行 2877
+    WS->>JNI: mInputChannel.copyTo 行 2879
+    JNI->>NAT: writeToParcel 写 token 名字 fd 行 482-483
+    NAT-->>JNI: 写入 out Parcel
+    WMS-->>APP: 经 Binder 回复携带 Parcel
+    APP->>JNI: readFromParcel 行 180
+    JNI->>NAT: readFromParcel 读回 token 名字 fd 行 491-492
+    NAT-->>APP: 还原 client 端 InputChannel
+    DISP->>CONN: startDispatchCycleLocked 发布事件 行 3260
+    CONN->>APP: publishKeyEvent 写 socket 行 3287
+    APP-->>CONN: sendFinishedSignal 回执 行 1268
+    CONN->>DISP: receiveConsumerResponse 识别 FINISHED 行 716 726
+```
+**看图要点**：一条通道的完整生命周期——native 建 socketpair 与共享 token，server 端留在 system_server 的 `Connection` 并注册回调；client 端经 WMS 的 `copyTo` 与 Binder Parcel 送进 App；事件下行、FINISHED 上行。
+
 ---
 
 ## Stage 1：先建一对端点——`openInputChannelPair`
@@ -53,6 +89,24 @@
 5. 行 379/383 用 `unique_fd` 接管原始 fd，再 `std::move` 进 `InputChannel::create`（`InputTransport.h` 行 239）；函数返回后 fd 归两个 `InputChannel` 所有。
 
 **边界**：纯 **C++**。这个函数本身不关心谁调用；实际调用点在 Stage 3，运行在 **system_server 里发起 addWindow 的那个线程**（native 侧）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant NAT as InputTransport
+    participant KERN as 内核 socketpair
+    participant CH1 as server InputChannel
+    participant CH2 as client InputChannel
+    NAT->>KERN: socketpair AF_UNIX SOCK_SEQPACKET 行 361
+    NAT->>KERN: setsockopt SO_SNDBUF SO_RCVBUF 行 370-374 大小 32KB 行 70
+    NAT->>NAT: new BBinder token 行 376
+    NAT->>CH1: InputChannel create 名字加 server 后缀 行 378-380
+    NAT->>CH2: InputChannel create 名字加 client 后缀 行 382-384
+    Note over CH1,CH2: 两端传入同一个 sp token 行 376
+    NAT-->>CH1: unique_fd move 交由 InputChannel 持有 行 379 383
+    Note over NAT: SEQPACKET 保留消息边界 一条 InputMessage 一次收发
+```
+**看图要点**：`openInputChannelPair` 建 `SOCK_SEQPACKET` 双向端点、设缓冲区、造共享 `BBinder` token，再以 server/client 后缀各包一个 `InputChannel`，fd 所有权随 `unique_fd` 移交。
 
 **自测问题**：
 - `SEQPACKET` 写满会怎样？（答：`sendMessage` 返回 `WOULD_BLOCK`，见 Stage 6。）
@@ -81,6 +135,26 @@
 
 **边界**：Java（App 进程或 system_server）↔ **JNI** ↔ C++。这一段没有 Binder 事务，只有函数调用与指针转换。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant JAVA as InputChannel Java
+    participant JNI as android_view_InputChannel
+    participant NAT as NativeInputChannel
+    participant GC as NativeAllocationRegistry
+    JAVA->>JNI: nativeOpenInputChannelPair 行 109
+    JNI->>NAT: openInputChannelPair 底层建对 行 143
+    JNI->>JNI: NewLongArray 返回两个 native 指针 行 165 170
+    JNI-->>JAVA: 回填两个 InputChannel 的 mPtr 行 59
+    JAVA->>GC: setNativeInputChannel 注册回收器 行 118
+    GC-->>JAVA: Java 对象 GC 时释放 native
+    JAVA->>JAVA: dispose 主动释放 行 140-141
+    JAVA->>JNI: readFromParcel 行 180 与 writeToParcel 行 191
+    JNI-->>JAVA: 对应 JNI 行 200 与 行 216
+    Note over JAVA,NAT: JNI 注册表在行 283-292 native 指针由 NativeInputChannel 持有
+```
+**看图要点**：Java `InputChannel` 只有 `mPtr` 这一个 `long` 字段，构造、释放、Parcel 读写都只是三层壳包装转给 JNI 与 native，真正的 fd 与 token 全在 native `InputChannel` 里。
+
 **自测问题**：
 - 为什么 JNI 用 `NewLongArray` 而不是直接返回对象？（答：Java 侧要构造两个 `InputChannel`，指针数组最直接。）
 - `mPtr == 0` 代表什么？（答：未初始化或已 dispose。）
@@ -106,6 +180,32 @@
 5. monitor 通道可能同时被 `Connection` 与上层 monitor 逻辑持有，`unique_ptr` 不够；普通窗口通道只有 `Connection` 一个持有者。
 
 **边界**：C++ / dispatcher 线程（创建时可能持 `mLock`，行 5515）。注意 `createInputChannel` 里的 `mLooper->wake()`（5533）是在锁外。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant NAT as InputTransport
+    participant CONN as Connection
+    participant LOOP as Looper
+    DISP->>DISP: createInputChannel 行 5501
+    DISP->>NAT: openInputChannelPair 行 5508
+    NAT-->>DISP: 返回 server 与 client 端点
+    DISP->>CONN: new Connection serverChannel false 行 5519
+    DISP->>DISP: mConnectionsByToken emplace 行 5524
+    DISP->>LOOP: addFd ALOOPER_EVENT_INPUT LooperEventCallback 行 5529
+    Note over DISP: 回调绑定 handleReceiveCallback 行 5526-5527
+    DISP-->>DISP: return clientChannel 行 5534
+    Note over DISP: mLooper wake 在锁外 行 5533
+    alt createInputMonitor 行 5537
+        DISP->>DISP: 文件内包装函数 行 366
+        DISP->>NAT: openInputChannelPair 行 369
+        DISP->>DISP: server 提升为 shared_ptr 行 371
+        DISP->>CONN: new Connection monitor true 行 5555
+        DISP->>DISP: mConnectionsByToken emplace 行 5562
+    end
+```
+**看图要点**：窗口通道在 5508 直接建对，server 端构造 `Connection` 并 `addFd` 读 App 回执，client 端返回调用方；monitor 通道多走一层包装函数并把 server 提升为 `shared_ptr`、`monitor` 参数为 true。
 
 **自测问题**：
 - 5508 与 5542 是同一个函数吗？（答：不是；前者直接调底层，后者调包装再转调。）
@@ -133,6 +233,35 @@
 
 **边界**：Java（system_server，WMS 的 binder 线程）→ **Binder** → native（dispatcher）。这里同时跨语言与跨线程，是全文最需要标注的一跳。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant APP as App 进程
+    participant WMS as WindowManagerService
+    participant WS as WindowState
+    participant IMS as InputManagerService
+    participant DISP as InputDispatcher
+    participant JNI as android_view_InputChannel
+    participant NAT as InputTransport
+    APP->>WMS: addWindow 请求
+    WMS->>WMS: 判断 outInputChannel 非空且无 NO_INPUT_CHANNEL 行 1713-1714
+    alt 条件满足
+        WMS->>WS: win.openInputChannel 行 1716
+        WS->>IMS: createInputChannel name 行 2874 IMS 行 784-785
+        IMS->>DISP: 转发 createInputChannel
+        DISP-->>WS: 返回 client 端通道 行 5534
+        WS->>WS: mInputChannelToken 存入 mInputToWindowMap 行 2877
+        WS->>JNI: mInputChannel.copyTo outInputChannel 行 2879
+        JNI->>NAT: 拷贝名字 dupFd 与 token 行 470-474
+        NAT-->>JNI: 写入 out Parcel
+        WS-->>WMS: 返回已复制通道
+    else 无 outInputChannel
+        WS->>WS: new DeadWindowEventReceiver mInputChannel 行 2884
+    end
+    WMS-->>APP: 经 Binder 回复传回 client 端
+```
+**看图要点**：`addWindow` 只在有 `outInputChannel` 且未声明 `INPUT_FEATURE_NO_INPUT_CHANNEL` 时创建通道；`WindowState` 拿到的是 client 端，存入 `mInputToWindowMap` 后 `copyTo` 复制一份随 Binder 回复送回 App，没有接收者时用 `DeadWindowEventReceiver` 盯通道死亡。
+
 **自测问题**：
 - server 端到底在哪个进程？（答：system_server，native `Connection` 里。）
 - App 最终拿到的 fd 与 server fd 是同一个整数吗？（答：不是，内核在接收进程安装了新 fd，但指向同一 socket 端点。）
@@ -158,6 +287,32 @@
 5. 得到无效 fd 或后续 `send` 返回 `DEAD_OBJECT`（`InputTransport.cpp` 行 403-404 附近），对应 `DeadWindowEventReceiver` 场景。
 
 **边界**：C++ 序列化 + **Binder 驱动**（内核）+ Java Parcel。Binder 驱动内部不在源码范围内，只需记住「安装新 fd」这一语义。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant JNI as android_view_InputChannel
+    participant NAT as InputTransport
+    participant P as Parcel
+    participant K as Binder 驱动
+    participant RECV as 接收端 InputChannel
+    JNI->>P: writeInt32 1 表示已初始化 行 230
+    NAT->>P: writeStrongBinder 共享 token 行 482
+    NAT->>P: writeUtf8AsUtf16 通道名字 行 483
+    NAT->>P: writeUniqueFileDescriptor fd 行 483
+    P->>K: 经 Binder 事务发送
+    K->>RECV: 在接收进程安装指向同一 socket 的新 fd
+    Note over K: 整数 fd 只在原进程有意义
+    RECV->>K: readUniqueFileDescriptor 行 492
+    K-->>RECV: 返回新 fd
+    RECV->>P: readInt32 读回 initialized 行 204
+    RECV->>RECV: readStrongBinder 还原 token 行 491
+    RECV->>RECV: 还原名字与 fd 行 492
+    alt 对端进程已死
+        RECV->>RECV: 得无效 fd 后续 send 返回 DEAD_OBJECT 行 403-404
+    end
+```
+**看图要点**：Parcel 固定依次写初始化标志、token、名字、fd 三件套；fd 靠 `writeUniqueFileDescriptor` 由 Binder 驱动在接收进程装新 fd，传的不是整数本身，对端已死则表现为 `DEAD_OBJECT`。
 
 **自测问题**：
 - token 是 Parcel 里必须的吗？（答：是，`mConnectionsByToken` 靠它索引；两端必须相同。）
@@ -185,6 +340,37 @@
 5. App 侧 `InputConsumer::sendFinishedSignal`（行 1268）写回 FINISHED；dispatcher 侧 `InputPublisher::receiveConsumerResponse`（行 716）在行 726 识别类型，取 `handled`（729）与 `consumeTime`（730）。
 
 **边界**：发布端在 **C++ / dispatcher 线程**；消费端在 **C++ / App 主线程**（经 JNI，见 07）；中间只经过 socket，没有 Binder 事务。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant PUB as InputPublisher
+    participant CH as socketpair
+    participant CONS as InputConsumer
+    participant APP as App 进程
+    DISP->>DISP: deliveryTime 行 3273 与 timeoutTime 行 3275
+    DISP->>PUB: publishKeyEvent 行 3287 motion 在行 3333
+    PUB->>PUB: 组装 InputMessage
+    PUB->>CH: sendMessage 到 send 系统调用 行 394 MSG_DONTWAIT MSG_NOSIGNAL
+    alt EAGAIN 或 EWOULDBLOCK
+        CH-->>PUB: 返回 WOULD_BLOCK 行 403-404
+    else EPIPE 或 ENOTCONN
+        CH-->>PUB: 返回 DEAD_OBJECT
+    else 发送成功
+        CH-->>CONS: 事件可读
+    end
+    CONS->>CONS: receiveMessage 消费 行 789
+    alt 还有 pending batch 且 consumeBatches 为 false
+        CONS->>CONS: 消息存入 mMsgDeferred 行 783-786
+    end
+    APP->>CONS: 处理事件
+    CONS->>CH: sendFinishedSignal 写回 FINISHED 行 1268
+    PUB->>CH: receiveConsumerResponse 读回执 行 716
+    PUB->>PUB: 识别类型 行 726 取 handled 行 729 与 consumeTime 行 730
+    PUB-->>DISP: 返回回执结果
+```
+**看图要点**：收发一个来回——dispatcher 先设 `deliveryTime`/`timeoutTime` 再 `publishKeyEvent` 经非阻塞 `send` 写入 socket，背压返回 `WOULD_BLOCK`、对端死亡返回 `DEAD_OBJECT`；App 侧 `consume` 消费后发 `Finished`，dispatcher 在 `receiveConsumerResponse` 解析类型与耗时。
 
 **自测问题**：
 - 一条事件发给了 3 个窗口，会有几条 FINISHED？（答：3 条，每个 `Connection` 各自回执。）

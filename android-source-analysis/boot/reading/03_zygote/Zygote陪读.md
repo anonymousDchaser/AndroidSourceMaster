@@ -31,6 +31,40 @@
 
 ---
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant INIT as init
+    participant APP as app_main
+    participant ZI as ZygoteInit
+    participant ZS as ZygoteServer
+    participant ZC as ZygoteConnection
+    participant Z as Zygote
+    participant SS as SystemServer
+    participant AP as App 进程
+
+    INIT->>APP: 按 init.zygote64_32.rc 行1 fork exec
+    APP->>APP: 解析 --zygote 行266 与 --start-system-server 行269
+    APP->>ZI: runtime.start 行336 进入 ZygoteInit.main 行883
+    ZI->>ZI: preload 行164 预加载类 资源 共享库
+    alt 启用 lazy preload
+        ZI->>ZI: lazyPreload 行196
+    end
+    ZI->>ZS: new ZygoteServer 行981
+    ZI->>Z: forkSystemServer 行727 调 Zygote 行485
+    Z->>SS: 子进程进入 SystemServer.main 行664
+    ZI->>ZS: runSelectLoop 行1002 进入 accept 循环
+    AP->>ZS: AMS 经 socket 发起 fork 请求
+    ZS->>ZC: accept 后交 processCommand 行120
+    ZC->>Z: 解析 ZygoteArguments 后 forkAndSpecialize 行357
+    Z->>AP: 子进程走 handleChildProc 行517
+    AP->>AP: RuntimeInit 后执行 ActivityThread.main
+    Note over ZS: 父进程继续 accept 不受子进程崩溃影响
+```
+
+**看图要点**：init 拉起 app_process64 后进入 ZygoteInit，先预加载再建 ZygoteServer；先 fork 出第一个 Java 子进程 system_server，之后在 accept 循环里按请求 fork 普通 App。
+
 ## Stage 1：从 init.rc 到 app_process
 
 **打开**：`源码根目录\system\core\rootdir\init.zygote64_32.rc` 行 **1-24**；`frameworks/base/cmds/app_process/app_main.cpp` 行 **173-342**。
@@ -42,6 +76,29 @@
 2. `app_main` 的 `main`（`app_main.cpp:173`）解析参数：`--zygote`（266）置 `zygote=true`，`--start-system-server`（269）追加 `start-system-server` 参数，最终 `runtime.start("com.android.internal.os.ZygoteInit", args, zygote)`（336）。
 3. 64/32 双 zygote 是为了同时支持 64 位与 32 位 App；`zygote_secondary` 在 :19-24 定义，ABI 列表由 `ro.zygote` 决定。
 4. init 只负责 fork/exec 与监督；真正的 Java 世界从 `ZygoteInit.main` 开始。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant RC as init.zygote64_32.rc
+    participant I as init
+    participant M as app_main.cpp
+    participant R as AndroidRuntime
+    participant ZI as ZygoteInit
+
+    RC->>I: 行1 定义 service zygote 带 --zygote --start-system-server
+    RC->>I: 行2 class main 与行6 socket zygote stream 660 root system
+    I->>M: fork exec app_process64
+    M->>M: main 行173 解析参数
+    M->>M: 行266 识别 --zygote 置 zygote 为 true
+    M->>M: 行269 识别 --start-system-server 追加参数
+    M->>R: runtime.start ZygoteInit 行336
+    R->>ZI: 进入 ZygoteInit.main 行883
+    Note over RC: ro.zygote 决定 64 位 32 位 ABI 组合
+```
+
+**看图要点**：rc 定义 zygote 的类名、socket 与启动参数，app_main 解析 --zygote 与 --start-system-server 后通过 runtime.start 进入 Java 层。
 
 **自测问题**：`--start-system-server` 是谁解析的？如果去掉它，system_server 还会起来吗？
 
@@ -59,6 +116,31 @@
 3. `--enable-lazy-preload`（917）时走 `lazyPreload`（196），把部分预加载推迟到第一次使用时；能缩短 zygote 启动，但首次 App 启动可能变慢。
 4. 预加载发生在 fork 之前，因此子进程通过 COW 共享这些页；这是 Android 进程启动快的核心。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ZI as ZygoteInit
+    participant SK as zygote socket
+    participant PL as preload
+    participant ZS as ZygoteServer
+    participant AP as 应用进程
+
+    ZI->>SK: main 行883 registerZygoteSocket
+    ZI->>PL: preload 行954
+    PL->>PL: 行164 preloadClasses 与 preloadResources
+    PL->>PL: preloadSharedLibraries 与 preloadTextResources
+    alt 开启 --enable-lazy-preload 行917
+        PL->>PL: lazyPreload 行196 推迟部分加载
+    end
+    PL-->>ZI: 类与资源在 fork 之前加载完毕
+    ZI->>ZS: new ZygoteServer 行981
+    ZI->>ZS: runSelectLoop 行1002
+    Note over PL,AP: fork 后子进程通过 COW 共享预加载页
+```
+
+**看图要点**：main 依次做 bind socket、preload、new ZygoteServer、runSelectLoop；预加载必须在 fork 之前完成才能被 COW 共享。
+
 **自测问题**：为什么预加载必须在 fork 之前？如果在 fork 之后加载，COW 还能省内存吗？
 
 ---
@@ -74,6 +156,33 @@
 2. `Zygote.forkSystemServer`（`Zygote.java:485`）走 native fork，子进程返回 0，父进程返回 pid。
 3. 子进程在 `handleSystemServerProcess` 里把剩余参数传给 `SystemServer.main`（`SystemServer.java:664`）；system_server 不使用普通 App 的 `handleChildProc`。
 4. system_server 是 zygote 的**第一个** Java 子进程（`--start-system-server`），它再启动 AMS/PKMS/WMS 等服务。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ZI as ZygoteInit
+    participant Z as Zygote
+    participant N as native fork
+    participant CH as 子进程
+    participant SS as SystemServer
+
+    ZI->>ZI: forkSystemServer 行727 准备 uid SYSTEM_UID 与 gid SYSTEM_GID
+    ZI->>ZI: 准备 capabilities 与 runtime flags
+    ZI->>Z: 调 Zygote.forkSystemServer 行814
+    Z->>N: Zygote.java 行485 native fork
+    alt 子进程分支
+        N-->>CH: 返回 0
+        CH->>CH: handleSystemServerProcess 传剩余参数
+        CH->>SS: 进入 SystemServer.main 行664
+    else 父进程分支
+        N-->>ZI: 返回子进程 pid
+        ZI->>ZI: 继续 runSelectLoop 行1002
+    end
+    Note over ZI,SS: zygote 第一个 Java 子进程 与普通 App 的 handleChildProc 路径不同
+```
+
+**看图要点**：forkSystemServer 单独准备 uid/gid/capabilities/runtime flags 并走专用的 handleSystemServerProcess 进入 SystemServer.main。
 
 **自测问题**：为什么 system_server 的 fork 要单独一条 `forkSystemServer`，而不是复用 `forkAndSpecialize`？（提示：uid、capabilities、runtime flags、debug 模式都不同。）
 
@@ -91,6 +200,34 @@
 3. 子进程走 `handleChildProc`（517），设置进程名、关闭 socket、调用 `RuntimeInit`，最终反射执行 `ActivityThread.main`。
 4. 父进程继续 accept；fork 失败/子进程崩溃不会带走 zygote（除非 zygote 自身异常）。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant AMS as AMS
+    participant ZS as ZygoteServer
+    participant ZC as ZygoteConnection
+    participant Z as Zygote
+    participant CH as 子进程
+    participant AT as ActivityThread
+
+    AMS->>ZS: 经 zygote socket 发送 fork App 请求
+    ZS->>ZS: runSelectLoop 行442 accept
+    ZS->>ZC: 交 processCommand 行120
+    ZC->>ZC: 解析 ZygoteArguments uid gid ABI 包名
+    ZC->>Z: forkAndSpecialize 行256 调 Zygote.java 行357
+    alt 子进程分支
+        Z-->>CH: fork 成功返回 0
+        CH->>CH: handleChildProc 行517 设置进程名并关闭 socket
+        CH->>AT: RuntimeInit 后反射执行 ActivityThread.main
+    else 父进程分支
+        Z-->>ZC: 返回子进程 pid
+        ZC->>ZS: 继续 accept 下一请求
+    end
+```
+
+**看图要点**：AMS 通过 zygote socket 发请求，processCommand 解析参数后 forkAndSpecialize，子进程经 handleChildProc 与 RuntimeInit 进入 ActivityThread.main。
+
 **自测问题**：为什么 App 进程不直接由 AMS fork，而要绕 zygote？（提示：预加载类/资源的 COW、权限降级、统一进程模板。）
 
 ---
@@ -106,6 +243,32 @@
 2. `ZygoteInit` 通过 `usapSocketName` 创建 USAP pool（`ZygoteServer` 198）；池大小由属性/配置控制。
 3. lazy preload（196）把部分预加载延后，缩短 zygote 启动但可能增加首次 App 启动延迟；量产要按场景权衡。
 4. 优化 Zygote 时先测 `boot_progress_preload_start/end`，不要凭感觉改预加载列表。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ZI as ZygoteInit
+    participant ZS as ZygoteServer
+    participant U as USAP 池
+    participant APP as App 启动请求
+    participant PROP as 系统属性
+
+    ZI->>ZS: 行198 按 usapSocketName 创建 USAP 池
+    ZS->>U: 预先 fork 未特化空壳进程
+    PROP-->>ZS: 池大小由属性与配置控制
+    APP->>ZS: App 启动请求到达
+    alt USAP 池有空闲进程
+        ZS->>U: 直接取空壳做 specialization
+        U-->>APP: 省掉 fork 与预加载时间
+    else 池空
+        ZS->>ZS: 回到普通 fork 路径
+    end
+    Note over ZI: lazyPreload 行196 缩短 zygote 启动但可能增加首次 App 延迟
+    Note over PROP: 优化前先测 boot_progress_preload_start 与 end
+```
+
+**看图要点**：USAP 预 fork 空壳进程并通过 specialization 复用，lazyPreload 只是把预加载后移，两者都要按内存与首次启动场景权衡。
 
 **自测问题**：USAP 池越大越好吗？为什么低内存设备要限制池大小？
 

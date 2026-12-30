@@ -505,6 +505,110 @@ public static void persist() {
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「看懂 ANR 栈」推进到「能独立定位锁等待 ANR」：先用 ZPD 定位缺哪块脚手架，再走费曼三轮——第 1 轮去术语讲给门外汉，第 2 轮扛住同事追问与反例，第 3 轮压缩成三句话并迁移到新的 ANR 现场。每轮都标出「卡壳点 → 回看源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | ANR 有多种类型（输入分发、Service、Broadcast）；主线程被阻塞会触发 ANR；`/data/anr` 保存栈 | 不看本文能说出「先看 `am_anr` 的 reason 判断 ANR 类型」 | 答不出先回看 1.2 的 ANR 分类与 2.3 的 `am_anr` 格式 |
+| 最近发展区（借力可学会） | 用 `PendingEvent.age` 区分「分发器没投」与「App 没消费」；从 ANR 栈 `waiting to lock` 找到 `held by thread N`；用 Perfetto `MonitorContendedEnter` 对齐持锁线程；「锁内快照、锁外 IO」修复 | 借助 4.2、5.2、3.3 的锚点，能复述「谁等锁、谁持锁、持锁在做什么」 | 先看 5.2 栈片段 → 合上文档口述三要素 → 卡壳处回看对应节 |
+| 超出当前区（暂不要求） | ART 监控锁/monitor 内部实现、SharedPreferences 落盘与 fsync 细节、Binder 驱动调度 | 知道它们属于 ART/存储/Binder 实现边界，排查到 `SharedPreferencesImpl$EditorImpl.commit` 与栈帧即可 | 只读到第 5 章栈判读与第 8 章 Q5/Q6；不深入 ART 源码 |
+
+**先行组织者（读前 30 秒）**：把 `ConfigStore` 的那把对象锁想成「工具间唯一一把钥匙」——后台线程拿着钥匙在里面慢慢写盘（`SharedPreferences.commit` 8000ms），主线程只是想进去读一下配置也排在门口；输入事件投到主线程，5 秒没人接，系统就判 ANR。主线程栈只告诉你「我在门口等」，**必须找 `held by thread 12`** 才知道谁拿着钥匙、在屋里干什么。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `EventLogTags.logtags:17` 的 `am_anr` 格式与 `ActivityManagerService.java:17981/18003` 的 `inputDispatchingTimedOut`：ANR 入口。
+2. `/data/anr` 栈里的 `waiting to lock <0x0a1b2c3d> ... held by thread 12` 与后台线程 `locked <0x0a1b2c3d>`：锁持有者定位法。
+3. `ActivityManagerService.java:510`（`/data/anr` 目录）与 `:3524`（`maybePruneOldTraces`）：现场取证与裁剪。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用「monitor、Binder、ANR」这些词，把「为什么点一下要 5 秒还没反应」讲明白。
+
+**我的 30 秒人话版**：
+> 应用里有一间「配置工具间」，只有一把钥匙。后台线程先拿走钥匙，在里面慢慢把配置写到磁盘上，要花 8 秒。这时用户点了设置页，主线程也想进工具间拿配置，只能站在门口等。点击事件送到主线程却 5 秒没人处理，系统就弹「应用无响应」。看主线程的现场照片只知道它在门口等，要找到「谁拿着钥匙」的那条线程记录，才能发现是在写盘拖住了所有人。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 怎么知道是输入超时而不是 Service 超时 | 2.3 节 `am_anr` 的 reason 是 `Input dispatching timed out`；4.3 节 Service 无 `serviceTimeout` 记录 | 先读事件日志的 reason，把范围缩到输入链路 |
+| 主线程明明卡在 `ConfigStore.get`，为什么不是 `get` 慢 | 5.2 节 `main` 状态 `Blocked`、`waiting to lock ... held by thread 12`；5.5 节误判表 | 栈顶方法只是「等锁的位置」，根因在持锁线程 `BackgroundThread-2` 的 `commit` |
+| 怎么区分「分发器卡」还是「App 没消费」 | 4.2 节 `PendingEvent` 的 `age=5.1s`、`waitQueue=1`；Q2 | 事件已投到 App，是 App 主线程没处理完，不是 InputDispatcher 丢事件 |
+| 为什么不是 Binder 慢 | 5.3 节：主线程栈无 `BinderProxy.transact`；Perfetto system_server 只有 0.2ms 的 `inputDispatchingTimedOut`；Q7 | 排除跨进程调用与系统服务卡死，问题在应用自己的锁 |
+| 为什么只把 `commit` 改 `apply` 还不够 | Q6：`apply()` 只是把写盘异步化，内存更新仍在锁内，读写同一把锁仍会等锁；7.1 节锁内快照、锁外 IO | 修复要同时改锁粒度与 IO 模型 |
+
+**本轮过关标准**：合上文档，能用「钥匙 + 门口等 + 写盘」讲清三要素（谁等锁、谁持锁、持锁在做什么），并说出「主线程栈不够，要看持有者线程」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么不能只看 ANR 的主线程栈？
+   - **答**：主线程栈只显示「在等」，不显示「谁持有」；必须找 `held by thread` 指向的线程栈，看它是否在 IO/Binder/锁，否则会把「等锁」误判成「方法本身慢」。
+   - **源码证据**：5.2 节 `"main" ... Blocked` 与 `held by thread 12`；Q4；5.5 节第一行误判。
+2. **追问**：在 `/data/anr` 里具体怎么一步步找到锁持有者？
+   - **答**：先看 ANR 进程主线程，取 `waiting to lock <0x0a1b2c3d>` 的 `held by thread 12`；再在同文件找 `"BackgroundThread-2" prio=5 tid=12` 的栈，看到它在 `SharedPreferencesImpl$EditorImpl.commit` 且 `locked <0x0a1b2c3d>`。
+   - **源码证据**：5.2 节节选栈；Q3；5.4 节取证顺序「先看 ANR 进程主线程 → 找 `held by thread` → 找该线程栈」。
+3. **追问**：怎么证明不是系统服务或 Binder 卡住？
+   - **答**：主线程栈没有 `BinderProxy.transact`；`dumpsys input` 显示事件已到 App；Perfetto 里 system_server 没有长 slice，只有 0.2ms 超时回调；`dumpsys activity processes` 的 `mState=TOP`/`mAdj=0` 正常。
+   - **源码证据**：5.3 节三点排除；4.1 节进程字段；Q7；3.4 节「system_server 的 `inputDispatchingTimedOut` 只有 0.2ms」。
+4. **追问**：`SharedPreferences.commit` 为什么会卡 8 秒？用 `apply()` 就高枕无忧了吗？
+   - **答**：`commit()` 同步写盘并等待 fsync，存储慢/文件大/低电量限速时显著变长；`apply()` 只把写盘异步化，内存更新仍在锁内，主线程与后台仍可能争同一把锁，所以修复重点是「锁内快照、锁外 IO」。
+   - **源码证据**：Q5、Q6；7.1 节修复示意；3.3 节 Perfetto `SharedPreferences.commit 8000ms`。
+5. **追问**：现场 `/data/anr` 文件为什么会丢，该怎么抓？
+   - **答**：系统会保留最近若干份，`maybePruneOldTraces`（`:3524`）会清理旧文件；ANR 对话框出现后可能继续写新 trace，所以第一时间 `adb pull /data/anr/`，目录位置在 `ActivityManagerService.java:510`。
+   - **源码证据**：5.4 节、2.2 节采集脚本第 3 步；Q8 的 AMS 收集流程。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「ANR 一定伴随高 CPU / 主线程一定在忙」→ 错。本例 `/data/anr` 主线程是 `Blocked`，`Load: 4.2 / 3.8 / 3.1` 不高，锁等待/IO 等待时 CPU 可能很低（5.1 节、5.5 节、6.1 节 H2）。
+- **反例 2**：「主线程栈在 `ConfigStore.get`，所以是 `get` 慢」→ 错。`get()` 只是等锁位置，真正慢的是持锁线程的 `SharedPreferences.commit`（5.2 节、5.5 节、6.2 节根因）。
+- **反例 3**：「`dumpsys input` 里出现 `PendingEvent`，所以是 InputDispatcher 卡了」→ 错。`PendingEvent` 的 `age` 大且 `FocusedWindows` 正确，说明事件已投递、App 没消费（4.2 节、Q2）。
+- **反例 4**：「把主线程里的 `commit()` 改成 `apply()` 就彻底不会 ANR」→ 错。`apply()` 不改变锁内内存更新，读写同一把锁仍可能等锁；7.1 节还要求缩小锁范围、主线程只读快照、启动路径异步预热（Q6、Q10）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `am_anr` 的五个字段或 reason 判断 → 回看 2.3、4.1。
+2. 只会念主线程栈，找不到 `held by thread 12` 对应线程 → 回看 5.2、5.4、Q3。
+3. 把 `PendingEvent` 当成分发器故障，或忘了用 `dumpsys input` 区分 → 回看 4.2、Q2、8.1 第 3 条。
+4. 修复只提 `apply()`，说不出「锁内快照、锁外 IO」→ 回看 7.1、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一排查框架迁移到其他主线程阻塞 ANR。
+
+**三句话压缩版**：
+1. **是什么**：本例 ANR 是输入分发超时 + 主线程等锁——应用自己的对象锁保护「读缓存 + 写 SharedPreferences」，后台线程持锁同步 `commit`，主线程在 `MainActivity.onCreate` 等同一把锁。
+2. **怎么走**：`am_anr` 的 `Input dispatching timed out` 定位输入链 → `dumpsys input` 的 `PendingEvent.age=5.1s` 证明事件已到 App 未消费 → `/data/anr` 主线程 `waiting to lock` 指向 `held by thread 12` → 后台线程 `SharedPreferencesImpl$EditorImpl.commit` 持锁 8000ms → Perfetto `MonitorContendedEnter 5000ms` 与 `commit 8000ms` 重叠。
+3. **为什么/边界**：修复是缩小锁范围 + 锁内快照、锁外 IO/`apply()` + 主线程不做同步 IO + `StrictMode`/慢消息监控；ART 锁实现、fsync 与 Binder 驱动属边界，排查到栈帧与 3.4 节时间线即可。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画时间轴：`InputDispatcher` 投递 → `PendingEvent age=5.1s` → `am_anr`；下面并列 `main` 的 `MonitorContendedEnter 5000ms` 与 `BackgroundThread-2` 的 `commit 8000ms` 两条重叠长条。
+- 右边画锁：一个方框写 `LOCK <0x0a1b2c3d>`，两条箭头——`ConfigStore.get`（main，`Blocked`）等锁；`ConfigStore.persist` / `commit`（thread 12，`Runnable`）持锁。
+- 底部写修复四步：锁内快照、锁外 IO、主线程不同步 IO、StrictMode/慢消息监控。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：另一个应用在 `BroadcastReceiver.onReceive` 里同步写数据库，随后输入事件也无响应并触发 ANR，如何复用本案例？
+- 参考思路：先看 `am_anr`/EventLog 的 reason 确认是哪条链；用 `dumpsys input` 的 `PendingEvent.age` 判断事件是否已到 App；抓 `/data/anr` 找主线程 `waiting to lock` 与 `held by thread N`；再到对应线程栈看是否在同步 IO/锁；最后用 Perfetto 对齐主线程 `MonitorContendedEnter` 与持锁线程耗时。修复同样按「锁内定位、锁外执行」与「主线程不做同步 IO」。
+- **参考思路的正确性提示**：本案例所有字段、命令与行号来自第 2～5 章与 Q1-Q10；迁移场景里的 `BroadcastReceiver` 只用于说明「先确认 ANR 类型」的方法，具体 reason 以现场 `am_anr` 为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出从 `am_anr` 到锁持有者线程的四步取证链，并标出 `PendingEvent.age`、`waiting to lock`、`held by thread 12`、`SharedPreferences.commit`。
+2. 解释为什么「只有主线程栈就能定位根因」是错的，并说出 `dumpsys input` 如何区分分发器与 App。
+3. 给定「修复后 ANR 次数 10/10 → 0/10」，用 4 项验证指标说明修复有效（`MonitorContendedEnter`、`onCreate` 时长、重复点击、StrictMode）。
+
+**回到原文补课路径**：
+- ANR 类型与 EventLog：回看 1.2、2.1、2.3。
+- 时间线与 Perfetto SQL：回看 3.3、3.4、3.5。
+- dumpsys 字段：回看 4.1、4.2、4.4、4.5。
+- 栈与误判：回看 5.2、5.3、5.4、5.5。
+- 根因与修复：回看第 6 章、7.1、7.2、Q3、Q4、Q6。
+
+---
+
 ## 附：本案例命令速查
 
 ```bash

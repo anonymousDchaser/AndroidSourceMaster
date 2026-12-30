@@ -602,6 +602,98 @@ adb shell dumpsys SurfaceFlinger --list
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读过」变成「讲得出」：先用 ZPD 判断需要哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到面试场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 App 绘图经 BufferQueue 进 SF，知道 SF 负责合成 | 不看本文能说出「谁画图、谁合成、谁把画面刷到屏」 | 答不出回看 1.1 完整链路 |
+| 最近发展区（借力可学会） | SF init 装配 HWComposer（`行 910`）、AIDL/HIDL 二选一（`ComposerHal.cpp:29-33`）、注册回调同步上报主屏（`HWC2.h:65-69`）、HWDisplayId 与 PhysicalDisplayId 映射 | 借助 2.1-2.6 的代码锚点，能复述「读属性 → 工厂 → 选轨 → 注册回调 → 初始热插拔 → 建 DisplayDevice」 | 先看 2.1/2.2/2.3 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | Composer HAL 进程内部实现、DRM KMS 与 Panel 驱动、Binder 调度细节 | 知道属于 HAL 与内核边界即可 | 读第 6 章边界说明，后续另开厂商 HAL 专题 |
+
+**先行组织者（读前 30 秒）**：把 SF 启动想成「开显示店」——先看招牌找哪家物流（`debug.sf.hwc_service_name`），再决定走 AIDL 还是 HIDL 两条通道，签合同时对方顺手把现有屏幕清单交上来（同步热插拔），店长清点后给每块屏建工位（DisplayDevice）。
+
+**本专题 3 个代码锚点（记住这 3 处，启动主链就散不了）**：
+1. `SurfaceFlinger.cpp:910-911`：`createHWComposer` 紧接 `setCallback`，唯一装配入口。
+2. `ComposerHal.cpp:28-34`：`Composer::create` 用 `AidlComposer::isDeclared` 做 AIDL/HIDL 唯一判定。
+3. `HWComposer.cpp:222-236`：`allocatePhysicalDisplay` 登记 `mPhysicalDisplayIdMap` 并标记 `mPrimaryHwcDisplayId`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 AIDL、HIDL、hwbinder 这些词，讲清「SF 启动时怎么找到显示服务、怎么知道有几块屏」。
+
+**我的 30 秒人话版**：
+> 负责拼画面的合成进程 SF 起床后，先去设置里查一个服务名，然后按这个名字去找底层的显示服务；系统可能提供新旧两套接口，SF 先问新的那套在不在，在就走新的，不在才走旧的。找到之后，SF 跟对方签一个通知协议，对方签完立刻把「现在接着一块主屏」的消息递过来。SF 把消息放进收件盒，回头统一处理，并给这块主屏建一份自己的档案；要是签完协议还没收到主屏消息，SF 直接报错退出。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| SF 为什么不自己查「有几块屏」 | `HWC2.h:65-69` 注释与 `HWComposer.cpp:105` 的 `registerCallback` | 首次注册回调时，HAL 会在调用线程同步回调 `onComposerHalHotplug`，屏是推上来的 |
+| 服务名从哪来、改了什么时候生效 | `SurfaceFlinger.cpp:381` 的 `mHwcServiceName`，默认 `default`，`:387` 打印日志 | 构造期读属性，改完必须重启 SF 才生效 |
+| 没收到主屏为什么直接崩溃 | `SurfaceFlinger.cpp:929-932` 两条 `LOG_ALWAYS_FATAL_IF` | SF 不允许无主屏启动，FATAL 校验的是「回调有没有把主屏报上来」 |
+
+**本轮过关标准**：合上文档，能用「服务名 + 新旧两套接口 + 签协议即上报 + 收件盒 + 主屏档案」讲清启动过程，并说出「为什么回调可能早于主屏校验」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 AIDL/HIDL 二选一放在 `Composer::create` 运行期，而不是编译期就定死？
+   - **答**：编译期两套实现同时 include，运行期按 servicemanager 里 AIDL composer3 实例是否声明来选，同一条 SF 镜像可适配不同设备。
+   - **源码证据**：`ComposerHal.cpp:21-22` 双 include、`:29-33` 判定分支、`AidlComposerHal.cpp:214-216` 的 `AServiceManager_isDeclared`。
+2. **追问**：`AidlComposerHal.cpp:228` 日志写着 `fallback to HIDL`，是不是 AIDL 失败会自动降级？
+   - **答**：不会，该分支是 `LOG_ALWAYS_FATAL`；真正的回退只发生在 `isDeclared` 阶段（2.3 节易错）。
+   - **源码证据**：`ComposerHal.cpp:29-33`、`AidlComposerHal.cpp:228`。
+3. **追问**：`DisplayDevice` 和 HWC 的 Display 是同一个对象吗？中间还夹着什么？
+   - **答**：不是。`DisplayDevice` 是 SF 显示设备，经 `getCompositionDisplay()` 持有 compositionengine 的 Display，`HWComposer.h:469` 的 `hwcDisplay` 才是 `HWC2::Display`。
+   - **源码证据**：`SurfaceFlinger.cpp:3392` 的 `DisplayDeviceCreationArgs`、`DisplayDevice.h:68`、`HWC2.h:187`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「HWC 是一块硬件」→ 错。本文讲的是 SF 侧 `HWComposer`、纯虚 `Hwc2::Composer`、独立进程 Composer HAL 三层软件边界，像素叠合在 HAL/驱动侧（8.1 节）。
+- **反例 2**：「createClient 失败会回退 HIDL」→ 错。`AidlComposerHal.cpp:228` 只是日志措辞，代码直接 FATAL。
+- **反例 3**：「主屏也能热拔」→ 错。`HWComposer.cpp:962-963` 对 `mPrimaryHwcDisplayId` 断开直接 `LOG_ALWAYS_FATAL_IF`。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `行 910`、`行 911`、`行 927` 的先后顺序 → 回看 2.1 与 3.1。
+2. 把 `DisplayDevice` 与 `HWC2::Display` 当成同一个东西 → 回看 1.5 与 2.6。
+3. 解释不了 `HWDisplayId` 与 `PhysicalDisplayId` 如何互转 → 回看 2.5 与 `HWComposer.cpp:868-883`。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清启动，并能把同一套「属性 → 工厂 → 选轨 → 回调」思路迁移到其他 HAL 加载问题。
+
+**三句话压缩版**：
+1. **是什么**：HWC 是 `HWComposer` 封装、`Hwc2::Composer` 纯虚接口与独立进程 Composer HAL 三层边界。
+2. **怎么走**：`SurfaceFlinger.cpp:381` 读服务名 → `行 910` 工厂创建 → `ComposerHal.cpp:29` 选轨 → `行 911` 注册回调同步上报主屏 → `行 927` 处理初始热插拔 → `行 938` `initializeDisplays`。
+3. **为什么/边界**：同步回调省去主动查询；主屏缺失直接 FATAL；HAL 内部与 DRM 驱动属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画 `SurfaceFlinger` 方框，标 `行 910` 箭头指向 `HWComposer`（`HWComposer.h:300`）→ `Hwc2::Composer`（`ComposerHal.h:87`）→ 分叉出 `AidlComposer` 与 `HidlComposer` → 由 `onComposerHalHotplug` 画一条回流箭头到 `mPendingHotplugEvents` 队列（`行 2213`）→ 再接 `processDisplayHotplugEventsLocked`（`行 927`）→ 产出 `DisplayDevice` 与 `mDisplayData` 两张表 → 右侧补 `toPhysicalDisplayId`/`fromPhysicalDisplayId`（`HWComposer.cpp:868-883`）双向箭头。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把 `debug.sf.hwc_service_name` 改成自定义实例名后重启，启动链路哪几步受影响？
+- 参考思路：`SurfaceFlinger.cpp:381` 读到的值变化 → `Composer::create` 收到新 serviceName → AIDL 轨用 `descriptor + "/" + serviceName` 询问，未声明则转 HIDL 轨 → 两轨都找不到时分别在 `AidlComposerHal.cpp:223` 或 `HidlComposerHal.cpp:194` FATAL；`setCallback` 之后主链不变。
+- **参考思路的正确性提示**：该属性在构造期读取、需重启 SF 才生效（2.2 节）；HIDL 轨行号来自第 5 阶段自测说明，属本文已有引用。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出从 `行 910` 到 `行 938` 的启动主链，并标出 AIDL/HIDL 判定点。
+2. 解释「为什么 SF 不主动查询也能拿到主屏」，并说出 `mPrimaryHwcDisplayId` 在哪一行赋值。
+3. 给定「启动即 Missing primary display」，结合 `HwcComposer` 日志与 `lshal | grep -i composer` 给出排查顺序。
+
+**回到原文补课路径**：
+- 启动主链：回看第 2 章 2.1-2.3。
+- 回调注册与物理屏枚举：回看 2.4 与 2.5。
+- 三层对象装配：回看 1.5 与 2.6。
+- 面试巩固：回看第 4 章 Q1-Q10 与第 8 章易错点。
+- 上下游衔接：读 `hwc/02_composer_hal` 与 `hwc/03_layer_display`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

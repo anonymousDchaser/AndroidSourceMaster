@@ -21,6 +21,44 @@
 | `DisplayDevice` 类 | `.../DisplayDevice.h` | 68 |
 | Scheduler 初始化 | `SurfaceFlinger.cpp` | 3619 / 4067 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant HWC as HWComposer
+    participant C2 as Hwc2 Composer
+    participant C2D as Hwc2 Display
+    participant DD as DisplayDevice
+    participant SCH as Scheduler
+    participant HAL as Composer HAL
+    SF->>SF: 读属性 debug.sf.hwc_service_name 行381 默认 default
+    SF->>CE: getFactory createHWComposer mHwcServiceName 行910
+    CE->>HWC: 构造 HWComposer 行89 传入服务名
+    HWC->>C2: Composer create serviceName ComposerHal.cpp 行28
+    alt AIDL composer 服务已声明
+        C2->>C2: 走 AIDL 实现
+    else 未声明或创建失败
+        C2->>C2: 回退 HIDL 2.1-2.4
+    end
+    C2-->>HWC: 返回 Composer 实现
+    HWC-->>CE: 返回 HWComposer 实例
+    CE-->>SF: createHWComposer 完成
+    HAL->>HWC: onHotplug 回调 行136
+    alt connected 为真
+        HWC->>HWC: onHotplugConnect 行902 建 HWCDisplay 分配 PhysicalDisplayId
+    else connected 为假
+        HWC->>HWC: onHotplugDisconnect 行960 销毁对应状态
+    end
+    HWC->>SF: 通知热插拔
+    SF->>SCH: 先通知 Scheduler 两个 EventThread App 与 SF 行3382
+    SF->>DD: processDisplayHotplugEventsLocked 创建 DisplayDevice DisplayDevice.cpp 行61
+    SF->>SCH: initScheduler display 行3619 行4067
+    SCH->>SCH: MessageQueue handleMessage 行51
+    SCH->>SCH: compositor.commit 行56 后 compositor.composite 行60
+```
+**看图要点**：HWC 的接入是「属性选服务名 → 工厂 createHWComposer → Composer::create 选 AIDL/HIDL」三步；热插拔回调进入后先通知 Scheduler 两个 EventThread，再创建 DisplayDevice，最后才 initScheduler，顺序错会引发 VSync 与 Display 的竞态。
+
 ---
 
 ## Stage 1：先看 SF 怎么把 HWC「接进来」
@@ -33,6 +71,31 @@
 1. `SurfaceFlinger.cpp:381` 从属性 `debug.sf.hwc_service_name` 读服务名，默认 `default`；这意味着同一套 SF 可以连不同 composer 服务，方便台架切换。
 2. `SurfaceFlinger.cpp:910` 调 `getFactory().createHWComposer(mHwcServiceName)`，把结果交给 `CompositionEngine`；HWC 不是 SF 自己 new 的，而是工厂注入，便于单测替换。
 3. `ComposerHal.cpp:28` 的 `Composer::create(serviceName)` 先看 AIDL composer 服务是否声明，再回退 HIDL；具体分支在专题 02 展开。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant HWC as HWComposer
+    participant C2 as Composer
+    participant HAL as Composer HAL
+    SF->>SF: 读属性 debug.sf.hwc_service_name 行381 默认 default
+    SF->>CE: getFactory createHWComposer mHwcServiceName 行910
+    CE->>HWC: 构造 HWComposer 行89
+    HWC->>C2: Composer create serviceName ComposerHal.cpp 行28
+    C2->>C2: AServiceManager_isDeclared 判断 AIDL 服务
+    alt AIDL 已声明且创建成功
+        C2->>HAL: 经 AIDL composer 服务下发命令
+        C2-->>HWC: 返回 AIDL 实现
+    else 未声明或创建失败
+        C2->>HAL: 经 HIDL composer 2.1-2.4 下发命令
+        C2-->>HWC: 返回 HIDL 实现
+    end
+    HWC-->>CE: 返回 HWComposer 实例
+    Note over SF,CE: 服务名不存在在运行时 createHWComposer 失败 不是编译期
+```
+**看图要点**：HWC 不是 SF 自己 new 的，服务名来自属性，经工厂和 `Composer::create` 选轨后注入 CompositionEngine。
 
 **自测问题**：如果把 `debug.sf.hwc_service_name` 改成一个不存在的服务，SF 会在哪一步失败？（提示：不是编译期，是 `createHWComposer` 运行时。）
 
@@ -49,6 +112,29 @@
 2. 行 83 的构造函数接收已创建好的 `Composer`，给单测/注入用；行 89 接收服务名，内部再调 `Composer::create`，给生产路径用。
 3. `HWComposer` 还负责 display id 映射、hotplug、VSync、power mode 等状态；`Composer` 只负责「发命令、收结果」。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant HWC as HWComposer
+    participant C2 as Hwc2 Composer
+    participant L2 as Hwc2 Layer
+    CE->>HWC: 生产路径 构造 HWComposer 行89 传入服务名
+    HWC->>C2: 内部调用 Composer create
+    Note over HWC,C2: HWComposer 持有 unique_ptr Hwc2 Composer
+    alt 单测或注入场景
+        CE->>HWC: 构造 HWComposer 行83 传入已创建的 Composer
+    end
+    HWC->>HWC: 管理 display id 映射 hotplug VSync power mode
+    C2->>C2: 只负责发命令收结果
+    SF->>HWC: createLayer 行248
+    HWC->>L2: 封装 HWC2 Layer
+    HWC-->>SF: 返回 HWC2 Layer 封装 不直接返回 HAL layer handle
+    Note over HWC,L2: SF 上层只认 HWC2 Layer 这层便捷封装
+```
+**看图要点**：`HWComposer` 是 SF 侧封装，`Hwc2::Composer` 是 HAL 抽象；两个构造函数分别服务基架注入与生产路径。
+
 **自测问题**：`HWComposer::createLayer`（`HWComposer.cpp:248`）为什么返回 `HWC2::Layer` 而不是直接返回 HAL 的 layer handle？（提示：SF 上层只认 `HWC2::Layer` 这层便捷封装。）
 
 ---
@@ -63,6 +149,28 @@
 1. `HWComposer::onHotplug`（136）是 HAL 回调入口，按 `connected` 分流到 `onHotplugConnect`（902）或 `onHotplugDisconnect`（960）。
 2. 连接时读 display identification 数据、建 `HWCDisplay`、分配 `PhysicalDisplayId`；断开时销毁对应状态。
 3. `SurfaceFlinger.cpp:3382-3383` 先把 hotplug 通知 Scheduler 的两个 EventThread（App/SF），再走显示设备创建/销毁；顺序错了会出现「VSync 已经来、Display 还没建」的竞态。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant HAL as Composer HAL
+    participant HWC as HWComposer
+    participant SF as SurfaceFlinger
+    participant SCH as Scheduler
+    participant DD as DisplayDevice
+    HAL->>HWC: onHotplug 回调入口 行136
+    HWC->>HWC: shouldIgnoreHotplugConnect 行885 过滤
+    alt connected 为真
+        HWC->>HWC: onHotplugConnect 行902 读 identification 建 HWCDisplay 分配 PhysicalDisplayId
+    else connected 为假
+        HWC->>HWC: onHotplugDisconnect 行960 销毁对应状态
+    end
+    HWC->>SF: 上报热插拔事件
+    SF->>SCH: 先通知 Scheduler 两个 EventThread App 与 SF 行3382-3383
+    SF->>DD: 走显示设备创建或销毁
+    Note over SF,SCH: 顺序错了会出现 VSync 已来 Display 未建竞态
+```
+**看图要点**：热插拔回调先分流连接或断开，SF 收到后必须先通知 Scheduler 两个 EventThread，再创建或销毁 DisplayDevice。
 
 **自测问题**：为什么 `shouldIgnoreHotplugConnect`（`HWComposer.cpp:885`）会忽略「没有 identification 数据」的显示器？（提示：无法稳定分配 display id，热插拔会抖动。）
 
@@ -79,6 +187,26 @@
 2. 它是「SF 的显示抽象」，向上给 CompositionEngine 提供 `Display`，向下通过 `HWC2::Display` 调 composer。
 3. `HWComposer::HWCDisplay` 是 HWC 侧的状态容器；`DisplayDevice` 是 SF 侧对象，两者通过 `HWC2::Display` 关联，不要混为一谈。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant DD as DisplayDevice
+    participant C2D as Hwc2 Display
+    participant CE as CompositionEngine
+    participant HWC as HWComposer
+    SF->>DD: 构造 DisplayDevice DisplayDevice.cpp 行61
+    DD->>DD: 持有 DisplaySurface
+    DD->>C2D: 持有 HWC2 Display
+    DD->>DD: 保存宽高 DPI 刷新率 方向 与 DisplayDeviceState
+    DD->>CE: 作为 Display 提供给 CompositionEngine
+    DD->>C2D: 通过 HWC2 Display 调 composer
+    C2D->>HWC: 关联 HWComposer 的 HWCDisplay 状态容器
+    Note over DD,HWC: 两者通过 HWC2 Display 关联 不要混为一谈
+    SF->>SF: onHotplugReceived 后走 processDisplayHotplugEventsLocked 创建 DisplayDevice
+```
+**看图要点**：`DisplayDevice` 是 SF 侧显示抽象，`HWComposer::HWCDisplay` 是 HWC 侧状态容器，两者通过 `HWC2::Display` 关联。
+
 **自测问题**：热插拔后 `DisplayDevice` 是谁创建的？在 `SurfaceFlinger::onHotplugReceived` 之后的哪条路径里？（提示：看 `processDisplayHotplugEventsLocked`。）
 
 ---
@@ -93,6 +221,31 @@
 1. `initScheduler(display)` 需要 display 的刷新率/VSync 配置来建 EventThread；display 没建好就初始化会拿到空配置。
 2. `MessageQueue::handleMessage`（51）先 `compositor.commit`（56）应用事务，再 `compositor.composite`（60）做合成；HWC 的 validate/present 发生在 composite 阶段。
 3. 初始化顺序：`createHWComposer` → hotplug → `DisplayDevice` → `initScheduler` → 进入消息循环。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant HWC as HWComposer
+    participant DD as DisplayDevice
+    participant SCH as Scheduler
+    participant ET as EventThread
+    participant MQ as MessageQueue
+    participant CE as CompositionEngine
+    SF->>HWC: createHWComposer
+    HWC-->>SF: hotplug 与显示状态就绪
+    SF->>DD: 创建 DisplayDevice
+    SF->>SCH: initScheduler display 行3619 行4067
+    SCH->>SCH: 读 display 刷新率与 VSync 配置 VsyncConfiguration
+    SCH->>ET: 创建 App 与 SF EventThread
+    Note over SF,SCH: initScheduler 必须晚于 display 建好 否则拿到空配置
+    MQ->>SF: handleMessage 行51
+    MQ->>SF: compositor.commit 行56 应用事务
+    MQ->>SF: compositor.composite 行60 合成
+    SF->>CE: 准备合成输出
+    CE->>HWC: composite 阶段内发生 validate 与 present
+```
+**看图要点**：初始化顺序是 `createHWComposer → hotplug → DisplayDevice → initScheduler → 消息循环`；每轮消息先 commit 应用事务再 composite 合成。
 
 **自测问题**：如果 `initScheduler` 早于 hotplug，VSync 相位会以谁为准？（提示：`VsyncConfiguration` 依赖当前刷新率。）
 

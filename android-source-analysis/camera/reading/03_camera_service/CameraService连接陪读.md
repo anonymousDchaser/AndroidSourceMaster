@@ -23,23 +23,45 @@
 | 驱逐判定 | `mActiveClientManager.wouldEvict` | 1467 |
 | 权限常量 | `sCameraPermission` 等 | 124-133 |
 
+**全景时序图**：
 ```mermaid
 sequenceDiagram
     participant Init as init进程
     participant CS as cameraserver
     participant SM as ServiceManager
     participant PM as CameraProviderManager
+    participant ACL as mActiveClientManager
     participant HAL as CameraProvider
+    participant App as App进程
     Init->>CS: 拉起 cameraserver
-    CS->>SM: 注册 media.camera
-    CS->>PM: enumerateProviders
-    PM->>HAL: getCameraIdList
-    HAL-->>PM: 设备名列表
+    CS->>CS: main 行25 启动 RPC 与 Binder 线程池
+    CS->>SM: CameraService 的 instantiate 注册 media.camera 行36
+    CS->>SM: 注册 HidlCameraService 1.0
+    CS->>PM: enumerateProviders 行202-260
+    PM->>HAL: initialize 行153 枚举 ICameraProvider 实例
+    PM->>HAL: getCameraIdList 与 setUpVendorTags
+    HAL-->>PM: 返回设备名列表
     PM->>HAL: getCameraDeviceInterface
-    Note over CS,HAL: 枚举完成后等待 App connect
+    HAL-->>PM: 返回设备代理并缓存 DeviceInfo3
+    CS->>CS: 经 ICameraServiceListener 通知相机可用性
+    App->>CS: connect 行1589-1616
+    CS->>CS: connectHelper 行1756-1993 校验权限与相机 ID
+    CS->>ACL: addAndEvict 行1358
+    alt 策略允许驱逐
+        ACL-->>CS: wouldEvict 行1467 预判通过
+        CS->>CS: 通知旧客户端断开并等待释放 行1502-1522
+    else 不可驱逐
+        ACL-->>CS: 返回冲突
+        CS-->>App: 返回 ERROR_CAMERA_IN_USE
+    end
+    CS->>PM: 获取 DeviceInfo3
+    CS->>HAL: connectDevice 行1675 调 ICameraDevice.open
+    HAL-->>CS: 返回 ICameraDeviceSession
+    CS->>CS: 创建 Camera3Device 并登记客户端
+    Note over App,CS: App connect 时不再重新发现 provider
 ```
 
-**看图要点**：`cameraserver` 启动时就把 provider 枚举完；App `connect` 时不再重新发现设备，只做权限与占用检查。
+**看图要点**：`cameraserver` 启动时先注册服务、在 `enumerateProviders` 里把 provider 与设备信息枚举完并通知可用性；App `connect` 时不再重新发现设备，只做权限、状态与占用检查，冲突时由 `mActiveClientManager` 预判驱逐、通知旧客户端等待释放，仲裁通过后经 `connectDevice` 打开 HAL 并创建 `Camera3Device`。
 
 ---
 
@@ -56,6 +78,29 @@ sequenceDiagram
 3. `cameraserver.rc` 把进程用户设为 `cameraserver`，组包含 `camera`、`audio`、`input`、`drmrpc`；`ioprio rt 4` 与 `CameraServiceCapacity` 是实时性保障。
 4. `main` 最后调用 `joinThreadPool()`，进程常驻；崩溃后由 init 重新拉起。
 5. 服务端还会注册 `android.frameworks.cameraservice.service@1.0`（`HidlCameraService`），供 hidl 客户端查询相机服务状态。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Init as init进程
+    participant CS as cameraserver
+    participant SM as ServiceManager
+    participant HB as HIDL客户端
+    Init->>CS: 按 cameraserver.rc 拉起进程
+    CS->>CS: main 行25 configureRpcThreadpool 5 预留给 HIDL
+    CS->>SM: CameraService 的 instantiate 行36 注册 media.camera
+    CS->>SM: 注册 HidlCameraService 1.0
+    CS->>CS: ProcessState startThreadPool 行38
+    CS->>CS: joinThreadPool 行39 主线程常驻
+    HB->>SM: 查询相机服务状态
+    SM-->>HB: 指向 cameraserver
+    alt 进程崩溃
+        Init->>CS: 重新拉起 cameraserver
+    end
+    Note over Init,CS: cameraserver.rc 配置 user cameraserver 与 ioprio rt 4
+```
+
+**看图要点**：`main` 先 `configureRpcThreadpool` 预留给 HIDL 线程、再 `instantiate` 注册 `media.camera` 与 `HidlCameraService`，最后 `startThreadPool` 与 `joinThreadPool` 让进程常驻，崩溃由 init 拉起。
 
 **自测问题**：
 - 为什么相机服务要独立进程，而不是放在 `system_server`？
@@ -76,6 +121,31 @@ sequenceDiagram
 3. 对每个 provider，`ProviderInfo` 调 `getCameraIdList` 拿设备列表，再 `getCameraDeviceInterface` 拿设备代理；设备信息缓存进 `DeviceInfo3`。
 4. `setUpVendorTags` 必须在第一次 `get_camera_info` 前完成，因为 HAL 可能在 `get_camera_info` 里注册厂商 tag。
 5. 枚举完成后，`CameraService` 通过 `ICameraServiceListener` 把「相机可用/不可用」通知给已注册的客户端。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as CameraService
+    participant PM as CameraProviderManager
+    participant PI as ProviderInfo
+    participant HAL as CameraProvider
+    participant SM as ServiceManager
+    CS->>CS: enumerateProviders 行204 加 mServiceLock
+    CS->>PM: 行208 创建 CameraProviderManager
+    CS->>PM: 行211 调 initialize 行153
+    PM->>SM: 枚举 ICameraProvider 实例
+    SM-->>PM: 返回 provider 实例列表
+    PM->>PI: 为每个 provider 建 ProviderInfo
+    PI->>HAL: getCameraIdList
+    HAL-->>PI: 返回设备列表
+    PI->>HAL: getCameraDeviceInterface
+    HAL-->>PI: 返回设备代理 缓存 DeviceInfo3
+    PM->>HAL: setUpVendorTags 先于第一次 get_camera_info
+    CS->>CS: 经 ICameraServiceListener 通知可用性
+    Note over CS,HAL: 本基线 manifest 声明 HIDL 2.6 internal/1
+```
+
+**看图要点**：`enumerateProviders` 持锁创建 `CameraProviderManager` 并调 `initialize`，后者枚举 provider 实例、取设备列表与代理并缓存 `DeviceInfo3`，`setUpVendorTags` 必须在首次 `get_camera_info` 前完成。
 
 **自测问题**：
 - 新增一个 provider（例如 AVB 摄像头）需要让 `CameraProviderManager` 发现什么？
@@ -98,6 +168,34 @@ sequenceDiagram
 5. 驱逐不是立刻杀进程，而是通过 `ICameraServiceListener`/`ICameraDeviceCallbacks` 通知旧客户端断开，并等待其释放；超时后服务端强制清理。
 6. 仲裁通过后，`connectDevice`（行 1675）向 `CameraProviderManager` 取 `DeviceInfo3`，调用 HAL `open`，创建 `Camera3Device`。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant CS as CameraService
+    participant ACL as mActiveClientManager
+    participant PM as CameraProviderManager
+    participant HAL as CameraHAL
+    App->>CS: connect 行1589-1616
+    CS->>CS: connectHelper 行1756 校验相机 ID 与 sCameraPermission 行124-133
+    CS->>CS: 构造 ClientDescriptor
+    CS->>ACL: addAndEvict 行1358 尝试登记新客户端
+    alt wouldEvict 行1467 判定可驱逐
+        CS->>CS: 行1502-1522 打印 evicting conflicting client
+        CS->>CS: 经回调通知旧客户端断开并等待释放
+        Note over CS,ACL: 超时后服务端强制清理
+    else 不可驱逐
+        CS-->>App: 返回 ERROR_CAMERA_IN_USE
+    end
+    CS->>PM: 获取 DeviceInfo3
+    PM-->>CS: 返回 DeviceInfo3
+    CS->>HAL: connectDevice 行1675 调 ICameraDevice.open
+    HAL-->>CS: 返回 ICameraDeviceSession
+    CS->>CS: 创建 Camera3Device
+```
+
+**看图要点**：`connect` 分流进 `connectHelper` 做 ID 与权限校验，`addAndEvict` 与 `wouldEvict` 决定是打印 `evicting conflicting client` 并通知等待旧客户端，还是直接返回 `ERROR_CAMERA_IN_USE`；通过后 `connectDevice` 取 `DeviceInfo3` 并打开 HAL。
+
 **自测问题**：
 - 系统相机与普通 App 同时打开同一颗相机，谁会被驱逐？依据是什么？
 - 为什么驱逐要「先通知再等待」，而不是直接断开 Binder？
@@ -117,6 +215,30 @@ sequenceDiagram
 3. `sManageCameraPermission`（`android.permission.MANAGE_CAMERA`）用于管理相机状态、注入、手电筒等。
 4. `dumpsys media.camera` 的 `Active Camera Clients` 段列出 PID、package、camera ID、状态；`Camera module API version` 段能看出当前 provider 是 2.6。
 5. 复现权限问题：撤掉 `CAMERA` 权限后打开相机，服务端返回 `PERMISSION_DENIED`，App 收到 `SecurityException`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SHELL as adb shell
+    participant DUMP as dumpsys media.camera
+    participant CS as CameraService
+    participant PGM as PackageManager
+    participant App as 测试App
+    SHELL->>DUMP: 查询 Active Camera Clients 与 Camera module API version
+    DUMP->>CS: 读取客户端登记与 provider 版本
+    CS-->>DUMP: 返回 PID package camera ID 与状态
+    App->>CS: 持 CAMERA 权限发起 openCamera
+    CS->>PGM: hasPermissionsForSystemCamera 行641-643 检查权限
+    PGM-->>CS: 返回授权结果
+    alt 有权限
+        CS-->>App: 进入 connectHelper 继续打开
+    else 没有 CAMERA 权限
+        CS-->>App: 返回 PERMISSION_DENIED 转为 SecurityException
+    end
+    Note over CS,PGM: SYSTEM_CAMERA 与 MANAGE_CAMERA 对应特权场景
+```
+
+**看图要点**：`dumpsys media.camera` 的 Active Camera Clients 证明谁持有相机，权限检查落在服务端 `hasPermissionsForSystemCamera` 行 641-643，撤掉 `CAMERA` 权限后返回 `PERMISSION_DENIED` 并转为 `SecurityException`。
 
 **自测问题**：
 - 为什么 `cameraserver` 要以独立用户运行，而不是 root？

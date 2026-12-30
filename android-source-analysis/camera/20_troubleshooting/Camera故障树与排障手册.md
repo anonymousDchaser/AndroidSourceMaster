@@ -623,6 +623,104 @@ adb shell top -H -p $(pidof cameraserver)
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把故障树从「背日志关键字」变成「按层定位的反射」：先用 ZPD 找到自己最常错判的那一层，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛追问与反例、第 3 轮压缩成三句话并迁移到别的子系统排障。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 会用 `adb`/`logcat`/`dumpsys` 基本命令、知道 Camera 有 App 和服务两层 | 不看本文能说出「黑屏不是单一原因」 | 答不出先补 1.4 分层排障总图 |
+| 最近发展区（借力可学会） | 五层五段决策图、11 个症状的「层 → 命令 → 日志关键字 → 根因 → 处理」、buffer 信用链、最小复现 | 借助 2.1-2.11 的 `CameraService.cpp:1589`、`Camera3Device.cpp:755/3403` 与 2.12 速查表，能按症状说出先查哪层 | 先看 1.4/2.12 → 合上文档口述 → 只卡壳处回看对应症状 |
+| 超出当前区（暂不要求） | HAL/ISP 内部寄存器与算法、厂商私有日志 tag、不同芯片平台的字段差异 | 知道它们以现场 `dumpsys`/`logcat` 为准即可 | 读第 6 章边界说明；按项目实际复核 |
+
+**先行组织者（读前 30 秒）**：排障像查快递丢件——先确认下单有没有成功（`open`）、面单能不能打（`configureStreams`）、仓库有没有发货（`processCaptureRequest`）、包裹有没有送到（`processCaptureResult`）、收件人有没有签收并把面单还回（buffer 归还）。每一棒断了都有固定证据，不要一上来就砸仓库（换 HAL）。
+
+**本专题 3 个代码锚点（记住这 3 处，故障树主线就散不了）**：
+1. `CameraService.cpp:1589` 的 `connect` 与 `Camera3Device.cpp:755/3403`：分别对应「连不上」和「流/请求卡住」两段。
+2. `handleEvictionsLocked` 与 `ERROR_CAMERA_IN_USE` / `ERROR_MAX_CAMERAS_IN_USE`：占用类错误是框架仲裁，不是 HAL 错。
+3. 症状八的 `wait for output buffer return timed out after ...ms (max_buffers ...)` 与 `isOutstandingBuffer`：buffer 信用链的断点。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 HAL、fence、BufferQueue 这些词，把「相机黑屏/打不开怎么查」讲明白。
+
+**我的 30 秒人话版**：
+> 相机黑屏或打不开，往往不是相机坏了，而是五段接力里有一棒没交好：App 申请的能不能被放行、系统服务能不能打开设备、能不能按你要的尺寸和格式配好画面、拍摄命令有没有真的被硬件执行并把画面送回来、最后画面有没有交到屏幕或你手里。每一段都有对应的日志和命令；先确定断在哪一段，再决定找谁。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 黑屏第一眼该看什么 | 2.1 节先判断 `onOpened`/`onConfigured`/Surface；日志 `configureStreams` + `UNSUPPORTED_CONFIGURATION`、`Surface has been abandoned` | 黑屏先分「没连上 / 没配上流 / 画面流没送到」三段（2.1 节） |
+| 「buffer 超时」是谁的错 | 症状八：`wait for output buffer return timed out after ...ms (max_buffers ...)`、`isOutstandingBuffer`；处理是确认 `Image.close()` 与 Surface 生命周期 | buffer 是「借出 → 归还」信用链，先看谁没还，再谈加 buffer（2.8 节） |
+| 「被占用」和「HAL 崩了」怎么分 | 占用是 `ERROR_CAMERA_IN_USE` / `ERROR_MAX_CAMERAS_IN_USE`（框架仲裁）；HAL 错是 `ERROR_CAMERA_DEVICE` / `serviceDied` / tombstone（2.3、2.7 节） | 错误码先分框架仲裁与 HAL 错误，前者看 `dumpsys media.camera` 客户端列表 |
+
+**本轮过关标准**：合上文档，能用「五段接力」讲清黑屏、打不开、掉帧三类问题的排查入口，并说出「为什么系统相机交叉验证能快速分锅」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：预览黑屏，为什么不能直接换 HAL？
+   - **答**：App/Camera2 → cameraserver → Camera3Device → HAL → 驱动/ISP 五层任一层都会表现成黑屏；先用 `onOpened`/`onConfigured`/`Surface` 和系统相机交叉验证，再决定往哪层查。
+   - **源码证据**：`CameraService.cpp:1589` 与 `Camera3Device.cpp:755/3403` 分别对应连接段与流/请求段的 dump；2.1 节关键字 `BufferQueue has been abandoned`、`Can't transition to active`。
+2. **追问**：`getBuffer` 超时，为什么不是先加 buffer？
+   - **答**：超时说明 buffer 池耗尽，常见根因是消费者没及时 `release` 或 Surface 生命周期错；盲目加 buffer 只增加延迟与内存，背压仍在。
+   - **源码证据**：2.8 节关键字 `wait for output buffer return timed out after ...ms (max_buffers ...)`、`isOutstandingBuffer` / `removeOutstandingBuffer`，配合 `Camera3Device.cpp:755/3403` 的 outstanding 数；Q4。
+3. **追问**：`ERROR_CAMERA_IN_USE` 和 `ERROR_CAMERA_DEVICE` 怎么区分？
+   - **答**：前者是同一颗相机被占用或同时打开数量超限，来自 CameraService 的仲裁（`handleEvictionsLocked`）；后者是 HAL 返回错误或 HAL 进程崩溃，后者还要看 tombstone、`serviceDied`、`lshal`。
+   - **源码证据**：2.3 节日志关键字 `rejected (existing client(s) with higher priority)`、2.7 节 `serviceDied` / `HAL died` / `Camera3Device: Device error`（Q2、Q6）。
+4. **追问**：首帧慢怎么量化，不用「感觉」？
+   - **答**：首帧时间 = `onOpened` 时间戳到首个 `onCaptureCompleted`/首帧上屏时间；再看 `CameraService::connect` 到 `onOpened`、`configureStreams` 前后时间戳与首帧 `processCaptureResult` 的 `frame_number`。
+   - **源码证据**：2.4 节「量化口径」与日志关键字 `configureStreams` 前后时间戳、`processCaptureResult` 的 `frame_number`；Q5。
+5. **追问**：CTS/VTS/ITS 失败，为什么先怀疑能力声明而不是测试？
+   - **答**：CTS 会按 `CameraCharacteristics` 的能力位与流组合逐项验证，虚报能力会跑不支持的组合；先让声明与 HAL 实现一致，再谈性能与画质。
+   - **源码证据**：2.11 节 `REQUEST_AVAILABLE_CAPABILITIES`、`SCALER_AVAILABLE_STREAM_COMBINATIONS` 与 `cts/tests/camera`、`test/vts-testcase/hal/camera`（Q9）。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「黑屏就是 HAL 没出图」→ 错。也可能是 Surface 生命周期、流组合或权限（8.4 节、2.1 节）。
+- **反例 2**：「buffer 越多越流畅」→ 错。buffer 多会增加延迟与内存，背压仍在（8.4 节）。
+- **反例 3**：「`ERROR_CAMERA_IN_USE` 是 HAL 错」→ 错。它是框架仲裁，HAL 可能根本没被调用（8.1 节、Q2）。
+- **反例 4**：「CTS 失败就改测试」→ 错。先查能力声明与实现是否一致（8.1 节、2.11 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 黑屏排查只会说「换 HAL / 重启」，说不出 `onOpened`/`onConfigured`/`abandoned` 的先后 → 回看 2.1、1.4。
+2. 把 buffer 超时归因于 HAL 慢，说不出 `max_buffers`、`Image.close()` 与信用链 → 回看 2.8、Q4。
+3. 说不出 `ERROR_CAMERA_IN_USE` 与 `ERROR_CAMERA_DEVICE` 的区分，或说不出 HAL crash 的证据命令 → 回看 2.3、2.7、2.12。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清排障方法论，并能把同一套「固定证据 → 判断层 → 最小复现 → 修复验证」迁移到录音、定位等其它媒体链路。
+
+**三句话压缩版**：
+1. **是什么**：Camera 故障是五层跨进程链路上的契约错位，排障按「固定证据 → 判断层 → 最小复现 → 修复验证」四步走，而不是凭感觉换 HAL。
+2. **怎么走**：先看 `open` 是否成功（`CameraService.cpp:1589`）→ `configureStreams` 是否成功（`Camera3Device.cpp:755/3403`）→ `processCaptureRequest`/`processCaptureResult` 是否有回包 → buffer 是否到消费者并通过 `getBuffer`/`returnBuffer` 归还；每一步对应 `dumpsys media.camera`、`logcat -b all` 的关键字。
+3. **为什么/边界**：症状与根因经常错位（`ERROR_CAMERA_DEVICE` 可能是 HAL 崩溃、绿屏可能是 stride/UV 序）；HAL/ISP 内部与平台私有字段属边界之外，以现场 `dumpsys`/`logcat` 为准。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条五段横线：`App Camera2/NDK` → `CameraService` → `Camera3Device` → `HAL` → `buffer/驱动`。每个节点下标第一证据（`dumpsys package`/`appops`、`dumpsys media.camera`、`Camera3Device` 日志、`lshal`/HAL 日志、`dumpsys SurfaceFlinger --latency`）。再从下往上画一条反查箭头，标「先看 buffer 有没有回，再看 HAL 有没有回结果，再看 Camera3Device 有没有发请求，再看连接，最后看权限」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把这里的排障方法迁移到「录音无声 / 录音断音」，五段怎么切？
+- 参考思路：套用「App → 系统服务 → 中间引擎 → HAL → 驱动/消费者」，先固定 `logcat`/`dumpsys` 证据，再按「权限/连接 → 音频流配置 → 请求/回调 → buffer/时间戳」分层；与 Camera 一样，先做最小复现（换系统录音 App 交叉验证），再改一层验一层。
+- **参考思路的正确性提示**：本文只实测 Camera 栈；音频侧的命令与 tag 本文未核，迁移时按同一分层方法去查对应文档与源码。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五层五段排障决策图，并给每段配一个命令。
+2. 给定一次 `getBuffer` 超时，按 2.8 节的根因表列出「先查谁、再看什么日志」的顺序。
+3. 给定「录像音画不同步」，说出用 `ffprobe -show_streams -show_packets out.mp4` 看什么、按 2.10 节四点根因如何排查。
+
+**回到原文补课路径**：
+- 分层方法：回看 1.4、1.5、第 3 章决策图。
+- 各症状：回看 2.1-2.11、2.12 速查表。
+- 日志与命令：回看 8.2、Q1、Q10；调试手册见 `23_debugging`。
+- 版本差异：回看 8.3、`22_version_diff`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

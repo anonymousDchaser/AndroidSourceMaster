@@ -556,4 +556,106 @@ adb shell am compat disable BLOCK_UNTRUSTED_TOUCHES <pkg>
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把版本表再念一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 13 输入主线 `InputReader` → `InputClassifier` → `InputDispatcher`；知道类名/路径随版本会变；会用 `dumpsys input` / `logcat` | 不看本文能说出「升级后照着 13 的函数名找不到代码，先查版本 tag」 | 答不出先补 `ims/01_launch` 与 `ims/04_input_dispatcher` |
+| 最近发展区（借力可学会） | 14 的 `InputClassifier` → `InputProcessor` 与 HAL 迁 AIDL、`TouchState` 独立与 `std::chrono`；15 的多层 listener 链（`UnwantedInteractionBlocker` / `InputFilter` / `PointerChoreographer` / `InputDeviceMetricsCollector`）；16 的 pointer transfer、桌面窗口化、untrusted touch occlusion、16 KB 页；证据分级 A/B/C/D | 借助 2.1-2.8 的路径与 tag，能按「组件替换 / 阶段增加 / 接口迁移 / 安全策略」四类对照任意版本变化 | 先看 2.1/2.2/2.3 → 合上文档口述 14/15/16 各一条主线 → 只卡壳处回看对应节 |
+| 超出当前区（暂不要求） | 各 OEM 的回移/裁剪差异、厂商 `InputProcessor` HAL 内部算法、内核与链接器 16 KB 细节、新版本具体行号 | 知道它们属于 OEM/HAL/内核边界，且本文不编造新版行号 | 读第 1.5 节证据分级与第 6 章边界说明 |
+
+**先行组织者（读前 30 秒）**：先定「坐标系」——版本 tag 是横轴，`InputManager.cpp` 里管线装配顺序是纵轴（总开关）；再把变化归成四类：组件改名/替换、阶段增加、HAL 接口迁移、安全策略更新。看到任何新版文章，先问「哪个 tag、哪个文件、A 级还是 C 级证据」。
+
+**本专题 3 个锚点（记住这 3 处，版本地图就散不了）**：
+1. `android-14.0.0_r1` 的 `frameworks/native/services/inputflinger/InputManager.cpp`：管线装配顺序的总开关。
+2. `InputProcessor.cpp` 与 `IInputProcessor.aidl`（android-14.0.0_r1 起）对照 13 的 `InputClassifier.cpp`：组件替换与 HAL 迁移的样板。
+3. 日志关键字 `Untrusted touch due to occlusion` 与 `DEFAULT_MAXIMUM_OBSCURING_OPACITY_FOR_TOUCH = 0.8f`：安全策略是否命中。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借路径与 tag 起步）**：不用 AIDL、HIDL、listener 这些词，把「安卓输入系统为什么每个大版本都会换零件」讲明白。
+
+**我的 30 秒人话版**：
+> 安卓 13 的输入流程像一条三段传送带：读设备、给触摸分类、分发给窗口。到了 14，分类这一段改名叫「处理」，和硬件打交道的对接方式也统一换了；触摸状态从大管家手里拆出来单独管。到了 15，传送带中间加了好几道工位：先拦掉误触，再过滤，再管鼠标指针外观，再统计设备指标，最后才分发。到了 16，又修了多窗口指针跑错窗口的问题，并加强了防遮挡劫持触摸和内存页大小的兼容。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 14 为什么找不到 `InputClassifier` | 13 基线是 `frameworks/native/services/inputflinger/InputClassifier.cpp`；14 起改为 `InputProcessor.cpp` 与 `IInputProcessor.aidl`（`android-14.0.0_r1` 起），见 2.1 与 8.3 索引 | 改名不只是换名字，职责扩展到 reset/resetDevice 等 |
+| 14 的 `TouchState` 是什么 | 2.2：`TouchState` 从 `InputDispatcher` 内部状态拆成独立类，`findTouchedWindowTargetsLocked()` 迁到 `TouchState::findTouchedWindowTargets()`，路径 `frameworks/native/services/inputflinger/dispatcher/TouchState.cpp`（社区源码分析，需在 `android-14.0.0_r1` 复核） | 定制触摸目标策略要改 `TouchState`，不要只改 Dispatcher |
+| 15 的管线到底多了哪几层 | 2.3 典型顺序：`InputReader` → `UnwantedInteractionBlocker` → `InputFilter` → `PointerChoreographer` → `InputProcessor` → `InputDeviceMetricsCollector` → `InputDispatcher`，以 `InputManager.cpp` 构造代码为准 | 每层单一职责且包成 `TracedInputListener`，代价是链路更长、调试要逐层看 |
+| 触摸被吞是框架 bug 吗 | 2.5：logcat 搜 `Untrusted touch due to occlusion`；看 overlay 的 `mAttrs.alpha`、`TYPE_APPLICATION_OVERLAY`、UID；临时用 `adb shell am compat disable BLOCK_UNTRUSTED_TOUCHES` 验证，正解是降透明度或改窗口类型 | 这是遮挡安全策略，不是 IMS 分发坏了 |
+
+**本轮过关标准**：合上文档，能说出 14 改名与迁 HAL、15 的多层链、16 的 pointer transfer/遮挡安全/16 KB 页各一条，并知道所有新版结论要按 tag 回源码复核。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照原文）**：
+1. **追问**：为什么 14 要把 `InputClassifier` 改名 `InputProcessor` 并把 HAL 迁到 AIDL？
+   - **答**：职责从「触摸分类」扩展到支持 `reset`、`resetDevice`、按设备处理；HAL 迁 AIDL 后接口更通用，vendor 不再绑定 HIDL 版本；排障脚本要兼容 tag 从 `InputClassifier` 变 `InputProcessor`。
+   - **源码证据**：2.1 与 8.3 索引表（`InputProcessor.cpp`、`IInputProcessor.aidl`，`android-14.0.0_r1` 起）；2.2 路径表。
+2. **追问**：Android 15 的 listener 链顺序能背下来就够了吗？`InputFilter` 和 `InputProcessor` 谁在前？
+   - **答**：不能只背，2.3 明确「AOSP 头文件注释与构造函数实际顺序在不同版本可能略有差异，以 `InputManager.cpp` 的构造代码为准」；典型顺序中 `InputFilter` 在 `InputProcessor` 前，但必须复核对应 tag。
+   - **源码证据**：2.3 的 listener 链文本与「以 `InputManager.cpp` 构造代码为准」的注；第 5 章第 1 步。
+3. **追问**：untrusted touch 是 IMS 的 bug 吗？长期关 compat 开关行不行？
+   - **答**：不是 bug，是 12 起默认阻止「被其他 UID overlay 遮挡、透明度 ≥ 0.8」的窗口接收触摸；`BLOCK_UNTRUSTED_TOUCHES` 与 `adb shell am compat disable BLOCK_UNTRUSTED_TOUCHES` 只用于临时验证，正解是降低 overlay 透明度、去掉 `FLAG_DIM_BEHIND`、改用 `TYPE_ACCESSIBILITY_OVERLAY` 或让系统窗口 trusted。
+   - **源码证据**：2.5 的常量列表与排障步骤；Q9。Android 16 的 `CVE-2026-59054` 涉及 `updateWindowHandlesForDisplayLocked` 的 occlusion 检查。
+4. **追问**：Android 16 的 pointer transfer 修了什么？为什么有的 16 设备没生效？
+   - **答**：2.6 变化 1：旧行为是已有触摸序列时新 pointer-down 可能被路由到错误窗口，16 修复后新 pointer 落到当前正确窗口；修复在 16 周期较晚，部分 OEM 可能未合入，且属社区分析需复核。
+   - **源码证据**：2.6、Q8（`b/397979572`，`InputDispatcher.h` 的 `PointerCaptureRequest`、`setPointerCaptureLocked` 等路径）。
+5. **追问**：为什么本文不给新版本行号？
+   - **答**：1.5 证据分级：本机只有 Android 13 源码树，A 级只给源码路径 + tag + 类名，不给新版本行号；B 级官方文档、C 级社区分析需复核，D 级推测不写。
+   - **源码证据**：1.5 证据分级表；第 6 章「不给新版本行号；行号只对 13 基线负责」。
+6. **追问**：16 KB 页大小和输入系统有什么关系？
+   - **答**：2.7：`libinputflinger`、`libinput`、`libutils` 等 native ELF 段对齐要满足 `p_align >= 0x4000`；构建开关 `PRODUCT_MAX_PAGE_SIZE_SUPPORTED := 16384`；验证用 `get_build_var TARGET_MAX_PAGE_SIZE_SUPPORTED`、`/proc/maps`、`showmap`、`strace`，否则可能 mmap 失败或启动崩溃。
+   - **源码证据**：2.7；Q10。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`InputClassifier` 是永久类名」→ 14 起已改名 `InputProcessor`，文件与 HAL 接口都换了。
+- **反例 2**：「15 的链路还是 Reader → Dispatcher」→ 中间多了 `UnwantedInteractionBlocker`、`InputFilter`、`PointerChoreographer`、`InputProcessor`、`InputDeviceMetricsCollector`。
+- **反例 3**：「14+ 还能在 `InputDispatcher` 里找到 `findTouchedWindowTargetsLocked`」→ 已迁到 `TouchState::findTouchedWindowTargets()`。
+- **反例 4**：「社区分析等于 AOSP 事实」→ 证据分级 A/B/C/D，社区分析需回对应 tag 源码复核；`TouchState`、pointer transfer 等都标注了需复核。
+- **反例 5**：「所有 OEM 的 14/15/16 都跟 AOSP 一致」→ 第 6 章明确不声称，OEM 可能回移/裁剪，排障以设备实际 `dumpsys` 为准。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 `InputClassifier` / `InputProcessor` 与 HIDL / AIDL 的对应关系说反 → 回看 2.1 与 Q1、Q2。
+2. 说不出 15 各层职责，只会背顺序 → 回看 2.3 表格与 Q3-Q5。
+3. 听到 `Untrusted touch` 先去查 IMS 分发代码 → 回看 2.5 与 Q9，先看 overlay 属性与 compat 开关。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 13→16 输入系统版本演进，并能把「先定 tag → 看装配顺序 → 四类变化对照 → 设备实测复核」迁移到任何厂商升级适配。
+
+**三句话压缩版**：
+1. **是什么**：这是一张输入系统版本坐标系——13 基线是 `InputClassifier` + `InputDispatcher` + `AnrTracker` + `TouchState` 的形态，14/15/16 在组件名、管线层数、HAL 接口和安全策略上持续演进。
+2. **怎么走**：先确认版本 tag → 看 `frameworks/native/services/inputflinger/InputManager.cpp` 的装配顺序 → 对照 `InputProcessor.cpp` / `TouchState.cpp` / `UnwantedInteractionBlocker.cpp` / `PointerChoreographer.cpp` 是否存在与职责 → 用 `dumpsys input`、`getevent -pl`、logcat 与 13 基线比差异。
+3. **为什么/边界**：演进动力是安全边界、设备形态、可扩展性、可观测性与 HAL 标准化；新版结论只给路径与 tag，不编造行号，OEM 差异以设备实测为准。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画四条时间轴：13 标 `InputClassifier.cpp`；14 标 `InputProcessor.cpp` + `IInputProcessor.aidl` + `TouchState.cpp`；15 在中间画一列方框 `UnwantedInteractionBlocker` → `InputFilter` → `PointerChoreographer` → `InputProcessor` → `InputDeviceMetricsCollector`；16 在右侧标「pointer transfer / 桌面窗口化 / occlusion / 16KB（`p_align >= 0x4000`）」；底部写「14/15/16 tag → cs.android.com 复核」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把 Android 13 上改 `InputClassifier.cpp` 的厂商补丁迁到 Android 14，需要做哪些对照？
+- 参考思路：同——「分类阶段」这一层的概念仍在；不同——实现文件变为 `InputProcessor.cpp`，HAL 从 HIDL 迁到 `IInputProcessor.aidl`，需按新接口重写 vendor 实现；日志/dumpsys 的 tag 可能从 `InputClassifier` 变 `InputProcessor`；验证时先看 `android-14.0.0_r1` 的 `InputManager.cpp` 装配顺序。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出 13/14/15/16 在文本「分类阶段」「HAL」「管线」「触摸状态」「安全」「native 页」六个维度上的差异要点（对应 3.2 速查表）。
+2. 解释 `android-14.0.0_r1` 上为什么找不到 `InputClassifier.cpp`、`findTouchedWindowTargetsLocked` 去哪了，以及该查哪个文件确认。
+3. 给定现场「按钮点不动但 logcat 出现遮挡告警」，写出排查四步（logcat 关键字、`dumpsys window`、compat 临时验证、正解）。
+
+**回到原文补课路径**：
+- 版本主线与证据分级：回看 1.4、1.5、3.2。
+- 14/15 变化：回看 2.1-2.4 与 Q1-Q7。
+- 16 安全与特性：回看 2.5-2.7、Q8-Q10。
+- 多屏输入路由：回看 2.8 与 `wms/06_input_focus`。
+
+---
+
 > 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [IMS 调试手册](../14_debugging/IMS调试手册.md)。

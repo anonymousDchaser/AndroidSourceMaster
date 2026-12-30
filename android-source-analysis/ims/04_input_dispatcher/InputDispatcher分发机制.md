@@ -703,6 +703,102 @@ adb shell getprop ro.hw_timeout_multiplier
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 队列/生产者-消费者基本概念、线程与 Looper/poll 的基本直觉、App 收到事件要回执 | 不看本文能说出「事件要发给窗口，发完要等 App 回话」 | 答不出先补 `ims/06_input_channel` 的收发模型 |
+| 最近发展区（借力可学会） | 三级队列（inbound/outbound/waitQueue）、`dispatchOnce` 顺序、五类 DropReason、触摸/按键两条查找路径、dispatch cycle 与 ANR 登记、ACK 与 `processAnrsLocked`、超时倍率算法 | 借助 2.2-2.6 的代码锚点，能复述「取事件 → 判定丢弃 → 找目标 → 发布 → 等 ACK/超时」 | 先看 2.2/2.3/2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `InputChannel` socket 内部（06 篇）、WMS 窗口栈与焦点归属（05 篇）、延迟统计（10 篇）、按键重复合成（09 篇） | 知道它们属于相邻专题边界即可 | 读第 6 章边界说明；按需跳转对应专题 |
+
+**先行组织者（读前 30 秒）**：把 InputDispatcher 想成「派件总台」——所有快递先堆在总仓（`mInboundQueue`），总台每次只拿一件（`mPendingEvent`），先判断能不能送（`PASS_TO_USER`/过期/切 App 等），再查收件人（触摸按坐标找窗口，按键按焦点窗口）；确定后放到该窗口的待发架（`outboundQueue`），真正发出去就挪到「已发出等签收」架（`waitQueue`）并开始计时（`mAnrTracker`），签收（FINISHED）就销账，超时就报 ANR。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. 三级队列入队行：`mInboundQueue` 行 1006-1008 → 取出 800-801 → `outboundQueue` 行 3170 → `waitQueue` 行 3434。
+2. `startDispatchCycleLocked` 行 3260-3276：`deliveryTime`（3273）与 `timeoutTime`（3275，`currentTime + timeout`），发布在行 3286 / 3332。
+3. `processAnrsLocked` 行 698-731：`firstTimeout`（715）→ `responsive = false`（726）→ `onAnrLocked`（729）；ACK 走行 3580 → 行 5803 erase。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 inbound、outbound、ACK、ANR 这些词，把「一次点击/按键怎么被送到对的窗口、卡住怎么办」讲明白。
+
+**我的 30 秒人话版**：
+> 有个派件总台（InputDispatcher），所有待送事件先排总仓，总台每次只拿一件：先看这件是不是被规则禁止派送、是不是太旧了、是不是该给「回桌面」这种急事先让路；再看收件人是谁——按键盘看「现在谁有焦点」，点屏幕看「手指落在哪个最上层窗口」。定好收件人，把件放进该窗口的待发架，真正发出去后就挪到「等签收」架并按下计时器；对方及时回「收到」就销掉，超时没回就报「它没响应」（ANR）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么总台先处理命令再派件 | 行 638-640 `haveCommandsLocked()` 为假才 `dispatchOnceInnerLocked`；行 644-645 跑过命令后 `nextWakeupTime = LONG_LONG_MIN` | 焦点/窗口变化要先跑完命令，再用最新状态派件（Q2） |
+| 「等签收会计时」从哪开始 | 行 3273-3275 记录 `deliveryTime` 并算 `timeoutTime`；行 3434 移入 `waitQueue`、行 3436 登记 `mAnrTracker` | 计时起点是真正发布时，不是入总仓时（2.5 节） |
+| 事件太旧和被 App 卡住是一回事吗 | 行 941-943 `isStaleEvent` 派发前判定；行 715 `firstTimeout` 派发后等 ACK | STALE 是派发前丢弃，ANR 是派发后等 ACK 超时（8.1 节） |
+| 触摸和按键怎么找收件人 | 行 1708 `findTouchedWindowTargetsLocked`；行 1713 `findFocusedWindowTargetsLocked` | 触摸按坐标命中，按键按焦点窗口（2.4 节） |
+| 超时 5 秒怎么算 | 行 86-88 × `IInputConstants.aidl` 行 26 × `properties.h` 行 100-102 | 5000 ms 乘 `ro.hw_timeout_multiplier`，默认倍率 1；车厂可放大（Q7） |
+
+**本轮过关标准**：合上文档，能用「总仓 → 判定 → 收件人 → 待发架 → 等签收 + 计时」讲清一次派件，并说出「为什么命令优先于派发」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么要有 inbound / outbound / wait 三级队列，不能一条队列走到底？
+   - **答**：三级分离让「找目标」「发布」「等 ACK」流水线化，ANR 只需扫 `waitQueue` 并查 `mAnrTracker`，不必扫全局队列。
+   - **源码证据**：行 1006-1008 入总仓、行 3170 入 outbound、行 3434 入 waitQueue、行 3436 登记 ANR（Q1）。
+2. **追问**：事件在什么情况下会被丢掉？分别对应哪些 DropReason？
+   - **答**：没有 `PASS_TO_USER` 是 `POLICY`；分发禁用是 `DISABLED`；HOME/ENDCALL 抢占超时是 `APP_SWITCH`；超过 stale timeout 是 `STALE`；存在 `mNextUnblockedEvent` 是 `BLOCKED`。
+   - **源码证据**：行 816-817 / 818-819 / 883 / 887 / 890；统一收尾在行 932 `dropInboundEventLocked`（Q3）。
+3. **追问**：「有聚焦 App 但没有聚焦窗口」为什么不是直接丢，而是等？
+   - **答**：App 启动中可能稍后添加窗口，所以首次发现时设 `mNoFocusedWindowTimeoutTime` 并返回 `PENDING`，窗口出现则重置计时，超时由 `processAnrsLocked` 触发无焦点窗口 ANR。
+   - **源码证据**：行 1944-1956 计时与 PENDING；行 1969 `resetNoFocusedWindowTimeoutLocked`；行 702-711 与 Q5。
+4. **追问**：`dispatchOnceInnerLocked` 里"取一个事件"之后，一次派发可能发给多个目标吗？
+   - **答**：会。`dispatchMotionLocked` 成功后加全局 monitor 目标，再调 `dispatchEventLocked` 对每个目标分别 prepare/start cycle。
+   - **源码证据**：行 1733 `addGlobalMonitoringTargetsLocked`、行 1741 `dispatchEventLocked`；Q6 追问。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「ANR 一定是 App 主线程卡死」→ 不一定。有无焦点窗口 ANR（行 5884）与连接无响应 ANR（行 5849）两类（8.1 节）。
+- **反例 2**：「`mPendingEvent` 是一个队列」→ 错。它是当前正在处理的单个事件字段（行 551），队列是 `mInboundQueue`（8.1 节）。
+- **反例 3**：「发布后事件就没了」→ 错。发布后从 outbound 删除（3430-3432）并移入 `waitQueue`（3434）、登记 ANR（3436），直到 ACK。
+- **反例 4**：「STALE 和 ANR 是一回事」→ 错。STALE 在派发前按事件时间判定（941-943），ANR 在派发后按 ACK 超时判定（715）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出三级队列及各级入队/出队行号，也讲不出 `mPendingEvent` 的含义 → 回看 2.2、2.3、1.4、Q1。
+2. 把 `dispatchOnce` 顺序讲成「先派发后命令」，或说不出五类 DropReason → 回看 2.2、2.3、Q2、Q3。
+3. 说不出 `timeoutTime` 的计算、倍率来源或两类 ANR 的区分 → 回看 2.5、2.6、Q7、Q8、Q10。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一「三级队列 + 超时登记 + ACK 销账」框架迁移到其他请求-响应系统（如 RPC 超时模型）。
+
+**三句话压缩版**：
+1. **是什么**：InputDispatcher 是输入调度中心，把规范化事件从全局 `mInboundQueue` 经目标查找、发布、等 ACK，最终交给窗口并负责 ANR 判定。
+2. **怎么走**：`dispatchOnce` 行 630-664（命令优先 638-640、ANR 检查 650）→ 取事件 800-801、丢弃判定 816-890 → 触摸 1708 / 按键 1713 找目标 → `dispatchEventLocked` 1741 → prepare 2933 / 3170 → start 3260 发布 3286/3332 → 移入 waitQueue 3434、登记 3436 → `Finished` 3580 → 行 5803 erase；超时走 715 → 726 → 729。
+3. **为什么/边界**：三级队列让各阶段解耦、命令优先保证状态最新、ANR 并入主循环免额外定时器；通道 socket 属 06 篇，窗口归属属 05 篇，ANR 上报 Java 经 JNI cpp 行 845。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画 `mInboundQueue`（1006-1008）→ 箭头到 `mPendingEvent`（800-801）→ 中间画菱形「丢弃判定」（标 POLICY 817、DISABLED 819、APP_SWITCH 883、STALE 887、BLOCKED 890）→ 分两路：触摸 `findTouchedWindowTargetsLocked 2036`、按键 `findFocusedWindowTargetsLocked 1915` → 汇到 `dispatchEventLocked 1741` → 每连接 `outboundQueue 3170` → `startDispatchCycleLocked 3260`（标 `timeoutTime 3275`、`publish 3286`）→ `waitQueue 3434` + `mAnrTracker 3436` → 两个出口：`Finished 3580` → `erase 5803`；超时 `715` → `726` → `onAnrLocked 729`。旁边补 `processAnrsLocked 698-731` 挂在 `dispatchOnce 650`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把 InputDispatcher 的「三段队列 + 超时登记 + ACK 销账」迁移到网络 RPC 超时模型，结构上如何对应？
+- 参考思路：同——请求入全局队列（inbound）、找不到目标/被策略拒绝则丢弃、发到连接待发队列后转入 wait 队列并登记超时、收到响应销账、超时报错；不同——RPC 的超时对象是网络往返，dispatcher 还对「无焦点窗口」这类目标侧过渡态单独计时（1949）。
+- **参考思路的正确性提示**：RPC 为本专题之外的结构类比，不引用其具体 API；dispatcher 侧只以本文行号为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 画出三级队列、五类 DropReason 及对应行号。
+2. 给定 `ro.hw_timeout_multiplier = 2`、`deliveryTime = 10000 ms`，演算 `timeoutTime`，并说明到期后走哪几行。
+3. 解释「有聚焦应用无焦点窗口」为何是 PENDING + 计时，以及窗口出现时的恢复入口。
+
+**回到原文补课路径**：
+- 主循环与丢弃：回看 2.2、2.3、Q2、Q3。
+- 目标查找：回看 2.4、Q4、Q5；dispatch cycle 与 ANR 回看 2.5、2.6、Q6-Q10。
+- 上下游衔接：`ims/05_focus_target`、`ims/06_input_channel`、`ims/07_app_receive`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
 
 ---

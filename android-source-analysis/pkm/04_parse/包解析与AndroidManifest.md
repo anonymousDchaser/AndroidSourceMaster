@@ -563,6 +563,103 @@ adb logcat -s PackageManager | grep -iE "parse|manifest"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「看懂解析源码」变成「能讲清一个 APK 的 Manifest 怎么变成内存对象并被注册成组件」：先判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | XML 标签与属性、APK 是 zip、Activity/Service/Receiver/Provider 四种组件 | 不看本文能说出「Manifest 声明了 App 的包名、版本、权限和组件」 | 答不出先补 Android 应用基础与 AndroidManifest 结构 |
+| 最近发展区（借力可学会） | AXML + `Resources` 读属性、cluster/monolithic 分流、顶层标签分发、`<application>` 组件解析、延迟错误、`ComponentResolver` 注册 | 借助 2.1-2.7 的代码锚点，能复述 `parsePackage → parseBaseApk → parseBaseApkTags → parseBaseApplication → addAllComponents` 主链 | 先看 2.1/2.3/2.4 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | AXML 二进制格式、`Resources`/`AssetManager` 内部实现、组件完整字段逐项校验、签名校验细节 | 知道它们属边界之外即可 | 读第 6 章；签名看 `08_signature` |
+
+**先行组织者（读前 30 秒）**：把解析想成「海关验货」：先看货是单个箱子（monolithic）还是一套组合箱（cluster，base + split），组合箱先用快速清单核对（`parseClusterPackageLite`）确认标签一致；拆箱后先读外箱上的总信息（`parseBaseApk` 的 `<manifest>` 属性），再逐类清点箱内物品（`parseBaseApkTag` 处理权限/uses-sdk/queries，`parseBaseApplication` 处理四大组件），验完封成一张货单（`ParsingPackage`）；注意验货时不查防伪（签名由 `getSigningDetails` 单独做），最后把货单送进仓库货架（`ComponentResolver.addAllComponents`）。
+
+**本专题 3 个代码锚点（记住这 3 处，解析主链就散不了）**：
+1. `ParsingPackageUtils.parsePackage` 行 371：目录走 `parseClusterPackage` 行 378，单 APK 走 `parseMonolithicPackage` 行 380。
+2. `parseBaseApk` 行 646 用 `res.obtainAttributes`（行 669）读 AXML 属性并 `startParsingPackage`（行 673-674）。
+3. `ComponentResolver.addAllComponents` 行 190：锁内 `addActivitiesLocked` 等（行 194-197），锁外 `adjustPriority`（行 209）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `AXML`、`ParsingPackage`、`ComponentResolver` 这些词，把「系统怎么读懂一个 APK 的说明书」讲明白。
+
+**我的 30 秒人话版**：
+> 每个 App 压缩包里都有一张「说明书」（`AndroidManifest.xml`），但它是编译过的机器格式，不能当普通文本读，得用专门的解码器配合资源表来读。系统先判断给进来的是单个安装包还是一组拆分安装包，成组的先快速核对总清单，再拆开逐个读。读的时候先看封面信息（包名、版本、安装位置），再按章节分别读权限、系统版本要求和可以查询哪些包，最后读「应用」这一章里声明的界面、服务、广播接收器和内容提供者。读完整理成一张内存货单，之后由负责组件索引的模块统一上架，别人查询时才找得到。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「为什么不能用普通 XML 读」 | `parseBaseApk` 用 `res.obtainAttributes(parser, R.styleable.AndroidManifest)`（行 669），解析结果来自 `Resources` | APK 里的 Manifest 是 AXML，属性值可能引用资源（如 `@string/app_name`），必须通过 `Resources` 解析 |
+| 「单包与 split 目录怎么分流」 | `parsePackage` 行 371-382：目录走 `parseClusterPackage`（行 378），单 APK 走 `parseMonolithicPackage`（行 380） | split 是多个 APK 组成一个逻辑包，要读目录里的 base 与各 split 并合并组件与资源 |
+| 「split 为什么先读 Lite」 | `parseClusterPackage` 行 409-411 调 `parseClusterPackageLite`，之后才 `parseBaseApk` 行 437-439、`parseSplitApk` 行 456-457 | Lite 只读少量字段，尽早发现包名/版本/split 不一致等结构性错误 |
+| 「缺 `<application>` 会怎样」 | `parseBaseApkTags` 行 963-966 用 `input.deferError` 记录 `MISSING_APP_TAG` | 不是立即失败，而是延迟错误，给兼容模式留余地 |
+| 「解析完组件怎么查得到」 | 解析只产出 `ParsingPackage`；`ComponentResolver.addAllComponents` 行 190 在扫描/提交阶段注册（行 194-197） | 解析不修改 PKMS 全局状态，可并行；注册持 `mLock` 串行 |
+
+**本轮过关标准**：合上文档，能用「验货」比喻讲清「分流 → 读封面 → 顶层标签 → application 组件 → 注册」的顺序，并说出「解析阶段为什么不做签名校验」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住至少 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：解析阶段会校验 APK 签名吗？签名信息从哪来？
+   - **答**：不会。`ParsingPackageUtils` 注释明确「does not perform signature verification」（行 395-396）；签名由 `getSigningDetails` 或 `ApkSignatureVerifier` 单独做，`preparePackageLI` 里会调 `getSigningDetails`（`InstallPackageHelper.java:1187`）（Q5、1.2 节第 5 点）。
+   - **源码证据**：1.2 节第 5 点、Q5、8.1 节第 2 条。
+2. **追问**：为什么 `<application>` 要单独分支，不能和其他标签一样塞进 `parseBaseApkTag`？
+   - **答**：`<application>` 包含所有组件，逻辑量远大于其他顶层标签；`parseBaseApkTags` 对它单独分支（行 942-952），其余走 `parseBaseApkTag` 行 955；组件再按 `parseBaseApplication` 行 1870 内 activity/receiver/service/provider 分发（行 2107-2153），且 activity 与 receiver 复用 `parseActivityOrReceiver`（行 2112-2115）。
+   - **源码证据**：2.4、2.5、2.6 节、Q4。
+3. **追问**：组件解析完为什么不能直接 `add` 到全局索引，而要等 `ComponentResolver`？
+   - **答**：解析只操作局部对象、可并行；`ComponentResolver.addAllComponents` 行 190 持 `mLock` 串行注册（行 194-197），Activity 的 intent-filter 还要锁外 `adjustPriority`（行 209）与系统包比较优先级，锁内做不完或可能重入。`android:order` 在解析时记录（行 2120 的 `hasActivityOrder`），注册时调整（Q8、Q9）。
+   - **源码证据**：2.6、2.7 节、第 3 章评述、Q8、Q9。
+4. **追问**：没有 `<queries>` 会发生什么？未知标签会崩吗？
+   - **答**：Android 11 起包可见性受限，App 要在 `<queries>` 里声明想查询的包/Intent，解析在 `parseBaseApkTag` 的 `TAG_QUERIES` 分支（行 1057-1058），查询时 `AppsFilter` 根据声明放行，否则 `queryIntentActivities` 可能返回空（Q7）；未知标签走 `ParsingUtils.unknownTag`（行 1059-1060），严格模式报错、兼容模式告警并跳过（Q6）。
+   - **源码证据**：2.5 节、Q6、Q7、1.2 节第 4 点。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Manifest 可以用普通 XML 解析器读」→ 错。APK 里是 AXML，必须用 `Resources` 读（8.1 节第 1 条、Q1）。
+- **反例 2**：「解析阶段会校验签名」→ 错。签名是独立步骤（8.1 节第 2 条、Q5）。
+- **反例 3**：「split 和单 APK 走同一条解析路径」→ 错。目录扫描与单 APK 走不同路径（8.1 节第 3 条、2.1 节）。
+- **反例 4**：「解析过程中就会把组件注册进索引」→ 错。注册在扫描/提交阶段（8.1 节第 4 条、2.7 节）。
+- **反例 5**：「解析失败一定是 APK 损坏」→ 也可能是 split 不一致、未知标签严格模式、资源引用错误（8.4 节陷阱）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `parsePackage`（行 371）三条分流与 `parseClusterPackage`（行 398）的 Lite 解析顺序 → 回看 2.1、2.2、Q2、Q3。
+2. 把 `parseBaseApkTags`（行 913）与 `parseBaseApkTag`（行 1009）的职责说反 → 回看 2.4、2.5。
+3. 说不清 `addAllComponents` 行 190 锁内注册与锁外 `adjustPriority` 行 209 的原因 → 回看 2.7、Q8、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清包解析，并能把「分流 → 快速 Lite 预检 → 主体解析 → 延迟错误 → 独立注册」迁移到其他解析/加载场景。
+
+**三句话压缩版**：
+1. **是什么**：包解析是把 APK 内的 AXML 说明书读成内存对象 `ParsingPackage` 的过程，入口是 `ParsingPackageUtils.parsePackage` 行 371，负责包级属性、权限、uses-sdk、`<queries>` 与四大组件，不负责签名校验。
+2. **怎么走**：`parsePackage` 行 371 → 目录 `parseClusterPackage` 行 398（先 `parseClusterPackageLite` 行 409 → `parseBaseApk` 行 646 → `parseSplitApk` 行 456）或单包 `parseMonolithicPackage` 行 480 → `parseBaseApkTags` 行 913 → `parseBaseApkTag` 行 1009 / `parseBaseApplication` 行 1870 → 组件解析（行 2112 / 2131 / 2144）→ 扫描/提交阶段 `ComponentResolver.addAllComponents` 行 190。
+3. **为什么/边界**：AXML 依赖 `Resources`；延迟错误保兼容；未知标签走 `unknownTag` 行 1059；解析只产出对象可并行，注册持锁串行；AXML 二进制格式、资源内部实现、签名校验属边界之外（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画分流菱形：`parsePackage 371` → 左「目录：`parseClusterPackage 398` → Lite `409` → base `646` → split `456`」，右「单包：`parseMonolithicPackage 480`」；汇合到 `parseBaseApk` 行 669 `obtainAttributes` → `parseBaseApkTags 913`，向下分两支：`parseBaseApkTag 1009`（权限/sdk/queries 1057/unknownTag 1059）与 `parseBaseApplication 1870`（activity/receiver 2112、service 2131、provider 2144）；右侧画 `getSigningDetails` 独立分支，下方画 `ComponentResolver.addAllComponents 190`（锁内 194-197、锁外 adjustPriority 209）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果产品要求为某类组件新增一种自定义 Manifest 子标签并让它可被 Intent 查询，需要改解析链的哪几处？
+- 参考思路：在 `parseBaseApplication` 的组件 switch 里识别新标签并解析成对象加入 `ParsingPackage`；若属于顶层声明则加到 `parseBaseApkTag` 分发；组件要可查询必须进入 `ComponentResolver.addAllComponents` 的索引注册；若涉及包可见性声明则走 `TAG_QUERIES` 分支。注意不要放在签名校验步骤里，且要处理兼容模式下的未知标签语义。
+- **参考思路的正确性提示**：新增组件类型的完整字段校验、索引结构与 `AppsFilter` 细节本文只在边界与关联模块点出，落地前需核实 `07_intent` 与对应源码。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，默写解析主链与至少 8 个行号锚点（行 371、398、646、913、1009、1870、2112、190）。
+2. 解释「解析阶段为什么不做签名校验」，并说明签名由谁在何时调用（`getSigningDetails` 行 1187）。
+3. 给定「Manifest 新增一个标签后旧设备装不上/新设备查询不到组件」，用「unknownTag 兼容模式 + `<queries>` 可见性 + 注册阶段」三要素给出排查顺序。
+
+**回到原文补课路径**：
+- 入口分流与 split：回看 2.1、2.2、Q1、Q2、Q3。
+- 顶层标签与 `<application>`：回看 2.3-2.6、Q4-Q7。
+- 组件注册与查询衔接：回看 2.7、Q9、8.5 节；关联专题见第 7 章。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

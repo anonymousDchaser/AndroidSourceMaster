@@ -625,6 +625,102 @@ adb shell dumpsys package installer
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「看懂安装源码」变成「能讲清一次 APK 安装为什么是七段流水线」：先用 ZPD（最近发展区）判断自己缺哪段脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | APK 是一个压缩包；`pm install` 能装应用；进程与 Binder 调用 | 不看本文能说出「安装 App 不只是把文件拷进手机」 | 答不出先补 `01_architecture` 的服务与接口分层 |
+| 最近发展区（借力可学会） | 会话/封包/校验、`installStage` 异步投递、prepare/reconcile/commit 三段、`updateSettingsLI`、`executePostCommitSteps` 后处理 | 借助 2.1-2.8 的代码锚点，能复述一条完整安装链并标出行号 | 先看 2.3-2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `installd` native 实现、APK 签名 v1/v2/v3/v4 格式细节、`StagedSession` 完整状态机 | 知道它们分别属于 `08_signature`、`10_dexopt` 或边界之外即可 | 读第 6 章；后续看 `08_signature` 与 `10_dexopt` |
+
+**先行组织者（读前 30 秒）**：把一次安装想成「寄快递」——先在柜台下单开单（`createSession` 行 598），往箱子里分片塞东西（`openSession` 行 948），封箱贴单（`commit` 行 1639），过安检扫描（`streamValidateAndCommit` 行 1829），排到分拣线（`installStage` 行 326 投递 `INIT_COPY`），分拣员核对地址与冲突（`preparePackageLI` 行 1094 + `reconcilePackages`），最后签收入库（`commitPackagesLocked` 行 1925 + `updateSettingsLI` 行 2030）并做售后（`executePostCommitSteps` 行 2260）。
+
+**本专题 3 个代码锚点（记住这 3 处，安装主链就散不了）**：
+1. `PackageInstallerService.createSession` 行 598 与 `PackageInstallerSession.commit` 行 1639：会话与提交分离。
+2. `InstallParams.installStage` 行 326 投 `INIT_COPY` → `PackageHandler` 行 84 在 `PackageManagerBg` 线程处理：安装是异步的。
+3. `InstallPackageHelper.installPackagesLI` 行 935：prepare（行 1094）→ reconcile（行 1010）→ commit（行 1925）→ 后处理（行 2260）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `Binder`、`PackageSetting`、`installd` 这些词，把「手机装一个 App 到底经历了什么」讲明白。
+
+**我的 30 秒人话版**：
+> 装 App 不像把文件拖进文件夹那么简单。系统先给你开一张「办理单」（会话），你可以分批把安装包交上去；交齐后封口（commit），再交给安检读一遍（校验），确认包没坏、文件配得上；然后转给后台窗口排队（`PackageManagerBg` 线程），窗口人员拆包看说明、核对有没有同名冲突，最后才正式登记入库（写包状态）并顺手建好 App 的储物柜和加速缓存（后处理）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「为什么不能直接装，要先开会话」 | `createSession` 行 598 只校验参数并建事务，`openSession` 行 948 才 `session.open()` 写 APK；支持分片、断点、用户确认 | 会话把「收集安装包」与「真正安装」分开，应用商店与 adb 共用同一套入口 |
+| 「封口了为什么还要安检」 | `commit` 行 1639 只 `markAsSealed` + `dispatchSessionSealed`，`streamValidateAndCommit` 行 1829 才走 `validateApkInstallLocked`（行 1849） | 封包只是不再接受写入；校验才读文件、检查签名与 split，失败直接 `destroy()` |
+| 「为什么安装要排队到后台线程」 | `installStage` 行 326 把 `InstallParams` 包成 `INIT_COPY` 消息，`PackageHandler` 行 84 的 `startCopy`（行 91）处理 | 拷贝、校验是慢 I/O，不能阻塞 Binder 线程，所以投到 `PackageManagerBg` |
+| 「准备/协调/提交各是什么」 | `installPackagesLI` 行 935：`preparePackageLI` 行 1094、`reconcilePackages` 行 1010、`commitPackagesLocked` 行 1925 | prepare 可能失败但不改状态；reconcile 查冲突；commit 是唯一生效点 |
+| 「装完为什么还要做一堆事」 | `executePostCommitSteps` 行 2260：`prepareAppDataPostCommitLIF` 行 2279、`clearAppDataLIF` 行 2281、`notifyPackageUpdated` 行 2286 | 建数据目录、dexopt、广播属副作用，失败一般不回滚安装 |
+
+**本轮过关标准**：合上文档，能用「开单 → 分片塞箱 → 封箱 → 安检 → 排队分拣 → 签收入库 → 售后」讲清全流程，并说出「`commit` 返回不等于安装完成，结果走 `statusReceiver` 异步回调」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住至少 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`commit` 返回成功，是不是就代表装好了？
+   - **答**：不是。`commit` 行 1639 只做 `markAsSealed` 与多包递归封包（行 1649-1663），再 `dispatchSessionSealed`；之后才 `streamValidateAndCommit` 行 1829 校验，`installStage` 行 326 投递 `INIT_COPY`，真正安装结果通过 `statusReceiver` 异步回调。
+   - **源码证据**：2.3、2.4 节与第 3 章评述，Q1 加分项。
+2. **追问**：prepare 阶段已经解析并校验了，为什么还要 reconcile？
+   - **答**：prepare（行 1094）产出单个包的解析结果与签名；reconcile（行 1010 的 `ReconcilePackageUtils.reconcilePackages`）做批量冲突检查——同名包、共享 UID、权限、split 依赖——把准备结果与现有包状态合并，再交给唯一的生效点 `commitPackagesLocked`（行 1925）。
+   - **源码证据**：2.5 节、Q3。
+3. **追问**：覆盖安装为什么比全新安装复杂，数据会不会丢？
+   - **答**：update 要校验签名一致、版本不降级、共享 UID 兼容；`commitPackagesLocked` 先删旧包再写新包（行 1937-2008），`updateSettingsLI` 保留用户数据与部分用户态（行 2054-2066）；数据目录通常保留，只有 `clearCodeCache` 等特定场景清理（行 2281）。
+   - **源码证据**：2.7、2.8 节、Q7、8.1 节第 4 条。
+4. **追问**：dexopt 失败或 PKMS 中途崩溃会怎样？
+   - **答**：dexopt 在 `executePostCommitSteps`（行 2260）里，失败通常不让安装失败，只记录（Q8）；PKMS 在 `system_server`，崩溃会触发系统重启，写一半的 `packages.xml` 由 `Settings.readLPw` 先读备份恢复（行 2987），未完成 session 需清理（Q10）。
+   - **源码证据**：2.8 节、Q8、Q10。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`pm install` 是同步 Binder 调用，返回即装完」→ 错。主流程在 `PackageManagerBg` 线程，结果异步回调（8.1 节第 2 条、Q9）。
+- **反例 2**：「覆盖安装一定会清掉旧数据」→ 错。数据目录通常保留，仅 `clearCodeCache` 等特定场景清理（8.1 节第 4 条）。
+- **反例 3**：「split APK 就是一个包里的多个 dex」→ 错。一个 session 可含多个子会话（`isMultiPackage`），`commit` 递归封包（行 1649-1663），由 `parseClusterPackage`（行 398）解析 base + split（Q6）。
+- **反例 4**：「安装失败一定是签名问题」→ 也可能是 split 不匹配、版本降级、共享 UID 冲突、空间不足（8.4 节陷阱）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 `commit` 行 1639 与 `streamValidateAndCommit` 行 1829 的职责说反 → 回看 2.3、8.3 节。
+2. 说不出 `installStage`（行 326）与 `PackageHandler`（行 84）的线程切换 → 回看 2.4、第 3 章。
+3. 说不清 prepare / reconcile / commit / 后处理四段的边界与失败语义 → 回看 2.5-2.8、Q3、Q4。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清安装流水线，并能把「两阶段提交 + 异步副作用」迁移到其他系统操作。
+
+**三句话压缩版**：
+1. **是什么**：APK 安装是「会话 → 封包校验 → 解析准备 → 冲突协调 → 原子提交 → 写状态 → 后处理」的七段流水线，会话层在 `PackageInstallerService`/`PackageInstallerSession`，管理层在 `InstallPackageHelper`。
+2. **怎么走**：`createSession` 行 598 → `openSession` 行 948 → `commit` 行 1639 → `streamValidateAndCommit` 行 1829 → `installStage` 行 326 → `PackageHandler` 行 84 → `installPackagesLI` 行 935 → `preparePackageLI` 行 1094 → `reconcilePackages` 行 1010 → `commitPackagesLocked` 行 1925 → `updateSettingsLI` 行 2030 → `executePostCommitSteps` 行 2260。
+3. **为什么/边界**：prepare 失败不改状态、commit 是唯一生效点、后处理慢操作不阻塞 `mLock`；`installd` native、签名格式细节、staging 完整状态机属边界之外（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 横向画三段泳道：左「会话层」写 `createSession 598`、`openSession 948`、`commit 1639`、`streamValidateAndCommit 1829`；中「后台线程」写 `installStage 326` → `INIT_COPY` → `PackageHandler 84`；右「安装三段」写 `prepare 1094` → `reconcile 1010` → `commit 1925` → `updateSettings 2030` → `后处理 2260`；在 commit 下方标「唯一生效点，持 `mLock`」，在后处理旁标「失败不回滚」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果新需求要求「安装前多做一次自定义安全扫描」，应该插在流水线哪一段，为什么？
+- 参考思路：放在封包之后的校验阶段（`streamValidateAndCommit` 行 1829 的 `validateApkInstallLocked` 分支），此时 APK 已不再接受写入、尚未进入 `installPackagesLI`；失败走会话 `destroy()` 与失败回调，不会污染包状态；不要插到 `commitPackagesLocked`（行 1925）之前临时改状态，会破坏「唯一生效点」语义。
+- **参考思路的正确性提示**：`validateApkInstallLocked` 内部扩展点本文只点到调用位置（行 1849），具体校验钩子需核实（细节见 `08_signature` 与第 6 章边界说明）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，按顺序写出 12 个行号锚点（从 `createSession` 行 598 到 `executePostCommitSteps` 行 2260）。
+2. 解释「为什么 `commit` 返回不代表安装成功」，并说明结果如何回到调用方。
+3. 给定「覆盖安装后启动慢、偶发安装失败」，用「签名/版本检查 + reconcile 冲突 + dexopt 后处理」三要素给出排查顺序。
+
+**回到原文补课路径**：
+- 会话与校验：回看 2.1-2.3、8.3 节。
+- 异步投递与安装三段：回看 2.4、2.5、第 3 章。
+- 替换与后处理：回看 2.7、2.8、Q7、Q8；关联专题见第 7 章与 8.5 节。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

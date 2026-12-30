@@ -458,6 +458,105 @@ adb logcat -s CameraService Camera3Device Camera2Client
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「术语表」变成「一张能随时定位的坐标系」：先用 ZPD 判断自己是否已能按层归类，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛追问与反例、第 3 轮压缩成三句话并迁移到其它子系统。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Android 有相机、听说过 Camera2 / CameraX / HAL | 不看本文能说出「App 接口和 HAL 不是同一层」 | 答不出先补 1.3 五层坐标系 |
+| 最近发展区（借力可学会） | 五层坐标系、API1/API2/CameraX、HAL1/HAL3、HIDL/AIDL、像素格式与能力位、对象模型、版本时间线与学习路线 | 借助 1.4 坐标系与 2.1-2.9，能把任意术语指到某一层并说出「它和谁对接」 | 先背 1.3 坐标系 → 合上文档用术语自测 → 只卡壳处回看 2.1-2.3 |
+| 超出当前区（暂不要求） | 各专题的源码细节、CameraX 内部实现、HAL 内部 3A/ISP 调优 | 知道 CameraX 不在 AOSP、内部实现属于后续专题即可 | 读第 6 章边界说明；按 2.8 查表进入对应专题 |
+
+**先行组织者（读前 30 秒）**：把 Camera 栈想成一栋五层楼——一楼硬件（sensor / CSI / ISP / 编码器），二楼传输（HIDL 走 hwbinder 还是 AIDL 走 binder），三楼 HAL 契约层（`ICameraProvider`/`ICameraDevice`/`ICameraDeviceSession`/`ICameraDeviceCallback`），四楼服务层（cameraserver / CameraService / CameraDeviceClient / Camera3Device），五楼 App 接口层（API1 / API2 / CameraX）。见到任何名词先问「它在几楼」，再问「它跟上下哪层接口对接」。
+
+**本专题 3 个代码锚点（记住这 3 处，术语就不会串层）**：
+1. `Camera.java` 行 158：API1 的 `android.hardware.Camera`，对应 `Camera.open()` / `setPreviewDisplay()` / `takePicture()`。
+2. `CameraService.cpp:1589` 的 `connect` 与 `:1675` 的 `connectDevice`：API1 与 API2 两条入口最终都到 `Camera3Device`（`Camera3Device.h:75`）。
+3. `ImageFormat.java` 行 781 的 `PRIVATE` 与行 285 的 `YUV_420_888`：像素格式决定「谁能读」。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 HIDL、Camera2、PRIVATE 这些词，把「为什么相机名词这么乱、记住坐标系就不乱」讲明白。
+
+**我的 30 秒人话版**：
+> 相机这套东西名字很多，其实可以按「谁在跟谁说话」分成五层：最上面是手机 App 用的接口，中间是系统服务，再下面是硬件厂商统一承诺的接口，接口靠两种传输方式来跨进程，最底下是真实的镜头和芯片。看懂一个词属于哪一层，就不会把接口版本、传输方式、实现类混成一团。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「Camera2 和 Camera3」是不是新老版本 | `CameraService.cpp:1589`/`:1675` 两条入口最终都到 `Camera3Device`（`Camera3Device.h:75`）；Camera2 是 App API，Camera3 是服务端 HAL3 实现（Q1） | 层不同，不是版本对 |
+| 「HIDL 和 AIDL」差在哪 | 传输层：HIDL 走 hwbinder（`@2.4`/`@2.6`/`@2.7`），AIDL 走 binder（`android.hardware.camera.provider` v1）；本基线 HIDL 2.6 实跑（2.3 节） | 换传输不改变 App API，只改服务端如何找到并调用 HAL |
+| 「PRIVATE 能不能当 YUV 读」 | `ImageFormat.java:781` 的 `PRIVATE`、`:285` 的 `YUV_420_888`；`PRIVATE` 只能给 GPU/编码器（2.4 节） | 要 CPU 读就用 `YUV_420_888`，并按 `Image.Plane.getRowStride/getPixelStride` 取地址 |
+
+**本轮过关标准**：合上文档，能把 API1/API2/CameraX、HAL1/HAL3、HIDL/AIDL 三组名词准确放进五层坐标系的对应楼层。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`Camera2` 和 `Camera3` 是不同版本吗？
+   - **答**：不是。Camera2 是 App 侧 Java API（`android.hardware.camera2`），Camera3 是服务端 HAL3 实现；两条入口 `connect`（`CameraService.cpp:1589`）与 `connectDevice`（`:1675`）最终都到 `Camera3Device`（`Camera3Device.h:75`）。
+   - **源码证据**：`CameraService.cpp:1589` / `:1675`、`Camera3Device.h:75`；另外 `Camera2Client` 是 API1 客户端，不是 Camera2 客户端（`api1/Camera2Client.cpp:48`）。
+2. **追问**：HIDL 换成 AIDL 会影响 App 的 Camera2 代码吗？
+   - **答**：不会。HIDL/AIDL 是传输层，只改服务端如何找到并调用 HAL；本基线 HIDL 2.6 实跑、AIDL 接口存在但厂商未实现，具体跑哪条看 manifest 与产品包。
+   - **源码证据**：`manifest_cameraprovider.xml:2-18`、`device-camera.mk:12-13`（1.5 节）；`api2/CameraDeviceClient.cpp:71` 仍走 Camera2。
+3. **追问**：为什么 `PRIVATE` 不能按 NV21 读，`YUV_420_888` 又为什么要看 stride？
+   - **答**：`PRIVATE` 是厂商自定义格式，排列由 HAL/gralloc 决定，只能给 GPU/编码器；`YUV_420_888` 的 Y/U/V 三个 plane 可能交错，必须按 `Image.Plane` 的 `getRowStride`/`getPixelStride` 取地址。
+   - **源码证据**：`ImageFormat.java:781/285`（Q4、Q5）；`CameraMetadata.java:589` 的 RAW 能力位、`:784` 的 DEPTH 能力位（2.4 节）。
+4. **追问**：CameraX 是系统模块吗？系统定制该以谁为主？
+   - **答**：不是，CameraX 属于 AndroidX，不在本源码树；系统开发主要面对 API2 与 HAL3，CameraX 是 App 层选型。
+   - **源码证据**：1.5 节本基线事实表（CameraX「不在本源码树」）、2.1 节评述；`CameraManager.getCameraIdList` 216 / `openCamera` 825 与 `CameraDevice.createCaptureSession` 243/1185 是 API2 对象模型（2.5 节）。
+5. **追问**：逻辑相机和物理相机怎么区分？
+   - **答**：逻辑相机是一个 camera id，内部有多颗物理相机；物理相机可用于指定物理流，用 `CameraCharacteristics.getPhysicalCameraIds`（`:698`）查。
+   - **源码证据**：`CameraCharacteristics.java:698`（2.6 节、Q8）；`CameraMetadata.java:1062` 的 `LOGICAL_MULTI_CAMERA` 能力位（2.4 节）。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Camera3 是 Camera2 的升级版」→ 错，两者不在同一层（1.2 节、8.4 节）。
+- **反例 2**：「HAL3 就是 API3」→ 错，没有 API3（8.4 节）。
+- **反例 3**：「CameraX 是 AOSP 的系统模块」→ 错，它是 AndroidX 的 App 层库（8.1 节）。
+- **反例 4**：「PRIVATE 是私有 API / 就是 YUV」→ 错，它是厂商自定义像素格式，只能给 GPU/编码器（1.2 节、2.4 节）。
+- **反例 5**：「Camera2Client 是 Camera2 的客户端」→ 错，它是 API1 兼容实现（8.1 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 Camera2 / Camera3 或 HAL1 / HAL3 当成同层的新老版本 → 回看 2.1、2.2、Q1、Q2。
+2. 说不出 HIDL 与 AIDL 是传输层，或本基线谁在实跑 → 回看 2.3、1.5、Q3。
+3. 把 PRIVATE 与 `YUV_420_888` 的读写边界说反 → 回看 2.4、Q4、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 Camera 坐标系与学习路线，并能把「先分层再定位」的方法迁移到音频、显示等其它子系统。
+
+**三句话压缩版**：
+1. **是什么**：Camera 术语分五层——App 接口（API1/API2/CameraX）、服务（cameraserver/`CameraService`/`CameraDeviceClient`/`Camera3Device`）、HAL3 契约（`ICameraProvider`/`ICameraDevice`/`ICameraDeviceSession`/`ICameraDeviceCallback`）、传输（HIDL/AIDL）、硬件（sensor/CSI/ISP/编码器/AVB）。
+2. **怎么走**：任何名词先问「在哪一层」，再问「和谁对接」；平台主链是 App → `CameraService` → `Camera3Device` → HAL3 → 硬件，传输走 HIDL `@2.6`（本基线）或 AIDL。
+3. **为什么/边界**：分层是为了不被同名不同层骗到（Camera2 ≠ Camera3、HAL3 ≠ API3、PRIVATE ≠ YUV）；CameraX 在 AOSP 之外，文档定位与版本能力一律以 `dumpsys media.camera`、`lshal | grep -i camera` 与设备 `CameraCharacteristics` 为准。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画五条横带，自上而下：`App 接口层`（`API1 android.hardware.Camera`、`API2 android.hardware.camera2`、`CameraX`）→ `服务层`（`cameraserver` / `CameraService` / `CameraDeviceClient` / `Camera3Device`）→ `HAL 契约层`（`ICameraProvider` / `ICameraDevice` / `ICameraDeviceSession` / `ICameraDeviceCallback`）→ `传输层`（HIDL hwbinder / AIDL binder）→ `硬件层`（sensor / CSI / ISP / 编码器 / AVB）。每层旁边写一个能证明它的命令或行号（`Camera.java:158`、`CameraService.cpp:1589`、`ImageFormat.java:781`）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把「先分层再定位」迁移到音频栈，怎么判断一个名词属于 App 接口层、系统服务层还是 HAL 契约层？
+- 参考思路：沿用「App API → 系统服务 → HAL 契约 → 传输 → 硬件」五层，先画坐标系再对名字；遇到「版本/协议/格式」先确认它属于哪一层，再谈能力差异，避免像 Camera2/Camera3 那样把不同层当版本对。
+- **参考思路的正确性提示**：本文只覆盖 Camera 栈，音频侧类名与版本本文未核，按同一分层方法查音频专题与源码。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五层坐标系，并把 API1/API2/CameraX、HAL1/HAL3、HIDL/AIDL、Camera2Client/Camera3 各归到正确楼层。
+2. 解释 PRIVATE 与 `YUV_420_888` 分别能给谁读、为什么；再补 RAW/DEPTH 各需要哪个能力位（`CameraMetadata.java:589/784`）。
+3. 按 2.8 的「按任务查表」给出从「写预览 App」到「高级会话/排障」的阅读顺序。
+
+**回到原文补课路径**：
+- 坐标系与易混名词：回看 1.2-1.5、2.1-2.3。
+- 格式与能力位：回看 2.4、Q4-Q8。
+- 对象模型与版本时间线：回看 2.5-2.7、8.3。
+- 学习路线与查表：回看第 3 章、2.8；排障见 `20_troubleshooting`，版本演进见 `22_version_diff`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

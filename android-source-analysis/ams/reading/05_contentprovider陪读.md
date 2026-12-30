@@ -8,6 +8,51 @@
 > **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；本文所有行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先认清 4 个数据结构 → 跟客户端 `query` 到 AMS → 啃 `getContentProviderImpl` 三分支 → 看两种等待与唤醒 → 看发布、计数与死亡清理。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant CR as ContentResolver
+    participant AT as ActivityThread
+    participant AMS as AMS
+    participant CPH as ContentProviderHelper
+    participant PM as ProviderMap
+    participant CPR as ContentProviderRecord
+    participant Conn as ContentProviderConnection
+    participant Prov as Provider 进程
+    CR->>CR: query 行1203 先 acquireUnstableProvider
+    alt DeadObjectException 行1221
+        CR->>CR: unstableProviderDied 后 acquireProvider 重试 行1226
+    end
+    CR->>AT: acquireProvider stable 标记 行3406 / 行3425
+    AT->>AT: acquireExistingProvider 本地快路径 行7207
+    alt 缓存命中且 isBinderAlive
+        AT-->>CR: 零 Binder 直接返回
+    else 缓存未命中
+        AT->>AT: synchronized key 串行化 行7078
+        AT->>AMS: getContentProvider 行7079
+        AMS->>CPH: getContentProvider 转发 行6644
+        CPH->>CPH: getContentProviderImpl 行158 / 行136
+        CPH->>PM: 四张表查询 行184 / 行187
+        alt 出口A 已发布
+            CPH->>Conn: incProviderCountLocked 行264
+            CPH->>CPH: updateOomAdjLocked 失败降级 行270 / 行305
+            CPH-->>AT: 返回 holder
+        else 出口B 需拉起
+            CPH->>Prov: startProcessLocked 或 scheduleInstallProvider 行478 / 行492
+            CPH-->>AT: 返回 provider 为 null 的 holder
+            AT->>AT: key.mLock.wait READY_TIMEOUT 行7090
+            Prov->>CPH: publishContentProviders 行6692
+            CPH->>CPR: 写 provider 移出 mLaunchingProviders 行710
+            CPH-->>AT: notifyContentProviderPublishStatus 反向通知 行217
+            AT->>AT: notifyAll 唤醒调用线程 行1931
+        else 出口C canRunHere
+            CPH-->>AT: newHolder null true 本地实例化 行241
+        end
+    end
+    CR->>Prov: 正常 query 走 Binder
+```
+**看图要点**：客户端 `query` 先拿 unstable 代理并在 `DeadObjectException` 时降级重试，`ActivityThread.acquireExistingProvider` 命中缓存则零 Binder；慢路径跨进程到 AMS 只是转发，真正分支在 `ContentProviderHelper.getContentProviderImpl` 三条出口（已发布计数、需拉起建进程、`canRunHere` 本地实例化），冷启动时普通 App 在自己的线程 `key.mLock.wait`，靠 `publishContentProviders` 的双通道唤醒，宿主死亡时 stable 客户端会被连坐杀死、unstable 只收回调。
+
 ---
 
 ## Stage 1：鸟瞰——先认清四张表与四个结构
@@ -26,6 +71,27 @@
 2. `provider`（行 51）是发布后的 Binder 对象，null 即未发布；`launchingApp`（行 63）非空表示进程正在拉起；`mRestartCount`（行 61）上限 `MAX_RETRY_COUNT=3`（行 43）。两者同时成立时，该记录一定在 `mLaunchingProviders` 列表里。
 3. `mStableCount`（行 48）/ `mUnstableCount`（行 50）；`waiting`（行 53）、`dead`（行 55）。stable 是强依赖，Provider 宿主死了客户端连坐；unstable 只收通知。
 4. `onProviderPublishStatusLocked`（行 190-225）遍历 `connections`，对 `conn.waiting && conn.client != null` 的连接，通过 `thread.notifyContentProviderPublishStatus`（行 217）**反向 Binder** 通知客户端——这是「等待发生在客户端」的桥梁。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant PM as ProviderMap
+    participant CPR as ContentProviderRecord
+    participant CPC as ContentProviderConnection
+    participant Client as 等待客户端
+    PM->>PM: mSingletonByName 与 mSingletonByClass 行56 / 行58
+    PM->>PM: mProvidersByNamePerUser 与 mProvidersByClassPerUser 行61 / 行63
+    Note over PM: 名字索引按 authority 查 类名索引防重复实例化
+    CPR->>CPR: provider 行51 为 null 未发布
+    CPR->>CPR: launchingApp 行63 非空表示正在拉起
+    Note over CPR: mRestartCount 行61 上限 MAX_RETRY_COUNT 3 行43
+    CPC->>CPC: mStableCount 行48 与 mUnstableCount 行50
+    Note over CPC: stable 强依赖 宿主死客户端连坐
+    CPC->>CPC: waiting 行53 与 dead 行55
+    CPR->>CPC: onProviderPublishStatusLocked 遍历 connections 行190
+    CPC->>Client: thread.notifyContentProviderPublishStatus 行217 反向 Binder
+```
+**看图要点**：`ProviderMap` 四张表分跨用户单例与按用户分桶、名字与类名两种索引；`ContentProviderRecord.provider` 与 `launchingApp` 区分未发布与拉起中，`ContentProviderConnection` 的两个计数器区分强依赖与弱依赖。
 
 **自测问题**：
 - Q1-1：权威一点的判断——`cpr.provider == null` 是不是就等于「进程没起来」？（不是，进程可能已经起来但还没 publish。）
@@ -50,6 +116,36 @@
 3. `acquireExistingProvider`（行 7207）在 `synchronized(mProviderMap)` 内查 `ProviderClientRecord`（行 7210-7213），`isBinderAlive()`（行 7218）本地判断对端存活，命中则 `incProviderRefLocked`（行 7231）后直接返回——**最高频快路径，零 Binder**。
 4. 慢路径 `acquireProvider`（行 7062）：先查缓存（行 7064），再 `getGetProviderKey` 取唯一 key（行 7076），`synchronized(key)`（行 7078）串行化同 authority 的并发请求，然后 Binder `getContentProvider`（行 7079）。
 5. 两个超时常量在 `ContentResolver.java`：PUBLISH=10s×倍率（行 786-787），READY=PUBLISH+10s×倍率（行 794-795）。
+
+**自测问题**：
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CR as ContentResolver
+    participant Impl as ContextImpl
+    participant AT as ActivityThread
+    participant AMS as AMS
+    CR->>CR: query 行1203 先 acquireUnstableProvider
+    CR->>Impl: acquireUnstableProvider 传 stable 为 false 行3425
+    alt DeadObjectException 行1221
+        CR->>CR: unstableProviderDied 行1225
+        CR->>Impl: acquireProvider 传 stable 为 true 行3406
+    end
+    Impl->>Impl: resolveUserIdFromAuthority 解析 userId 前缀 行3447
+    Impl->>AT: 同一 ActivityThread.acquireProvider 入口
+    AT->>AT: acquireExistingProvider 行7207
+    alt 命中且 isBinderAlive 行7218
+        AT->>AT: incProviderRefLocked 行7231
+        AT-->>Impl: 直接返回零 Binder
+    else 未命中
+        AT->>AT: getGetProviderKey 行7076 / synchronized key 行7078
+        AT->>AMS: Binder getContentProvider 行7079
+        AMS-->>AT: 返回 holder
+        AT-->>Impl: 返回 provider 代理
+    end
+    Note over CR: PUBLISH 10s 行786 READY 20s 行794
+```
+**看图要点**：stable 与 unstable 共用同一个 `ActivityThread.acquireProvider` 入口，仅靠参数区分（行 3409 与行 3428）；`acquireExistingProvider` 命中存活代理时零 Binder 返回，慢路径才按 authority key 串行化后跨进程请求 AMS。
 
 **自测问题**：
 - Q2-1：客户端命中缓存时，还会调用 AMS 吗？为什么？（不会，`acquireExistingProvider` 直接返回。）
@@ -77,6 +173,43 @@
 6. 出口 C（`canRunHere` 本地实例化）：行 233-245 与行 415-421 两处，返回 `newHolder(null, true)`，不建连接。
 
 **自测问题**：
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant AT as 客户端
+    participant AMS as AMS
+    participant CPH as ContentProviderHelper
+    participant PMS as PMS
+    participant CPR as ContentProviderRecord
+    participant Proc as Provider 进程
+    AT->>AMS: getContentProvider 行6639
+    AMS->>CPH: mCpHelper.getContentProvider 转发 行6644
+    CPH->>CPH: getContentProviderImpl 行136 / synchronized mService 行166
+    CPH->>CPH: 跨用户查找与 Clone Profile 重定向 行184 / 行198
+    CPH->>CPH: providerRunning 判 cpr.proc.isKilled 行216
+    alt 出口A 已发布 行230
+        CPH->>CPH: canRunHere 命中返回 provider 为 null 行233 / 行241
+        CPH->>CPH: incProviderCountLocked 行264
+        CPH->>CPH: updateOomAdjLocked 失败回滚并降级 行270 / 行290 / 行305
+    else 出口B 需拉起 行316
+        CPH->>PMS: resolveContentProvider 行319
+        CPH->>CPR: 类名索引查重 行374 / 建记录 行405
+        CPH->>CPH: mLaunchingProviders 线性去重 行431 / 行434
+        CPH->>CPH: setPackageStoppedState false 行454
+        alt 进程已存在
+            CPH->>Proc: scheduleInstallProvider 行478
+        else 进程不存在
+            CPH->>Proc: startProcessLocked HOSTING_TYPE_CONTENT_PROVIDER 行492
+        end
+        Note over CPH: MTK DuraSpeed 返回 skipped 则置 proc 为 null 行485
+        CPH->>CPR: 登记 launchingApp 入队 行508
+    else 出口C canRunHere 本地实例化
+        CPH->>AT: newHolder null true 不建连接 行241 / 行415
+    end
+```
+**看图要点**：AMS 只是转发壳，三出口判定全在 `ContentProviderHelper.getContentProviderImpl`：已发布分支靠 `updateOomAdjLocked` 二次确认存活、失败会回滚计数并降级重走分支 B；需拉起分支用 `mLaunchingProviders` 身份比较去重，进程存在走 `scheduleInstallProvider`、不存在才 `startProcessLocked`。
+
+**自测问题**：
 - Q3-1：`updateOomAdjLocked` 返回 false 后，代码为什么把 `providerRunning` 置 false？（行 290-307，进程可能刚死，降级去重拉。）
 - Q3-2：多个调用方同时首次访问同一 Provider，靠哪行防止重复拉进程？（行 434 的 `mLaunchingProviders.get(i) == cpr` 身份比较。）
 
@@ -99,6 +232,38 @@
 3. 唤醒链：`publishContentProviders` → `onProviderPublishStatusLocked`（`ContentProviderRecord.java` 行 217）→ `ActivityThread.notifyContentProviderPublishStatus` 行 1924-1934 → `key.mHolder = holder`（行 1930）+ `key.mLock.notifyAll()`（行 1931）。
 4. 定时器到点：`ActivityManagerService.java` 行 1867-1871 取 `msg.obj` 调 `onProviderPublishStatusLocked(false)`，同样走反向通知，客户端拿到失败 holder 后返回 null。
 5. 外部调用者（行 568-605）：**已退出 `synchronized(mService)`（行 566 闭合）** 才在 `cpr.wait(wait)`（行 593）；否则 20 秒占死 AMS 全局锁，watchdog 必报。
+
+**自测问题**：
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant AT as ActivityThread
+    participant AMS as AMS
+    participant CPH as ContentProviderHelper
+    participant CPR as ContentProviderRecord
+    participant Timer as AMS 延时消息
+    AT->>AT: acquireProvider wait key.mLock.wait READY_TIMEOUT 行7090
+    Note over AT: 阻塞调用方自己的线程 不是 AMS Binder 线程
+    AMS->>CPH: 普通 App 分支 行535 / 行564
+    CPH->>CPR: synchronized cpr 检查 provider 与 launchingApp
+    CPH->>Timer: 埋 WAIT_FOR_CONTENT_PROVIDER_TIMEOUT_MSG 行554
+    CPH-->>AT: 立刻 return newHolder conn false 行564
+    alt 外部调用者 caller 为 null 行568
+        CPH->>CPH: 退出 synchronized mService 行566
+        CPH->>CPR: cpr.wait 行593
+    end
+    alt 正常发布唤醒
+        CPH->>CPR: onProviderPublishStatusLocked 行689 / 行713
+        CPR->>AT: notifyContentProviderPublishStatus 行217
+        AT->>AT: key.mHolder = holder 行1930 / notifyAll 行1931
+    else 超时唤醒
+        Timer->>AMS: 行1867 取 msg.obj
+        AMS->>CPR: onProviderPublishStatusLocked false
+        CPR-->>AT: 反向通知失败 holder
+    end
+    AT->>AT: 超时把 holder 置 null 行7094
+```
+**看图要点**：普通 App 的 AMS Binder 线程不阻塞，立刻返回可能为 null 的 holder，由客户端自己 `key.mLock.wait`；外部调用者先退出 `synchronized(mService)`（行 566）才 `cpr.wait`，否则会占死 AMS 全局锁触发 watchdog。
 
 **自测问题**：
 - Q4-1：普通 App 等 Provider 时，被占住的是谁的线程？（调用方 App 自己的线程，不是 AMS Binder 线程。）
@@ -124,6 +289,41 @@
 3. 计数：AMS 侧 `incProviderCountLocked`（行 1368）在行 1379-1383 复用已有 conn，行 1388 新建；`decProviderCountLocked`（行 1415）行 1423 判 `totalRefCount() > 1`，行 1427-1432 `postDelayed(..., 5*1000)` 延 5 秒。客户端侧 `ProviderRefCount`（`ActivityThread.java` 行 5151），`CONTENT_PROVIDER_RETAIN_TIME = 1000`（行 288），延迟在行 7315；自发布 Provider 用 `new ProviderRefCount(holder, client, 1000, 1000)`（行 7596）永不释放。
 4. 死亡清理：`removeDyingProviderLocked`（行 1706）四段：① 行 1708-1712 重试超限强制 always；② 行 1714-1735 `launchingApp=null` + `notifyAll` + 摘索引（带 `==cpr` 身份校验）；③ 行 1738-1779 遍历连接：行 1751 `stableCount()>0` → 行 1755 `killLocked(REASON_DEPENDENCY_DIED)`（排除 persistent 与 MY_PID），否则行 1765 `unstableProviderDied`；④ 行 1781-1785 出队并清 `mRestartCount`。
 5. 发布超时：`processContentProviderPublishTimedOutLocked`（行 1159-1165）直接 `removeProcessLocked(..., "timeout publishing content providers")`——**杀进程**，与 READY 超时（只返回 null）不同。
+
+**自测问题**：
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant AMS as AMS
+    participant CPH as ContentProviderHelper
+    participant Proc as Provider 进程
+    participant AT as ActivityThread
+    participant CP as ContentProvider
+    participant Client as 客户端
+    Proc->>AT: handleBindApplication 行6792 / 行6816 / 行6831
+    AT->>AT: installContentProviders 行7032 / installProvider 行7470
+    AT->>CP: instantiateProvider 行7522 / attachInfo 行7534
+    CP->>CP: ContentProvider.attachInfo 同步调 onCreate 行2451
+    Note over CP: Provider onCreate 早于 Application.onCreate
+    AT->>AMS: publishContentProviders 行6692
+    AMS->>CPH: 转发 行6720
+    CPH->>CPH: 按分号拆 authority 逐个 putProviderByName 行682
+    CPH->>CPH: 移出 mLaunchingProviders 撤销超时 行689 / 行697
+    CPH->>CPH: notifyAll 与 onProviderPublishStatusLocked true 行710 / 行713
+    CPH->>CPH: incProviderCountLocked 行1368 / decProviderCountLocked 行1415
+    CPH->>CPH: totalRefCount 大于 1 时 postDelayed 5 秒 行1427
+    alt 宿主死亡清理
+        CPH->>CPH: removeDyingProviderLocked 行1706
+        alt stableCount 大于 0 行1751
+            CPH->>Proc: killLocked REASON_DEPENDENCY_DIED 行1755
+        else 只有 unstable
+            CPH->>Client: unstableProviderDied 行1765
+        end
+    else 发布超时
+        CPH->>Proc: removeProcessLocked timeout publishing 行1159
+    end
+```
+**看图要点**：`Provider.onCreate` 在 `attachInfo`（行 2451）中同步执行，早于 `Application.onCreate`；发布时按分号拆 authority 并同时走 `notifyAll` 与反向 Binder 两条并列唤醒通道；死亡清理时 stable 客户端被 `killLocked` 连坐、unstable 只收 `unstableProviderDied`，而发布超时直接杀进程，与 READY 超时只返回 null 后果不同。
 
 **自测问题**：
 - Q5-1：为什么系统 Provider（如 Settings）从不释放？（行 7596 初值 1000/1000；AMS 侧 `noReleaseNeeded`。）

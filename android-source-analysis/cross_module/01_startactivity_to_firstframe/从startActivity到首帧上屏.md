@@ -1184,3 +1184,113 @@ adb logcat -s ActivityTaskManager ActivityManager WindowManager SurfaceFlinger
 ### 8.5 通关标准
 
 能不看本文画出 3.1 的时序骨架；能在源码里指出 `notifyActivityLaunching`（行 658）与 `notifyWindowsDrawn`（行 723）这对计时首尾；能说清 `setInputWindows`、`ActivityStack`、`onMessageReceived` 在本基线的迁移去向；能用 `am start -W`、`dumpsys`、`atrace` 把一次冷启动切成 6 段并给出每段的证据路径——达到这四条，就算真正贯通了 AMS/WMS/IMS/SF/HWC 五大模块。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂八阶段链路」推进到「能压缩、能迁移、能对着面试官讲」：先用 ZPD 定位自己站在哪一格，再走费曼三轮——第 1 轮去术语讲给门外汉，第 2 轮扛住同事追问与反例，第 3 轮压缩成三句话并迁移到热启动/转场等新场景。每轮都标出「卡壳点 → 回看源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Activity 生命周期；`startActivity` 要跨进程到 system_server；`onCreate` 结束不等于用户看见界面 | 不看本文能说出「App/AMS/WMS/IMS/SF/HWC 大致谁负责什么」 | 答不出先回看 1.1、1.4 的模块关系总图与八阶段总览 |
+| 最近发展区（借力可学会） | 八阶段逐段调用链；3 次同步 Binder（`startActivity`、`addView`、`relayout/finishDrawing`）；2 次等 VSync（App 绘制前、SF 合成前）；控制面/数据面两条线；阶段 8 `finishDrawingWindow` → `t.show` → `onWindowsDrawn` 的可见判定与 `windowsDrawnDelayMs` 耗时口径 | 借助 2.0 全景表、3.1 时序图与 2.9 五问，能复述一帧从点击到 `HAS_DRAWN` 经过哪些进程与阻塞点 | 先看 2.0 表与 3.1 图 → 合上文档口述八阶段 → 只卡壳处回看对应 `2.x` 源码证据 |
+| 超出当前区（暂不要求） | Zygote fork 内部实现、native InputDispatcher 的 Connection/socket 管理、Scheduler 采样与 VSync 相位、HWC/驱动与 Panel 时序、FrameTimeline 精确读取命令 | 知道第 6 章已把它们标为边界/「需核实」，不要求读 native 实现或修改 | 只读到第 6 章边界说明与 8.2 调试入口；答题时明确说「属边界，不展开」 |
+
+**先行组织者（读前 30 秒）**：把一次启动想成「下订单到出厂检验」——点图标是下订单（App 同步 Binder 进 ATMS）；调度中心排产（Task 复用/新建）；工厂开线（Zygote/进程与 `onCreate`/`onResume`）；建工位与传送带（`WMS.addWindow` 一次建出 WindowState/SurfaceControl/InputChannel）；等第一拍节拍器加工（App VSync 与 `performTraversals`）→ 送总装（BLAST 入队 → SF 帧循环）→ 等总装节拍（SF VSync → `MessageQueue.handleMessage`）→ 质检贴合格证（`finishDrawingWindow` → `t.show`）→ 记工时（`onWindowsDrawn` 与 `TotalTime`）。全流程只有 3 次「打电话等对方说完」，其余靠消息队列、VSync 与异步事务推进。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `Instrumentation.java` 行 2016 的 `ActivityTaskManager.getService().startActivityAsUser(...)`、`ActivityTaskManagerService.java` 行 1232、`ActivityStarter.java` 行 648 的 `execute` 与行 658 的 `notifyActivityLaunching`：链路起点与计时起点。
+2. `WindowManagerService.java` 行 1480 的 `addWindow`、`WindowState.java` 行 2869 的 `openInputChannel` 与行 2879 的 `copyTo`：窗口三件套建立与输入通道回传。
+3. `WindowManagerService.java` 行 2809 的 `finishDrawingWindow`、`WindowSurfaceController.java` 行 261 的 `t.show(mSurfaceControl)`、`ActivityRecord.java` 行 6467 的 `onWindowsDrawn`：首帧可见判定收口。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用「Binder、VSync、BLASTBufferQueue」这些词，把「点一下图标到看见画面，系统到底做了多少事」讲明白。
+
+**我的 30 秒人话版**：
+> 点图标只是向系统调度中心下了个订单。调度中心先决定这个页面放进哪个任务栈，再让手机里的「进程工厂」把应用进程开起来。应用醒来后先走生命周期，但这时还没画面；它要向窗口管家申请一个工位（窗口）、一块画布和一条对讲机（输入通道）。然后等节拍器响第一拍，开始量尺寸、排版、把内容画到画布上；画好的画布交给合成员，合成员也要等自己的节拍器响，才把这一帧交给屏幕。最后应用告诉窗口管家「我画好了」，窗口管家正式把窗口点亮，系统才记下这一步的耗时——从下订单到正式点亮，就是 `TotalTime`。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| `onCreate` 完成为什么还不算看见界面 | 2.9 问答二：`performLaunchActivity`（`ActivityThread.java` 行 3582）后还差 `onResume`、addView、等 VSync、绘制、SF 合成、`finishDrawingWindow` 共 6 步 | `onCreate` 只完成对象创建；真正可见要等 `onWindowsDrawn`（行 6467） |
+| 为什么全链路只有 3 次同步阻塞 | 2.9 问答一表：`startActivityAsUser`（`Instrumentation.java` 行 2016）、`addToDisplayAsUser`（`Session.java` 行 211/215）、`relayoutWindow`/`finishDrawing`（`WMS.java` 行 2333/2809）；其余是 `scheduleTransaction` 异步、Transaction 异步、BLAST 缓冲异步、VSync 回调 | App 主线程只在三处同步等 system_server；耗时大头往往在等 VSync 与绘制 |
+| 为什么有两拍 VSync | 2.6 节 `scheduleTraversals` 行 2322 等 App VSync；2.7 节 `BufferQueueLayer.onFrameAvailable` 行 368 只登记，等 SF VSync 后在 `MessageQueue.handleMessage` 行 51 合成；2.9 问答二 | 第 1 拍是 App 动手画，第 2 拍是 SF 取画合成；60Hz 下各约 16.7ms |
+| 首帧耗时从哪里算到哪里 | `ActivityStarter.java` 行 658 `notifyActivityLaunching` 起，到 `ActivityMetricsLogger.java` 行 723 `notifyWindowsDrawn` 算 `windowsDrawnDelayMs`（行 419/448）；`am start -W` 打印 `TotalTime`（`ActivityManagerShellCommand.java` 行 689） | 不是网传的 `mLaunchStartTime`（本基线无此字段），是从排队到系统认定可见的端到端 |
+| 输入为什么必须等通道建立 | 2.5 节：`WindowState.openInputChannel` 行 2874 建通道、行 2879 `copyTo` 回传、`ViewRootImpl.java` 行 1370 建 `WindowInputEventReceiver`；焦点经 `InputMonitor.java` 行 464 进 Transaction、`SurfaceFlinger.cpp` 行 3907 广播、`InputDispatcher.cpp` 行 590 监听 | 焦点正确但通道/广播任一环缺失，事件就到不了新页面 |
+
+**本轮过关标准**：合上文档，能用「下订单 → 排产 → 开线 → 建工位与传送带 → 两拍节拍器 → 质检点亮 → 记工时」讲清八个阶段，并说出「3 次同步 Binder、2 次等 VSync、`onCreate` 不等于可见」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 5 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：本基线里 `ActivityStack` 还在吗？栈到底由谁管？
+   - **答**：不在。`ActivityStack.java` 与 `ActivityStackSupervisor.java` 均已不存在；栈与调度职责由 `Task.java` 行 229 `class Task extends TaskFragment`、`TaskDisplayArea.java` 行 961 `getOrCreateRootTask`、`ActivityTaskSupervisor.java` 行 167 承担。
+   - **源码证据**：1.1 本基线校正第 1 条；2.2 节；6 章迁移清单；Q2。
+2. **追问**：输入焦点是怎么从 WMS 传到 native InputDispatcher 的？
+   - **答**：不再走 `IMS.setInputWindows`（Java 侧已不存在，只剩注释）。本基线由 `InputMonitor.java` 行 464 的 `mInputTransaction.setFocusedWindow(...)` 写入 `SurfaceControl.Transaction`，行 350 `t.merge(mInputTransaction)` 合入显示事务；SF 在 `SurfaceFlinger.cpp` 行 3907 `mWindowInfosListenerInvoker->windowInfosChanged(...)` 广播，native `InputDispatcher.cpp` 行 590 `addWindowInfosListener(mWindowInfoListener)` 监听。
+   - **源码证据**：2.5 节本基线核实结论；6 章迁移清单；Q5。
+3. **追问**：`onFrameAvailable` 会立刻合成吗？SF 帧循环入口还是 `onMessageReceived` 吗？
+   - **答**：不会。`BufferQueueLayer.cpp` 行 368 的 `onFrameAvailable` 只记 FrameTracer 时间戳、记 LayerHistory、把缓冲压入队列；真正合成在 `Scheduler/MessageQueue.cpp` 行 51 `Handler::handleMessage`：行 56 `compositor.commit`、行 60 `compositor.composite`。`onMessageReceived` 与 `INVALIDATE` 在本基线已无。
+   - **源码证据**：2.7 节；Q7、Q8；6 章迁移清单。
+4. **追问**：`onCreate` 完成是不是就代表用户看到界面了？中间有几次等 VSync？
+   - **答**：不是。`onCreate` 结束于 `ActivityThread.performLaunchActivity`（行 3582），后面还要 `performResumeActivity`（行 4791）、`handleResumeActivity`（行 4864）走 addView、`WMS.addWindow`（行 1480）建窗、`scheduleTraversals`（行 2322）等 VSync、`performTraversals`（行 2771）绘制、SF 合成（`MessageQueue.cpp` 行 51）、HWC present（`HWComposer.cpp` 行 516）、`finishDrawingWindow`（行 2809）与 `t.show`（`WindowSurfaceController.java` 行 261）；至少 2 次等 VSync，60Hz 下最坏叠加约 33ms。
+   - **源码证据**：2.9 问答二；Q3；8.1 第 2 条。
+5. **追问**：`am start -W` 的 `TotalTime` 很大但 `ThisTime` 很小，说明什么？首帧卡顿怎么分段定位？
+   - **答**：时间花在进程启动或前一个 Activity 的 pause，不在目标 Activity 自身绘制。定位按 2.9 问答三 6 段切：AMS 栈构建（`dumpsys activity activities`）、进程启动（`am start -W` 的 ThisTime/TotalTime 差值）、窗口创建（`dumpsys window windows`/`dumpsys input`）、绘制（`dumpsys gfxinfo 包名`/`atrace gfx view`）、合成（`dumpsys SurfaceFlinger --timestats`）、HWC present（合成策略/FrameTimeline，精确读取命令标注「需核实」）。
+   - **源码证据**：Q10；2.9 问答三表；5 阶段四命令块；8.2 排障顺序。
+6. **追问**：首帧可见由谁判定，`windowsDrawnDelayMs` 从哪来？
+   - **答**：App 画完调 `WMS.finishDrawingWindow`（行 2809）→ `WindowStateAnimator.commitFinishDrawingLocked`（行 263）推进到 `READY_TO_SHOW` → `WindowState.performShowLocked`（行 4745）→ `WindowSurfaceController.showRobustly`（行 251）中行 261 `t.show(mSurfaceControl)` → `ActivityRecord.onWindowsDrawn`（行 6467）→ `ActivityMetricsLogger.notifyWindowsDrawn`（行 723）算 `calculateDelay`，结果落 `TransitionInfoSnapshot.windowsDrawnDelayMs`（行 419/448）；起点是 `ActivityStarter.java` 行 658。
+   - **源码证据**：2.8 节；Q9；1.1 本基线校正第 5 条。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`onCreate` 完就可见」→ 错。后面还差 6 步、2 次等 VSync，`onWindowsDrawn`（`ActivityRecord.java` 行 6467）才被系统认定为可见（2.9 问答二、Q3、8.1）。
+- **反例 2**：「`addView` 是异步的」→ 错。`Session.addToDisplayAsUser`（行 211）是同步 Binder，App 主线程会阻塞到 WMS 返回 `outInputChannel`（8.1 第 3 条、2.4 节）。
+- **反例 3**：「本基线还有 `ActivityStack`、`setInputWindows`、`onMessageReceived`」→ 全错。第 6 章迁移清单逐条实测：`ActivityStack` 不存在、`setInputWindows` 仅命中注释、`onMessageReceived`/`INVALIDATE` 已无。
+- **反例 4**：「`onFrameAvailable` 会立刻合成」或「只等一次 VSync」→ 错。`BufferQueueLayer.cpp` 行 368 只登记，真正合成在 `MessageQueue.cpp` 行 51，中间隔着 SF VSync；全链路 2 次等 VSync（2.7 节、3.1 图、8.1 第 4 条）。
+- **反例 5**：「`TotalTime` 等于首帧绘制耗时」→ 不精确。它从 `notifyActivityLaunching`（行 658）算到 `notifyWindowsDrawn`（行 723），包含栈构建、进程启动、窗口建立、两次 VSync 等待与合成，是端到端时间（8.1 第 7 条、Q9）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「AMS 启动 Activity、WMS 画窗口」，说不出 8 阶段与 3 次同步 Binder → 回看 1.4、2.0、2.9 问答一。
+2. 把「`onCreate` 完成」「`draw` 完成」「`t.show`」混成一个时刻 → 回看 2.9 问答二、2.8 节、Q3。
+3. 说不出本基线三处迁移（`ActivityStack`→`Task`、`setInputWindows`→Transaction + `WindowInfosListener`、`onMessageReceived`→`MessageQueue.handleMessage`）→ 回看第 6 章迁移清单与 Q2/Q5/Q8。
+4. 说不出 `TotalTime` 起点 `notifyActivityLaunching` 行 658 与终点 `notifyWindowsDrawn` 行 723 → 回看 2.1、2.8、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一八阶段框架迁移到热启动、带转场动画的启动等场景。
+
+**三句话压缩版**：
+1. **是什么**：从 `startActivity` 到首帧上屏是横跨 App 进程、system_server（AMS/ATMS、WMS、IMS）、surfaceflinger、HWC HAL 与内核显示驱动的 8 阶段链路，只有 3 处同步 Binder、2 次等 VSync。
+2. **怎么走**：`Activity.startActivity` 行 5912 → `Instrumentation.execStartActivity` 行 1984/2016 同步 Binder → `ActivityTaskManagerService.startActivityAsUser` 行 1232 → `ActivityStarter.execute` 行 648/658 记录起点并建 Task → `ActivityTaskSupervisor.startSpecificActivity` 行 1039 拉进程 → `ActivityThread.handleResumeActivity` 行 4864 → `WindowManagerGlobal.addView` 行 304 → `WMS.addWindow` 行 1480 建三件套 → `openInputChannel` 行 2869/2879 回传通道、焦点经 `InputMonitor` 行 464 → `scheduleTraversals` 行 2322 → `performTraversals` 行 2771 → `BLASTBufferQueue` 行 2194 → `BufferQueueLayer.onFrameAvailable` 行 368 → `MessageQueue.handleMessage` 行 51 → `HWComposer.presentAndGetReleaseFences` 行 516 → `finishDrawingWindow` 行 2809 → `t.show` 行 261 → `onWindowsDrawn` 行 6467。
+3. **为什么/边界**：`onCreate` 不等于可见，系统以 `HAS_DRAWN` 与 `t.show` 收口，耗时字段是本基线的 `windowsDrawnDelayMs`（行 419/448）而非网传的 `mLaunchStartTime`；Zygote/InputDispatcher native/Scheduler 相位/HWC 与 FrameTimeline 精确命令属边界，按第 6 章标注「需核实」，不猜测。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画 4 个进程方框：App、system_server（AMS/ATMS + WMS + IMS）、surfaceflinger、HWC/内核。
+- 从左到右画 8 个阶段编号：① `startActivity` 行 5912/2016 同步 Binder ② `execute` 行 648/658 与 Task 复用 ③ `handleResumeActivity` 行 4864 与 `onCreate`/`onResume` ④ `addWindow` 行 1480 建 WindowState/SurfaceControl/InputChannel ⑤ `openInputChannel` 行 2869/2879 + `InputMonitor` 行 464 + `InputDispatcher` 行 590 ⑥ `scheduleTraversals` 行 2322 等 App VSync + `performTraversals` 行 2771 + BLAST 行 2194 ⑦ `onFrameAvailable` 行 368 等 SF VSync + `handleMessage` 行 51 + HWC 行 516 ⑧ `finishDrawingWindow` 行 2809 + `t.show` 行 261 + `onWindowsDrawn` 行 6467。
+- 在 ①④⑧ 处标「同步 Binder」（⑧含 `relayoutWindow` 行 2333），在 ⑥⑦ 处标「等 VSync」；画两条线：控制面（Binder/Transaction）与数据面（BLAST 缓冲），在 SF `composite` 行 2630 汇合。
+- 右侧写耗时首尾：`notifyActivityLaunching` 行 658 → `notifyWindowsDrawn` 行 723 → `windowsDrawnDelayMs` 行 419/448；底部写 `am start -W` 行 689/691 的 ThisTime/TotalTime/WaitTime。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：同一个 App 第二次启动（热启动）明显更快，请用本文八阶段框架说明热启动在哪些阶段跳过或简化。
+- 参考思路：按 2.9 问答五的分叉表：阶段 2 栈决策可能复用已有 Task，仅 `moveToFront`（`ActivityStarter.java` 行 1864/1869、`TaskDisplayArea.java` 行 969）；阶段 3 进程已存在，`ActivityTaskSupervisor.startSpecificActivity` 行 1039 的 `wpc.hasThread()` 为真，跳过 Zygote fork 与 `ActivityThread.main`（行 7895），生命周期通常只走 `onRestart`→`onStart`→`onResume`；阶段 4 窗口可能未销毁，只走 `relayoutWindow`（行 2333）与 show；阶段 6/7 若 Surface 未丢，可能只重放上一帧（`ViewRootImpl.java` 行 2177 `updateBlastSurfaceIfNeeded`）。优化重点：热启动保活进程 + 保活 Surface，冷启动缩短 fork/Application 与首帧绘制。
+- **参考思路的正确性提示**：分叉点行号来自 2.9 问答五与 2.3/2.4/2.6；热启动具体是否重画取决于现场窗口/Surface 状态，答题时以 `dumpsys activity activities`、`am start -W` 与 `dumpsys window windows` 的实际输出为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 3.1 的八阶段时序骨架，标出 3 次同步 Binder 与 2 次等 VSync，并写出每阶段一个实测方法行号（如 `Instrumentation.java` 行 2016、`WMS.java` 行 1480、`MessageQueue.cpp` 行 51）。
+2. 解释 `onCreate` 完成与 `onWindowsDrawn`（行 6467）之间差的 6 步，以及 `windowsDrawnDelayMs`（行 419/448）的计时首尾。
+3. 说出本基线三处迁移（`ActivityStack`→`Task`、`setInputWindows`→Transaction + `WindowInfosListener`、`onMessageReceived`→`MessageQueue.handleMessage`），并解释 `TotalTime` 大而 `ThisTime` 小说明什么。
+
+**回到原文补课路径**：
+- 总体框架与八阶段：回看 1.1、1.4、2.0、第 3 章 3.1。
+- 阶段 1-3（启动与生命周期）：回看 2.1、2.2、2.3、2.9 问答五。
+- 阶段 4-5（窗口与输入）：回看 2.4、2.5、Q4、Q5。
+- 阶段 6-7（绘制与合成）：回看 2.6、2.7、Q6、Q7、Q8。
+- 阶段 8 与耗时口径：回看 2.8、Q9、Q10、4 章末尾。
+- 迁移清单与边界：回看第 6 章迁移清单、8.1 易错点、8.2 调试入口、8.4 面试陷阱。

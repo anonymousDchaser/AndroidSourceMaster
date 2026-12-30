@@ -457,3 +457,101 @@ HWC display 0:
 | 8 | 崩溃 | tombstone/logcat | SF/HWC 崩溃 |
 
 > 取证时先固定「同一 Layer、同一时间段」，再做 App 与 SF 的对比；不同 Layer/不同时段的数字没有可比性。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把命令表再抄一遍，而是把「会敲 dumpsys」变成「会按取证清单固定证据、对齐时间戳、做出归因」。先用 ZPD 找到自己缺哪段脚手架，再用费曼三轮：第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到没见过的现场。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | adb shell 能进设备；dumpsys/logcat 能抓输出；掉帧、黑屏、花屏是不同症状 | 不看本文能说出「为什么状态快照不足以判断掉帧」 | 答不出先补 1.2 节 `--latency` 与 `dumpsys` 的差别 |
+| 最近发展区（借力可学会） | `dumpsys SurfaceFlinger` 参数入口（行 6080-6085 等）、`--latency` 三元组算法与掉帧/延迟判据、关键段落与异常判断、FrameTimeline 归因、`gfxinfo framestats` 列读法、Perfetto/atrace 抓取、现场取证清单与常见误判 | 借助 2.1-2.6 节参数与字段表，能对一个现场写出「抓什么 → 怎么算 → 归哪段 → 证据固定」 | 先看 1.3 入口地图与 8.10 取证清单 → 合上文档口述四段对齐方法 → 只卡壳处回看 2.x 与 8.x |
+| 超出当前区（暂不要求） | HWC 厂商驱动细节、DPU 内部、Perfetto 自定义数据源与 SQL 分析、新版 SF 内部差异 | 知道它们属驱动/工具/版本边界即可 | 读第 6 章边界说明；需要时看 `sf/10_version_diff`、`sf/09_troubleshooting` |
+
+**先行组织者（读前 30 秒）**：把 SF 调试想成「交警查一起多车追尾」——先看路口状态（dumpsys 的 Display/Layer/Composition/HWC 段），再调四个路口的监控录像逐帧对齐（`gfxinfo framestats` 是 App 路口、`--latency` 是 SF 路口、FrameTimeline/Perfetto 是全局时间轴），把每帧的「App 完成时间、帧就绪时间、期望上屏时间、实际上屏时间」摆在同一时间轴上；谁晚到、晚在哪一段，用 `frameReadyTime` 与 `actualPresentTime` 就能分清是 App 还是 SF/HWC。取证时只比同一 Layer、同一时间段，别拿不同路口的录像混着对。
+
+**本专题 3 个代码锚点（记住这 3 处，排查就有落点）**：
+1. dumpsys 参数入口：`SurfaceFlinger.cpp` 行 6080 的 `--latency`、行 6081 的 `--latency-clear`、行 6085 的 `--timestats`；处理方法在行 6160 `dumpStatsLocked`、行 6188 `dumpTimeStats`、行 6192 `dumpFrameTimeline`、行 6417 `dumpAllLocked`。
+2. 逐帧时间与 App 时间线：`--latency <Layer>` 三列 `desiredPresentTime`/`actualPresentTime`/`frameReadyTime`（8.7 节样例，单位 ns），`dumpsys gfxinfo <pkg> framestats` 的 `IntendedVsync`、`DrawStart`、`PerformTraversalsStart`、`IssueDrawCommandsStart`、`SwapBuffers`、`FrameCompleted`。
+3. FrameTimeline 与抓取：`FrameTimeline/FrameTimeline.h` 行 279/297/355 与 `FrameTimeline.cpp` 行 829/854 的 `addSurfaceFrame`；Perfetto 命令 `adb shell perfetto -o /data/misc/perfetto-traces/trace -t 10s -s gfx view wm sched freq idle binder_driver`；BufferQueue 等待路径见 `BufferQueueProducer.cpp:454`、`BufferQueueConsumer.cpp:78`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借入口地图起步）**：不用 FrameTimeline、Fence、Perfetto 这些词，把「屏幕出问题怎么固定证据、判断谁慢」讲明白。
+
+**我的 30 秒人话版**：
+> 手机画面出问题，先别急着下结论，要像查监控一样按顺序取证。第一步看系统状态快照：屏幕有没有亮、那个窗口的图层在不在、可不可见、里面有没有排队的画面、是硬件直接叠的还是用显卡拼的。第二步看逐帧记录：每一帧应用多久准备好、系统期望它什么时候上屏、实际上什么时候上屏；如果应用准备好就晚了，是应用慢；如果应用早就准备好但上屏晚了，是系统或硬件慢；两帧上屏间隔明显超过刷新周期，就是掉帧。第三步抓一段完整时间轴，把应用画图、系统拼图、硬件的耗时对齐看，确认卡在哪一段。取证时一定要固定同一个窗口、同一段时间来比，不同窗口或不同时段的数字没有可比性。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「系统状态快照」里到底看哪几段 | 2.3 节表格：`Display`（分辨率/刷新率/power mode）、`Layer`（名称/Z/可见性/alpha/buffer 数）、`Composition type`（DEVICE/CLIENT/SOLID_COLOR）、`HWC`（validate/present/fence）、`FrameTimeline`；参数入口在 `SurfaceFlinger.cpp` 行 6080-6085（2.1 节） | 先看 Layer 是否存在/可见/buffer 数，再看合成方式与 HWC validate/present，最后看 FrameTimeline |
+| 「逐帧记录」三列怎么算掉帧与延迟 | 2.2 节与 8.7 节：三列 `desiredPresentTime`/`actualPresentTime`/`frameReadyTime`（ns）；帧间隔 = 相邻 `actualPresentTime` 差，掉帧 = 间隔 > 1.5 × 周期，延迟 = actual - desired；`frameReadyTime` 晚于 desired 是 App 侧晚，ready 早但 actual 晚是 SF/HWC 侧晚 | 刷新周期 = 1e9 / 刷新率（60Hz ≈ 16.67ms）；只比同一 Layer 的时间序列 |
+| 「完整时间轴」抓什么、看什么 | 2.5 节 gfxinfo `framestats` 列（`IntendedVsync`、`DrawStart`、`SwapBuffers`、`FrameCompleted` 等）；2.6 节 Perfetto 命令与 atrace 命令；重点看 `SurfaceFlinger` 的 composite、`BufferQueue` 的 dequeue/queue、`HWC` 的 validate/present | gfxinfo 是 App 侧时间线，Perfetto/atrace 把四段放同一时间轴；`FrameCompleted - IntendedVsync` 是端到端 |
+
+**本轮过关标准**：合上文档，能按「状态快照 → 逐帧时间 → 时间轴归因」讲清调试顺序，并说出 `--latency` 三列的含义与掉帧判定公式。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出本专题最容易误判的地方。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：掉帧时怎么判断是 App 还是 SF？只有 `--latency` 够不够？
+   - **答**：用 `--latency <Layer>` 看 `frameReadyTime` 与 `actualPresentTime`：App 晚（ready 晚于 desired）是 App 侧；ready 早但 actual 晚是 SF/HWC 侧；再结合 `dumpsys gfxinfo <pkg> framestats` 看 App 的 `FrameCompleted - IntendedVsync`、`DrawStart - PerformTraversalsStart`、`SwapBuffers - IssueDrawCommandsStart`，以及 Perfetto 的 jank 类型。不够——`--latency` 给逐帧时间，FrameTimeline/Perfetto 才能给出「为什么晚」的归因；别只看平均帧率，要看 P90/P99。
+   - **源码证据**：2.2 节算法、8.7 节计算、Q1、8.9 节第 1/2 条。
+2. **追问**：`--latency` 输出的三列顺序和含义在不同版本一样吗？能拿两个 Layer 的行直接比吗？
+   - **答**：不一定，不同版本列顺序/含义可能不同，先确认基线；而且不同 Layer/不同时段的数字没有可比性，取证要先固定「同一 Layer、同一时间段」（8.7 节注意、文末提示、8.9 节第 5 条）。
+   - **源码证据**：2.2 节表头说明、8.7 节样例与注意、文末取证提示。
+3. **追问**：黑屏但系统有声音、触摸正常，怎么查？Layer 存在却黑屏可能是什么原因？
+   - **答**：用 `dumpsys SurfaceFlinger` 看目标 Layer 是否存在、可见、buffer 数；`dumpsys window` 看窗口 `mHasSurface`；`dumpsys SurfaceFlinger --latency` 看是否有 present。Layer 存在但无 buffer → App；有 buffer 但 present 失败 → HWC。还要看 HWC 段 validate/present 与 fence（8.8 节样例），以及分层排查 App 是否出帧 → BufferQueue 是否有 queued buffer → SF 是否 latch → HWC validate/present 是否成功 → 面板是否亮。
+   - **源码证据**：Q2、8.8 节 dumpsys 段落实例、8.10 节取证清单。
+4. **追问**：BufferQueue 卡死/`dequeue` 超时，dumpsys 里看什么？和 fence 什么关系？
+   - **答**：看 `queued-frames`、`frame-dropped`：queued-frames 持续满、frame-dropped 增长，说明消费者不 release 或槽位耗尽、生产/消费线程阻塞或 fence 不 signal；等待路径见 `BufferQueueProducer.cpp:454` 与 `BufferQueueConsumer.cpp:78`。fence 不 signal 会表现成卡死（8.5 节第 3 条）。
+   - **源码证据**：Q4、8.3 节案例三、8.5 节易错点。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「只看平均帧率就能说明流畅」→ 错，要看 P90/P99 与逐帧时间（8.5 节第 1 条、8.9 节第 2 条）。
+- **反例 2**：「把 `frameReadyTime` 当上屏时间」→ 错，上屏看 `actualPresentTime`（8.9 节第 1 条）。
+- **反例 3**：「ready 晚也是 SF 问题」→ 错，ready 晚是 App 侧（8.5 节第 2 条、2.2 节）。
+- **反例 4**：「忽略 fence」→ fence 不 signal 会表现成卡死（8.5 节第 3 条）。
+- **反例 5**：「HWC 回退 Client 就是 bug」→ 先看能力/策略（8.5 节第 4 条、Q7）。
+- **反例 6**：「把全量 dumpsys 贴进问题单 / 量产机长期开全量 Perfetto」→ 第 6 章明确不做，且全量 Perfetto 标签太多会丢事件/占空间（8.5 节第 5 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会贴 dumpsys 原文，说不出要看哪几段、异常怎么判 → 回看 2.3 节表格与 8.8 节实例。
+2. 算不清掉帧与延迟，或分不清 `frameReadyTime` 与 `actualPresentTime` → 回看 2.2 节、8.7 节。
+3. 不知道 gfxinfo `framestats` 哪些列对应哪段耗时 → 回看 2.5 节与 8.1 节案例一。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘四段时间轴」讲清 SF 调试方法，并能把「固定同一对象同一时段 → 状态 → 逐帧 → 归因 → 固定证据」迁移到没见过的现场。
+
+**三句话压缩版**：
+1. **是什么**：SF 调试的关键是把 App 帧、BufferQueue、SF 合成、HWC present 四段的时间戳对齐；`dumpsys SurfaceFlinger` 给状态，`--latency` 给逐帧时间，Perfetto/FrameTimeline 给归因。
+2. **怎么走**：先按 8.10 清单取证——`dumpsys SurfaceFlinger` 看 Layer/Composition/HWC 段 → `--latency <layer>` 算帧间隔、掉帧、延迟并分 App/SF-HWC → `dumpsys gfxinfo <pkg> framestats` 看 App 各阶段耗时 → `adb shell perfetto -o /data/misc/perfetto-traces/trace -t 10s -s gfx view wm sched freq idle binder_driver` 做全局时间轴 → 必要时 `atrace -t 10 -b 8192 gfx view wm sched freq idle binder_driver`、`lshal` 看 composer、tombstone/logcat 看崩溃。
+3. **为什么/边界**：状态快照看不出掉帧，逐帧时间才能算；判断靠 `frameReadyTime` 与 `actualPresentTime` 的先后；FrameTimeline 把 jank 归因到 App/SF/Display 阶段；HWC 厂商驱动细节、DPU 内部、新版差异属边界；禁止把全量 dumpsys 贴进问题单、不在量产机长期开全量 Perfetto。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条横向时间轴，分四段并排：App（`gfxinfo framestats`：`IntendedVsync` → `DrawStart` → `SwapBuffers` → `FrameCompleted`）、BufferQueue（`dequeue 454` / `queue` / `acquire 78` / `release`）、SF（`--latency`：`desiredPresentTime`、`frameReadyTime`、`actualPresentTime`；`--timestats`）、HWC（validate/present、fence）；左边写取证顺序：`dumpsys SurfaceFlinger` → `--latency` → `gfxinfo framestats` → Perfetto；右上角写公式：周期 = 1e9/刷新率、掉帧 > 1.5×周期、延迟 = actual - desired；右下角写「只比同一 Layer、同一时段」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：用户反馈「滑动列表间歇卡顿，但平均帧率看起来正常」，用本文框架怎么写一份取证报告？
+   - 参考思路：按 8.1 案例一取证——`dumpsys gfxinfo <pkg> framestats > gfx.txt`、`dumpsys SurfaceFlinger --latency <layer> > latency.txt`、Perfetto 抓 `gfx view wm sched freq`；看 P90/P99 而非平均；用 `FrameCompleted - IntendedVsync` 判断 App 是否偶发超时，用 `--latency` 的 ready 早 actual 晚判断 SF/HWC；再看 Perfetto 里是 GPU、HWC present 还是合成回退；最后按「控制变量（同一 Layer、同一时段）」整理时间戳与结论。
+   - **参考思路的正确性提示**：帧统计字段名与版本有关（8.7 节注意）；报告里应注明基线与命令完整输出，避免只截一行。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出四段时间轴并标出 6080 / 6081 / 6085 / 6160 / 829 / 454 / 78 七个锚点，各配一个命令或参数。
+2. 给定一组 `--latency` 三元组，算出帧间隔、是否掉帧、延迟，并判断 App 晚还是 SF/HWC 晚。
+3. 解释「为什么平均帧率正常仍可能卡顿」「为什么不同 Layer 的数字不能混比」「为什么全量 Perfetto 不能长期开」。
+
+**回到原文补课路径**：
+- 参数与字段：重读 2.1-2.2、8.7 节。
+- 关键段与实例：重读 2.3、8.8 节。
+- 归因与案例：重读 2.4-2.6、第 4 章 Q1-Q5、8.1-8.3、8.5/8.9/8.10；故障树见 `sf/09_troubleshooting`，性能方法见 `sf/06_performance`，版本差异见 `sf/10_version_diff`。
+
+---

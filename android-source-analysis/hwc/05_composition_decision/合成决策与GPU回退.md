@@ -586,6 +586,97 @@ adb shell dumpsys SurfaceFlinger --displays
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「谁画这一层」的决策链从「背枚举值」练成「讲得出责任边界」：先用 ZPD 定位对 Composition 类型、SF 侧强制回退与 HAL changed 回退的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道一帧由多层叠加，知道 GPU 与显示硬件都能完成叠加 | 能说出「交给 GPU 合成和交给硬件叠加各是什么意思」 | 答不出回看 1.1 |
+| 最近发展区（借力可学会） | Composition 七个类型与变更许可、SF 只写期望类型、HAL 在 validate 判定能力、六类 SF 侧强制 Client 条件、`applyChangedTypesToLayers` 合法性校验、client target 落地与 fence 合并 | 借助 2.1-2.6 的代码锚点，能复述「写期望 → HAL 回 changed → 合法性校验 → 改写层状态 → GPU 画 client target → setClientTarget」 | 先看 2.1/2.3/2.4 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | HAL 内部 plane 分配算法、pixel format 能力判定、RenderEngine 逐层绘制细节 | 知道属于厂商 HAL 与 RenderEngine 边界即可 | 读第 6 章边界说明，不猜测服务端内部 |
+
+**先行组织者（读前 30 秒）**：把合成决策想成「餐厅分菜」——SF 先按菜品特点写一份「建议这道菜给硬件窗口做还是给中央厨房做」的单子；硬件窗口（HAL）验菜时说哪些做不了，便把那些改回中央厨房（GPU）做；有几种情况 SF 自己就知道硬件肯定做不了（安全层、非法旋转、色彩空间不支持、圆角、变换不支持），于是直接写中央厨房，免得白送一趟。
+
+**本专题 3 个代码锚点（记住这 3 处，回退主线就散不了）**：
+1. `OutputLayer.cpp:649-673` 的 `writeCompositionTypeToHWC`：`行 656` 强制覆写 `CLIENT`，`行 666` 调 `setCompositionType`。
+2. `Display.cpp:341-358` 的 `applyChangedTypesToLayers` 与 `OutputLayer.cpp:769-782` 的 `applyDeviceCompositionTypeChange`：changed 落地与 `detectDisallowedCompositionTypeChange` 校验。
+3. `Output.cpp:1287` 与 `:1299`：只在 `usesClientComposition || flipClientTarget` 时 dequeue，RenderEngine 在 `composeSurfaces` 画 client target。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 overlay、plane、client target 这些词，讲清「每层画面到底由谁画，画不了怎么办」。
+
+**我的 30 秒人话版**：
+> 一帧里有好多层画面，有的可以由显示硬件直接叠出来，有的必须由 GPU 先合成一张大图再交给硬件显示。SF 先给每层写一个「打算让谁画」的建议值，但并不自己判断硬件行不行。等硬件服务检查时说「这几层我叠不了，你改成 GPU 画」，SF 会先核对这个改动是否合乎规矩，再把层状态改成 GPU 画。然后 GPU 把需要它画的层合成到一张大图里，SF 把这张大图交给硬件服务，最后一起显示。另外有些情况 SF 一开始就知道硬件肯定不行——比如安全内容放到不安全屏幕、旋转角度非法、色彩空间不支持、有圆角装饰——就不送检查，直接让 GPU 画。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么 SF 不能直接把所有层都交给 GPU | `Output.cpp:1287` 只在需要时才 dequeue client target，`Composition.aidl:26-33` 说明硬件叠合可省 GPU 全屏读写 | 硬件能叠的层交 GPU 会多一次全屏合成与带宽消耗 |
+| 硬件乱改类型怎么办 | `OutputLayer.cpp:737-762` 的 `detectDisallowedCompositionTypeChange`，`行 758` 打 `ALOGE` | SF 会按契约校验 changed 合法性，`DEVICE/SOLID_COLOR` 只允许改 `CLIENT` |
+| 为什么 SF 侧没有 plane 数量代码 | 本文 1.4 与 Q6 实测 `CompositionEngine/src/` 无 plane 计数，`HWComposer.cpp:479` 收 changedTypes | plane 是否够用属厂商 HAL 能力，SF 只能通过 changed 得知结果 |
+
+**本轮过关标准**：合上文档，能用「建议值 + 硬件退回 + 合法性校验 + GPU 大图 + 主动强制」讲清决策过程，并说出「哪类层 HAL 不允许再改走」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`chooseCompositionStrategy` 名字叫策略，策略到底在 SF 还是在 HAL？
+   - **答**：决策在 HAL 的 validate；`chooseCompositionStrategy` 只做 displayId 转换与转发 `getDeviceCompositionChanges`，回包由 `applyCompositionStrategy` 应用并反算两个 uses 标志。
+   - **源码证据**：`Display.cpp:264-309` 的 `行 284` 转发、`Display.cpp:311-323` 的 `行 321-322`、`HWComposer.cpp:407`。
+2. **追问**：`Composition.aidl` 的七个值里，哪些能被 HAL 改？`CLIENT` 能不能被改走？
+   - **答**：`CLIENT` 不可被改（`Composition.aidl:30-31` 明文禁止）；`DEVICE`/`SOLID_COLOR` 只能被改成 `CLIENT`；`CURSOR`/`SIDEBAND`/`DISPLAY_DECORATION` 可改 `DEVICE` 或 `CLIENT`。
+   - **源码证据**：`Composition.aidl:24-89`、`OutputLayer.cpp:737-755` 的 switch、`OutputLayer.cpp:778` 的应用前校验。
+3. **追问**：本基线到底有没有 `Refresher`？第 6 个类型是什么？
+   - **答**：没有 `Refresher`；第七个值是 `DISPLAY_DECORATION`，对应挖孔屏与圆角装饰层，配套能力查询 `getDisplayDecorationSupport`。
+   - **源码证据**：`Composition.aidl:88`、`HWC2.cpp:629-634`、8.3 节实测 grep 结论。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「SF 按 plane 数决定 GPU 回退」→ 错。SF 侧无 plane 计数（Q6），plane 超限由 HAL 经 `getChangedCompositionTypes`（`HWComposer.cpp:479`）请求。
+- **反例 2**：「SF 判 pixel format 是否支持」→ 错。SF 侧只判 `isDataspaceSupported`（`OutputLayer.cpp:351`、`DisplayColorProfile.cpp:379`），pixel format 由 HAL 的 `clientTargetProperty` 指定（`Display.cpp:383-395`）。
+- **反例 3**：「虚拟屏与物理屏 client target 完全同路」→ 错。物理屏走 `FramebufferSurface.cpp:168`，虚拟屏走 `VirtualDisplaySurface.cpp:267` 还要设置 output buffer（8.1 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 把 `writeCompositionTypeToHWC` 说成「直接通知 HAL 提交」→ 回看 2.3 与 `AidlComposerHal.cpp:707-712` 的写队列事实。
+2. 说不出 SF 侧主动强制的六类条件加圆角 → 回看 2.4 与 Q5。
+3. 解释不了 `requiresClientComposition` 的依据 → 回看 2.5 与 `OutputLayer.cpp:727-730`。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清决策与回退，并能把「SF 给建议、HAL 做能力判定、SF 校验并应用」的框架迁移到其它能力协商场景。
+
+**三句话压缩版**：
+1. **是什么**：合成决策回答每层由 GPU 还是硬件画，SF 写 `Composition` 期望值，HAL 在 validate 时用 changed 请求把叠不了的层改回 `CLIENT`。
+2. **怎么走**：`OutputLayer.cpp:649-673` 写期望（`行 666`）→ `Display.cpp:264` 转发 `getDeviceCompositionChanges` → `HWComposer.cpp:479` 收 changed → `Display.cpp:341-358` 逐个应用并经 `OutputLayer.cpp:778` 校验 → `Output.cpp:1299` GPU 画 client target → `Output.cpp:1622` flip 后 setClientTarget → present。
+3. **为什么/边界**：CLIENT 不可被 HAL 改走保证单向回退；SF 侧 6 类条件提前强制避免白送；plane 数与 pixel format 归 HAL；HAL 内部实现属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧写 `OutputLayer` 方框，画两个入口箭头：上面「`forceClientComposition` 判定（`行 302` 清零 → `行 309` secure/ROT_INVALID、`行 351` dataspace/前端强制、`行 552` colorTransform UNSUPPORTED、`行 765` 圆角）」，下面「默认期望值」；两条汇入 `writeCompositionTypeToHWC`（标 `行 656` 覆写 CLIENT、`行 666` setCompositionType、`AidlComposerHal.cpp:710` 写队列）→ 箭头到 `HAL validate` → 回箭头 `changedTypes`（`HWComposer.cpp:479`）→ 校验框 `detectDisallowedCompositionTypeChange 行 778` → 改写 `hwcCompositionType 行 781` → 右侧 `requiresClientComposition 行 729` → GPU `composeSurfaces 行 1299` → `dequeueRenderBuffer 行 1287` 判断 → `postFramebuffer 行 1622` → `present`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把「SF 提议 → HAL 拒绝并给原因 → SF 校验后接受」的框架迁移到「某层色彩变换不被支持」这一场景，走的是哪条路径？
+- 参考思路：这是 SF 侧主动强制路径——`setColorTransform` 返回 `UNSUPPORTED` 时 `OutputLayer.cpp:552` 置 `forceClientComposition = true`，随后 `writeCompositionTypeToHWC` 的 `行 654` 覆写为 `CLIENT`，不依赖 HAL changed；但最终仍要由 HAL 校验变化合法性（`行 778`）。
+- **参考思路的正确性提示**：该路径依据本文 2.4 实测，若 HAL 同时返回 changed，合法性校验同样生效。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「SF 主动强制」与「HAL changed 回退」两条路径，并标出 `行 656`、`行 479`、`行 781`。
+2. 解释为什么 CLIENT 层不能被 HAL 改走，并说出 changed 合法性校验允许哪些变更。
+3. 给定「某层始终被 GPU 合成导致功耗高」，从 SF 主动强制条件、dataspace/colorTransform 日志、HAL changed 三方面给出排查顺序。
+
+**回到原文补课路径**：
+- 枚举与许可：回看 2.1 与 1.1、1.5。
+- 策略转发与期望写入：回看 2.2、2.3。
+- 回退触发与 changed 落地：回看 2.4、2.5、2.6。
+- 面试巩固：回看第 4 章 Q1-Q10 与第 8 章易错点；上下游读 `hwc/04_validate_present`、`hwc/06_virtual_display`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

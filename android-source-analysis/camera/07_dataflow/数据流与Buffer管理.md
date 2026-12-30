@@ -563,6 +563,102 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程内存映射、生产者/消费者模型、fence 是「同步信号」的直觉 | 不看本文能说出「为什么零拷贝需要共享内存 + 同步信号」 | 答不出先补 1.2 节 fence 动机；否则直接进入 1.4 全链路图 |
+| 最近发展区（借力可学会） | `StreamBuffer` 三件套（`bufferId`/`native_handle`/fence）、`Camera3Stream::getBuffer`/`returnBuffer` 借还记账、`Camera3OutputUtils` 按帧聚合、`queueBufferToConsumer` 投递、BufferQueue 槽位背压、`ImageReader.maxImages` | 借助 2.1-2.6 代码锚点，能复述一帧 buffer 六步生命周期并指出每步失败表现 | 先看 1.4/1.6 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | Gralloc 分配器（ION/DMA-BUF）、fence 内核 sync_file 实现、BufferQueue 完整槽位状态机、厂商 HAL 内部转格式 | 知道它们属于图形系统与 HAL 边界即可 | 读第 6 章边界说明；BufferQueue 细节见 `sf/04_buffer_queue` 专题 |
+
+**先行组织者（读前 30 秒）**：把一帧画面想成「图书馆里的一本书」——书（gralloc buffer）只有一本，不复印；管理员（CameraService）只登记「书现在在谁手里、有没有被借走」，并把书从作者（HAL）转交到读者（Surface/ImageReader）；书里夹着一张「可读便签」（release fence）和一张「可写便签」（acquire fence），谁先谁后看便签，不看时钟。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `types.hal` 行 428 的 `StreamBuffer`：行 434 `streamId`、行 448 `bufferId`、行 465 `handle`；首次给 handle、之后只给 `bufferId`。
+2. `Camera3Stream.cpp` 行 650 的 `getBuffer`（借出并登记 `mOutstandingBuffers`，行 703）与行 740 的 `returnBuffer`（归还），行 682 的超时日志说明在等消费者还 buffer。
+3. `Camera3OutputStream.cpp` 行 341-345 的 `queueBufferToConsumer`：只调一行 `consumer->queueBuffer`，把 `ANativeWindowBuffer` 与 release fence 投进 BufferQueue。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 gralloc、fence、HAL 这些词，把「相机画面怎么送到屏幕上和 App 里」讲明白。
+
+**我的 30 秒人话版**：
+> 相机拍出的每一帧画面，系统只准备几块固定的「共享画板」，不会每帧复印一份。相机把画面画在其中一块上，画完在画板边贴张「可以看了」的便签；中转程序只记「这块画板现在归谁用」，把它交给显示或 App；App 看完要在画板边贴「可以再画了」的便签并还给系统，相机才能接着用这块画板。画板一共没几块，谁看得慢、不还画板，相机就只能干等。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么每帧不用重新送画板地址 | `types.hal:448` 的 `bufferId` 与 `:453-458` 的规则：首次给 `handle`，之后只给 `bufferId`、`handle` 置空（1.2 节第 1 点、2.1 节） | 画板有固定工号，跨进程只传工号，HAL 自己按工号找地址 |
+| 两张便签分别贴给谁 | 请求方向框架给 HAL `acquire_fence`（可写）；结果方向 HAL 给 `release_fence`（可读）（1.2 节第 2 点、2.5 节表） | 画前等「可写」便签，看前等「可读」便签 |
+| 画板为什么会被「借空」 | `Camera3Stream.cpp:650` `getBuffer` 借出、`Camera3Stream.cpp:682` 超时日志、`:740` `returnBuffer` 归还（2.2 节、1.6 节第 3 条） | 消费者不还画板，下一次 `getBuffer` 会一直等直到超时，表现为掉帧 |
+| 相机一次回一半结果行不行 | `Camera3OutputUtils.cpp:467` 按 `frameNumber` 查 `inflightMap`（`:501-517`）聚合后再 `returnOutputBuffers`（`:685`）（2.4 节） | 元数据和画面可以分几次到，中转程序按帧号凑齐再统一交出去 |
+
+**本轮过关标准**：合上文档，能用「共享画板 + 两张便签 + 借还登记」讲清一帧六步生命周期，并说出「不还画板会卡住请求线程」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`acquire_fence` 名字里带 acquire，为什么说是给 HAL 的「可写」信号？
+   - **答**：命名参照系是框架，不是消费者：框架把 buffer acquire 出来交给 HAL 写，所以这个 fence 表示「等上一轮用完，HAL 才能写」；结果方向的 `release_fence` 才是「HAL 写完，消费者可读」（1.5 节概念校正表、1.6 节末尾、8 节易错点一）。归还方向消费者 `releaseBuffer` 时也可能带 fence（Q3）。
+   - **源码证据**：`types.hal:465` 之后的字段定义；1.2 节第 2 点。
+2. **追问**：`Camera3Stream::getBuffer`（`Camera3Stream.cpp:650`）超时，是在等 HAL 吗？
+   - **答**：不是，它等的是消费者把 buffer 还回来（`:682` 日志 `wait for output buffer return timed out`）。常见原因：App 侧 `ImageReader` 取帧不 `close()`、消费者处理太慢、`max_buffers` 配太少；超时后请求线程走 `cleanUpFailedRequests` 并可能停掉重复请求（`Camera3Device.cpp:3470-3475`）（2.2 节易错点、Q4）。
+   - **源码证据**：2.2 节代码段；2.5 节表；Q4。
+3. **追问**：HAL 的 `processCaptureResult` 可以分多次回，框架怎么知道一帧齐了？齐了之后走哪几步？
+   - **答**：`Camera3OutputUtils::processCaptureResult`（`Camera3OutputUtils.cpp:467`）以 `frameNumber` 查 `inflightMap`（`:472`、`:500-517`），元数据与 buffer 齐了或部分到达时暂存 pending，最后由 `returnOutputBuffers`（`:685`）逐块调 `Camera3Stream::returnBuffer`（`:740`）；`returnBufferLocked`（`Camera3OutputStream.cpp:347`）再走 `queueBufferToConsumer`（`:341-345`）入队，错误/丢帧/时间戳为 0 则 `cancelBuffer`（`:482`）直接回池（2.4 节、1.6 节第 4 点）。
+   - **源码证据**：2.4 节两段代码；1.6 节生命周期第 3-4 步。
+4. **追问**：同一块 buffer 被 HAL 重复归还会怎样，框架怎么防？
+   - **答**：会造成同一块 buffer 被两个请求同时写，出现撕裂或花屏。`isOutstandingBuffer`（`Camera3Stream.cpp:710`）检查未归还列表，`returnBuffer` 发现未知 buffer 直接返回 `BAD_VALUE`（`:747-750`），`removeOutstandingBuffer`（`:725`）在归还时注销；HAL 侧也要按 `bufferId` 记账（Q10）。
+   - **源码证据**：2.2 节 `mOutstandingBuffers` 登记（`:703`）；Q10。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Camera2 把图像推给 View，View 就是消费者」→ 错。预览的 `SurfaceView` 只是持有生产者侧 `Surface`；像素由 SurfaceFlinger 消费并合成，`TextureView` 能显示是因为它内部又做了一层纹理合成（1.6 节第 2 条）。
+- **反例 2**：「CameraService 会拷贝像素，所以 buffer 归还的是数据副本」→ 错。它传的是 handle 与 fence，归还的是所有权；像素一直在 gralloc 内存里写一次、读一次（1.4 节评述、1.6 节第 1 条）。
+- **反例 3**：「buffer 归还靠 GC / `Image` 会自动回收」→ 错。必须显式 `returnBuffer` 或 App `Image.close()`，否则流池耗尽、请求超时（1.5 节表、8 节易错点二）。
+- **反例 4**：「`ImageReader` 默认 `maxImages` 够用，设大点更稳」→ 错。Builder 默认 `mMaxImages = 1`（`ImageReader.java:928`），业务必须按「处理速度 × 帧率 + 1」估算；太大增加内存与延迟（2.6 节、Q7）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「零拷贝」，说不出行 650 / 740 / 341 / 467 四个锚点 → 回看 1.3、2.2-2.4。
+2. 把 `acquire_fence` 与 `release_fence` 的等待方说反 → 回看 1.5 节概念校正表、1.6 节末尾、Q3。
+3. 说不出 `maxImages`、`getBuffer` 超时、消费者慢三者之间的因果 → 回看 1.6 节第 3 条、2.6 节、Q4、Q7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「共享画板 + 借还登记 + 两张便签」的框架迁移到 SurfaceFlinger 的 BufferQueue 或其他 Buffer 队列消费者场景。
+
+**三句话压缩版**：
+1. **是什么**：Camera 数据流是一条零拷贝流水线：HAL 填 gralloc buffer → `Camera3Stream` 用 `StreamBuffer`（`streamId`/`bufferId`/`handle` + 双向 fence）记账与换手 → `Camera3OutputStream::queueBufferToConsumer`（`:341-345`）投进 BufferQueue → App 的 Surface/ImageReader 取走归还。
+2. **怎么走**：`getBuffer` 行 650 借出并登记 → HAL 等 `acquire_fence` 写、给 `release_fence` → `processCaptureResult` 行 467 按 `frameNumber` 聚合 → `returnOutputBuffers` 行 685 → `returnBuffer` 行 740 → `queueBufferToConsumer` 行 341 → 消费者 `acquireBuffer`（`BufferQueueConsumer.cpp:78`）→ `releaseBuffer`（`:442`）→ 槽位回 `dequeueBuffer`（`BufferQueueProducer.cpp:454`）。
+3. **为什么/边界**：编号复用省 Binder 开销、双向 fence 让 CPU 不等 GPU、槽位与 `maxImages` 形成背压；Gralloc 分配器、fence 内核实现与 BufferQueue 完整状态机属于图形系统边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 横轴六步：借出（`getBuffer` 650）→ 生产（HAL 写）→ 归还（`processCaptureResult` 467 → `returnBuffer` 740）→ 入队（`queueBufferToConsumer` 341）→ 消费（`acquireBuffer` 78）→ 释放（`releaseBuffer` 442 → `dequeueBuffer` 454）；在「借出」和「生产」之间标 `acquire_fence` 箭头，在「归还」到「消费」之间标 `release_fence` 箭头；下方画 BufferQueue 方框标 `max_buffers` 与 `maxImages` 背压链；左侧写 `StreamBuffer` 四字段。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：SurfaceFlinger 的 `BufferQueue` 与 Camera 数据流用的是同一套缓冲机制，二者在「生产/管理/消费」三角色上有什么同与不同？
+- 参考思路：同——都是 BufferQueue 槽位 + acquire/release fence + 显式 release 归还；不同——Camera 链路多一层 `Camera3Stream` 池与 `StreamBuffer` 记账，生产者是 HAL 而不是 App 的 GPU 绘制，消费者可以是 SurfaceFlinger、MediaCodec 或 `ImageReader`（1.6 节三角色表）。BufferQueue 细节见 `sf/04_buffer_queue/BufferQueue与缓冲管理.md`。
+- **参考思路的正确性提示**：SurfaceFlinger 侧行号不在本文基线，答题时只给机制对照。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出一帧 buffer 六步状态流转并标出 650 / 740 / 341 / 78 / 442 / 454 六个锚点。
+2. 解释「为什么 App 侧 `ImageReader` 取帧不 `close()` 会导致相机掉帧」，从 `maxImages` 一路讲到 `getBuffer` 超时。
+3. 给定「预览偶发掉帧、`dumpsys media.camera` 显示 in-flight 增多」，按「消费者处理时长 → `maxImages`/`max_buffers` 配置 → fence 是否卡住」给出排查顺序。
+
+**回到原文补课路径**：
+- 全链路与角色：回看 1.4、1.6 与 5 节第 1 步。
+- StreamBuffer 与借还：回看 2.1、2.2、2.4 与 Q1、Q2、Q10。
+- BufferQueue 与 ImageReader：回看 2.5、2.6 与 Q3、Q4、Q7。
+- 调试与边界：回看 8 节、第 6 章；图形侧细节见 `sf/04_buffer_queue`，HAL 侧见 04 篇，性能见 08 篇。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

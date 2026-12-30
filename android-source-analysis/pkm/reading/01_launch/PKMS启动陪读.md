@@ -23,23 +23,35 @@
 | 单包扫描 | `.../pm/ScanPackageUtils.java` | 104 类；`scanPackageOnlyLI` 117 |
 | Settings 读取 | `.../pm/Settings.java` | `readLPw` 2985 |
 
+**全景时序图**：
+
 ```mermaid
 sequenceDiagram
     participant SS as SystemServer
     participant PM as PackageManagerService
-    participant INJ as Injector
-    participant IA as InitAppsHelper
+    participant INJ as PackageManagerServiceInjector
     participant ST as Settings
-    SS->>PM: main 行1447
+    participant IA as InitAppsHelper
+    participant SP as ScanPackageUtils
+    participant INT as PackageManagerInternalImpl
+    SS->>PM: 启动引导服务 调 main 行1273 与 行1447
     PM->>INJ: 组装依赖 行1463
-    PM->>PM: 生产构造 行1740
-    PM->>ST: readLPw 行2985
+    INJ->>INJ: PermissionManagerService.create 行1468
+    INJ->>INJ: UserManagerService 行1470
+    INJ->>INJ: PackageInstallerService 行1504
+    INJ->>INJ: BackgroundDexOptService 行1520
+    PM->>PM: 生产构造 行1740 加 bootstrap
+    PM->>ST: readLPw 行2985 读 packages.xml
     PM->>IA: initSystemApps 行189
+    IA->>SP: scanPackageOnlyLI 行117 扫描解析
     PM->>IA: initNonSystemApps 行250
+    PM-->>SS: 返回 Pair 本地实例与 IPackageManager
     SS->>PM: systemReady 行4075
+    PM->>PM: 释放压缩块 置 mSystemReady
+    PM->>INT: 提供内部本地接口 行6135
 ```
 
-**看图要点**：PKMS 的启动分两段——构造阶段「建对象、读 Settings、扫包」，`systemReady` 阶段才「对外宣告可用、注册观察者」。很多「开机后包缺失」问题，根因在构造阶段的扫描或 Settings 读取，而不是 `systemReady`。
+**看图要点**：PKMS 的启动分两段——构造阶段「建 Injector 邻居、读 Settings、先扫系统包再扫 /data/app」，`systemReady` 阶段才「释放压缩块、注册观察者、置就绪标志、对外提供 PackageManagerInternal 与 IPackageManager」。全景图对应了两个对外接口的分工：本地接口给 AMS/WMS 同进程调用，Binder 接口给其它进程。很多「开机后包缺失」问题，根因在构造阶段的依赖注入、扫描顺序或 Settings 读取，而不是 `systemReady`。
 
 ---
 
@@ -55,6 +67,26 @@ sequenceDiagram
 2. `main`（行 1447）先准备 `PackageManagerServiceInjector`（行 1463），把 `Context`、`Installer`、锁、`PackageAbiHelper`、后台 Handler、分区表等注入进去；再在行 1529 调构造。
 3. 生产构造（行 1740；1637 是 `PackageManagerServiceTestParams` 测试专用构造）里 `mInjector.bootstrap(this)` 先做注入器自举，然后依次拿 `mAppsFilter`、`mComponentResolver`、`mSettings`、`mUserManager`、`mPermissionManager` 等。**依赖是在 Injector 里建好的**，不是 PKMS 自己 new 的。
 4. `main` 返回前会把 `PackageManagerService` 挂到 `SystemServer` 的成员（`SystemServer.java:466` 的 `mPackageManagerService`），后续 `PackageManagerInternal` 的本地服务查询都从这里来。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant PM as PackageManagerService
+    participant INJ as PackageManagerServiceInjector
+    SS->>PM: main 行1273 调 行1447
+    PM->>INJ: 新建 Injector 行1463
+    Note over INJ: 注入 Context Installer 锁 PackageAbiHelper 后台 Handler 分区表
+    PM->>PM: new PackageManagerService 行1529
+    PM->>PM: 生产构造 行1740
+    PM->>INJ: mInjector.bootstrap this
+    INJ-->>PM: mAppsFilter mComponentResolver mSettings mUserManager mPermissionManager
+    PM-->>SS: 返回 Pair 本地实例与 IPackageManager
+    SS->>SS: 保存 mPackageManagerService 行466
+```
+
+**看图要点**：`main` 只是入口与胶水，依赖对象全部由 Injector 建好后注入；返回的 `Pair` 分别服务进程内与跨进程调用。
 
 **自测问题**：
 - 为什么 PKMS 要同时暴露 `PackageManagerService` 和 `IPackageManager` 两套接口？
@@ -76,6 +108,29 @@ sequenceDiagram
 4. `BackgroundDexOptService`（行 1520）在后台做 dexopt，依赖 `DexManager` 与 PKMS；它不阻塞开机扫描。
 5. `Settings` 是 PKMS 的持久化层，构造时就要把 `packages.xml` 读进来，否则扫描时无法判断「这个包是系统包还是已安装的更新包」。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant INJ as PackageManagerServiceInjector
+    participant PERM as PermissionManagerService
+    participant USER as UserManagerService
+    participant ST as Settings
+    participant PM as PackageManagerService
+    participant PIS as PackageInstallerService
+    participant BGD as BackgroundDexOptService
+    INJ->>PERM: create 行1468 先于 PKMS 构造完成
+    INJ->>USER: 提供用户列表 行1470
+    INJ->>ST: 读取 packages.xml 供构造与扫描使用
+    INJ->>PM: 注入建好的依赖
+    PM->>ST: 扫描前判断系统包与已安装更新包
+    PM->>PIS: 延迟创建 行1504 依赖扫描解析器
+    PM->>BGD: 延迟创建 行1520 依赖 DexManager
+    Note over BGD: 后台 dexopt 不阻塞开机扫描
+```
+
+**看图要点**：权限与用户服务必须先于包扫描完成，Settings 决定扫描判据，PackageInstallerService 与 BackgroundDexOptService 延迟创建以免拖慢启动。
+
 **自测问题**：
 - 如果把 `UserManagerService` 的创建挪到 PKMS 构造之后，会在哪个环节出问题？
 - `PackageInstallerService` 与 `InstallPackageHelper` 的职责边界是什么？
@@ -96,6 +151,29 @@ sequenceDiagram
 4. `Settings.readLPw`（行 2985）在扫描前把 `packages.xml` 里的历史状态读进来；扫描时用 `PackageSetting` 与历史状态合并，判断「系统包是否被更新过」「用户是否安装过」。
 5. 首次开机没有 `packages.xml`，扫描结果会全量写入；OTA 后则要处理「系统分区包版本变化」与「/data 里的更新包」并存。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ST as Settings
+    participant PM as PackageManagerService
+    participant IA as InitAppsHelper
+    participant DIR as scanDirTracedLI
+    participant SP as ScanPackageUtils
+    ST->>PM: readLPw 行2985 先读 packages.xml
+    PM->>IA: initSystemApps 行189
+    IA->>DIR: scanDirTracedLI 行396 扫描系统分区
+    Note over IA: framework priv-app app overlay
+    DIR->>SP: scanPackageOnlyLI 行117
+    SP-->>IA: 解析 签名收集 创建 PackageSetting
+    PM->>IA: initNonSystemApps 行250
+    IA->>DIR: scanDirTracedLI 扫描 /data/app
+    Note over DIR: scanFlags 由分区 系统App onlyCore 首次启动决定
+    SP->>ST: 合并历史状态 判断系统包是否被更新
+```
+
+**看图要点**：Settings 先读出历史状态，系统包先于 `/data/app` 扫描；`scanDirTracedLI` 只是目录入口，单包解析与 `PackageSetting` 创建落在 `scanPackageOnlyLI`。
+
 **自测问题**：
 - 系统 App 被 `/data/app` 的更新包覆盖后，`PackageSetting` 的 `codePath` 指向哪里？
 - `onlyCore` 为 true 时，哪些目录会被跳过？为什么？
@@ -115,6 +193,31 @@ sequenceDiagram
 3. `PackageManagerInternalImpl`（行 6135）是 `system_server` 内部的本地接口，给 AMS、WMS、权限服务等直接调用，**不走 Binder**；`IPackageManager` 是跨进程 Binder 接口。
 4. 内部接口能拿到更底层的数据（`PackageStateInternal`、`PackageSetting`），外部接口只返回 `PackageInfo`、`ApplicationInfo` 等公开模型。
 5. 调试时 `dumpsys package` 走的是 `PackageManagerService.dump`，能看到内部状态；`pm list packages` 走 shell 命令，看到的是公开结果。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant PM as PackageManagerService
+    participant RO as root 或 system
+    participant CO as ContentObserver
+    participant INT as PackageManagerInternalImpl
+    participant AMS as AMS 与 WMS
+    participant SHELL as adb shell
+    SS->>PM: systemReady 行4075
+    PM->>RO: 校验调用者 system 或 root
+    PM->>PM: 释放 mReleaseOnSystemReady 的 F2FS 压缩块
+    PM->>CO: 注册监听 临时应用是否禁用
+    PM->>PM: mSystemReady 置 true
+    AMS->>INT: 本地调用 不走 Binder 行6135
+    INT-->>AMS: 返回 PackageStateInternal 与 PackageSetting
+    SHELL->>PM: dumpsys package 走 dump
+    PM-->>SHELL: 输出内部状态
+    SHELL->>PM: pm list packages 走公开结果
+```
+
+**看图要点**：`systemReady` 只做收尾与观察者注册，不再重新扫包；内部接口给同进程服务直接调用，外部调试命令经 dump 或 shell 路径看到不同层次的数据。
 
 **自测问题**：
 - 为什么 AMS 启动 Activity 时用 `PackageManagerInternal` 而不是 `IPackageManager`？

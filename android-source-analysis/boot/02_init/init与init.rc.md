@@ -461,6 +461,97 @@ adb shell ps -AZ | grep <服务>
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 init 的功能再列一遍，而是把「知道 init 管五件事」变成「能讲清它什么时候做、失败边界在哪」：先用 ZPD 找到自己缺的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到新增服务场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程与 PID 1 概念；内核启动用户态进程；服务重启的基本含义 | 不看本文能说出「为什么挂载、SELinux 必须早于 Java 进程」 | 答不出先补 `boot/01_overview` 的七段模型 |
+| 最近发展区（借力可学会） | init 的四种角色分派、两段式与 `selinux_setup`、属性服务先于 rc、rc 的 import / parser、`Service::Start` 与 `Service::Reap`、trigger 与 `class_start`、ueventd | 借助 2.1-2.8 锚点，能复述「内核 → first stage → selinux_setup → second stage → rc → service」的完整顺序 | 先看 1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | fstab / AVB / dm-verity 校验细节、SELinux 策略完整语法、厂商私有 rc 内容 | 知道它们属于产品与安全策略细节即可 | 读第 6 章边界说明；后续看 `boot/08_customization` |
+
+**先行组织者（读前 30 秒）**：把 init 想成「一人分饰四角的大管家」——它靠启动参数决定自己今天当 first stage 的搬运工、`selinux_setup` 的门禁安装员、`second stage` 的调度员，还是 `ueventd` 的设备管家；调度员先装好「广播系统」（属性服务），再读名单（init.rc），最后按批次（class）喊人上班。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `system/core/init/main.cpp` 行 53-80 的四角色分派：`selinux_setup` 在 `main.cpp` 行 74、`second_stage` 在行 78、默认 `FirstStageMain`。
+2. `system/core/init/init.cpp` 行 932 的 `SecondStageMain`：行 1019 `PropertyInit`、行 1059 `StartPropertyService`、行 1092 `LoadBootScripts`。
+3. `system/core/init/service.cpp` 行 553 的 `Service::Start` 与行 261 的 `Service::Reap`：服务的出生与死亡回收。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 SELinux、property、epoll 这些词，讲清「第一个醒来的程序」怎么把系统一圈圈点起来。
+
+**我的 30 秒人话版**：
+> 内核醒来后只会叫醒一个程序，名叫 init。init 先干粗活：把系统要用的分区挂好、把设备名单准备好、把安全门禁装好；然后它重新以「调度员」身份跑一遍，先开一个大家都能读写的公告板（属性服务），再拿着一份叫 init.rc 的名单，按顺序把该上班的服务一个个叫起来。谁倒下、要不要重新叫、要不要重启整机，都由它决定。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么 first stage 和 second stage 分开 | `FirstStageMain`（`first_stage_init.cpp` 行 218）、`DoFirstStageMount` 行 417、`SecondStageMain`（`init.cpp` 行 932）（2.2、2.4 节） | 第一段时分区还没挂好、策略还没加载，只能做最基础的挂载与设备准备；第二段才读 rc、起服务 |
+| 门禁是谁装的 | `main.cpp` 行 74 分派 `selinux_setup`、`SetupSelinux`（`selinux.cpp` 行 980）（1.4、2.3 节） | 它在 first 与 second 之间独立执行，加载策略后再重新进入 second stage |
+| 服务退出后为什么有的会重来有的不会 | `Service::Reap`（`service.cpp` 行 261）、`oneshot` 语义（2.6、8.1 节） | `oneshot` 退出不重启，常驻服务与 `critical` 服务才按策略回收或重启 |
+
+**本轮过关标准**：合上文档，能用「四角色 + 两段 + 公告板 + 名单 + 回收」讲清 init 的一生，并说出「为什么属性服务必须先于 rc 解析」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 `selinux_setup` 要单独 exec 一段，而不是塞进 first stage？
+   - **答**：first stage 的目标是尽快把分区挂起来并准备好设备，SELinux 策略的加载与 enforcing 设置是独立的一步；拆成独立阶段后，「挂载失败」与「策略失败」有清晰的日志边界，日志停在哪一步就知道是挂载还是 SELinux 的问题。
+   - **源码证据**：1.4 节评述、2.3 节；`main.cpp:74`、`selinux.cpp:980`。
+2. **追问**：为什么 `PropertyInit` 与 `StartPropertyService` 必须在 `LoadBootScripts` 之前？
+   - **答**：rc 里的 `on property:name=value` 条件、`${ro.hardware}` 变量展开、`setprop` 内置命令都依赖属性服务已经就绪；属性服务通过共享内存加 socket 提供 `getprop/setprop`，不是普通文件。
+   - **源码证据**：2.4 节、Q3；`init.cpp:1019/1059/1092`、`property_service.cpp:1600/1751`。
+3. **追问**：一个服务反复重启或根本起不来，靠什么区分？
+   - **答**：先用 `getprop init.svc.<name>` 看状态（running / restarting / stopped），再用 `logcat -b all | grep "init:"` 找 `init: cannot execve`、`Service ... has been restarted too many times` 或 rc 解析错误；启动失败先查 `Service::Start` 的 fork/exec、二进制缺失、依赖库、SELinux 拒绝；退出后行为由 `Reap` 的 `oneshot`/`restart`/`critical` 决定。
+   - **源码证据**：2.6 节、Q4、Q9；`service.cpp:553/261`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「init.rc 是 shell 脚本」→ 错。它是 Android init 的自定义 DSL，不是 bash（8.1 节）。
+- **反例 2**：「`start` 是同步的，执行完下一行服务就已经起来」→ 错。init 只是标记并 fork/exec，随后继续处理后续 action（8.1 节、2.7 节）。
+- **反例 3**：「服务退出一定会重启」→ 错。`oneshot` 服务退出本来就不重启，不要误判为故障（8.4 节、Q4）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不清「first stage → selinux_setup → second stage」的顺序与入口 → 回看 1.4、2.1-2.4。
+2. 把 `class_start` 与 `start` 混为一谈 → 回看 2.7、`builtins.cpp:163/761`。
+3. 解释不了「rc 语法正确但服务就是没起」→ 回看 2.6、Q9 与属性触发条件。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 init，并能把同一框架迁移到「新增一个开机服务要改什么」。
+
+**三句话压缩版**：
+1. **是什么**：init 是用户态 PID 1，一个二进制靠参数分饰四角，负责挂载、SELinux、设备节点、属性服务与服务编排。
+2. **怎么走**：`main.cpp:53` 分派 → `FirstStageMain` 行 218 挂载与设备 → `selinux_setup` 行 980 加载策略 → `SecondStageMain` 行 932 先起属性服务（行 1019/1059）再 `LoadBootScripts`（行 1092）→ trigger 与 `class_start` → `Service::Start` 行 553 → 退出走 `Service::Reap` 行 261。
+3. **为什么/边界**：init 不理解业务，只按 rc 与属性编排；fstab/AVB 校验与完整 SELinux 策略语法属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先写一个大框 `init (PID 1)`，左上标名字分派 `ueventd / selinux_setup / second_stage / 默认 first`；框内从上到下画五个小框：挂载（`first_stage_init.cpp:218`）→ 策略（`selinux.cpp:980`）→ 属性（`init.cpp:1019/1059`）→ 解析 rc（`init.cpp:1092`）→ trigger / `class_start`；最右侧画一个循环箭头 `Service::Start 553 → 退出 → Reap 261`，并在旁边标 `init.svc.<name>`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：产品要新增一个开机自启的 native 服务，要改哪些文件、怎么验证？
+- 参考思路：在 `myboot.rc` 里写 `service`（名字 + 可执行文件 + 参数），按需加 `class`、`user/group`、`socket`、`oneshot`、`disabled`，放到 `/vendor/etc/init` 或 `/system/etc/init` 并由 `init.rc` import；配置对应的 SELinux 域与文件上下文；用 `class` 与 `disabled` 控制启动时机避免拖慢开机；验证看 `getprop init.svc.<name>` 与 `logcat -b all | grep "init:"`。
+- **参考思路的正确性提示**：模板与验证命令来自本文 Q10、5 节动手验证与 8.2 节。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出 init 的四种角色与对应入口，并说明 `selinux_setup` 处在哪个位置。
+2. 解释 `Service::Start`、`Service::Reap` 与 `oneshot`/`critical` 的关系，并说出服务反复重启时先查什么。
+3. 给定「新增服务后开机卡住」，列出从 rc 解析、属性触发、SELinux 到服务状态的四步排查顺序。
+
+**回到原文补课路径**：
+- 入口与两段式：回看 2.1-2.4、1.4 图。
+- rc 解析与 trigger：回看 2.5、2.7、Q2、Q5。
+- 服务生命周期与排障：回看 2.6、8.1、Q4、Q9。
+- 专题衔接：`boot/04_zygote`、`boot/08_customization`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

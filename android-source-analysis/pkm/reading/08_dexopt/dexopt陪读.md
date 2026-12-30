@@ -25,23 +25,38 @@
 | `DexoptOptions` | `.../pm/dex/DexoptOptions.java` | 24 |
 | shell `compile` 入口 | `.../pm/PackageManagerShellCommand.java` | `runCompile` 1771 |
 
+**全景时序图**：
+
 ```mermaid
-graph TD
-    BOOT["开机 performDexOptUpgrade 行114"]
-    MANUAL["cmd package compile 行1771"]
-    BG["BackgroundDexOptService 行76"]
-    DH["DexOptHelper.performDexOptTraced 行409"]
-    INT["performDexOptInternal 行422"]
-    PDO["PackageDexOptimizer.performDexOpt 行216"]
-    LI["performDexOptLI 行256"]
-    INS["Installer.dexopt 行611"]
-    BOOT --> DH
-    MANUAL --> DH
-    BG --> DH
-    DH --> INT --> PDO --> LI --> INS
+sequenceDiagram
+    participant BOOT as 开机升级路径
+    participant SHELL as PackageManagerShellCommand
+    participant BG as BackgroundDexOptService
+    participant DH as DexOptHelper
+    participant PDO as PackageDexOptimizer
+    participant INS as Installer
+    participant ILD as installd
+    BOOT->>DH: performDexOptUpgrade 行114
+    SHELL->>DH: runCompile 行1771 转 performDexOptWithStatus 行405
+    BG->>DH: 按使用频率与 profile 选包
+    DH->>DH: performDexOptTraced 行409
+    DH->>DH: performDexOptInternal 行422
+    Note over DH: mPm.mLock 内取 AndroidPackage 与 PackageSetting 行425 到 434
+    DH->>PDO: 锁外 performDexOptInternalWithDependenciesLI 行437
+    PDO->>PDO: performDexOpt 行216 拒绝 android 包与 canOptimizePackage
+    PDO->>PDO: performDexOptLI 行256 计算 instructionSets 与 code paths
+    PDO->>INS: dexopt 行611
+    INS->>ILD: mInstalld.dexopt 行623
+    ILD-->>INS: 返回编译结果
+    alt 编译失败
+        INS-->>PDO: 抛 InstallerException
+        PDO-->>DH: 转 DEX_OPT_FAILED
+    else 编译成功
+        PDO-->>DH: 返回 dexopt 结果
+    end
 ```
 
-**看图要点**：开机、手动、后台三条入口最终都汇聚到 `DexOptHelper.performDexOptTraced`，再由 `PackageDexOptimizer` 做包级检查，最后通过 `Installer.dexopt` 调 `installd` 执行真正的编译。
+**看图要点**：开机、手动、后台三条入口最终都汇聚到 `DexOptHelper.performDexOptTraced`，锁内只取包、锁外交给 `PackageDexOptimizer` 做包级检查，最后通过 `Installer.dexopt` 调 `installd` 执行真正的编译；失败会上抛并转成 `DEX_OPT_FAILED`。
 
 ---
 
@@ -58,6 +73,31 @@ graph TD
 3. 后台路径 `BackgroundDexOptService`（行 76）在空闲/充电时做 bg-dexopt，按使用频率与 profile 选择包。
 4. 三条路都走 `performDexOptWithStatus`（行 405）→ `performDexOptTraced`（行 409）→ `performDexOptInternal`（行 422），保证锁、stats、日志一致。
 5. `performDexOptInternal` 在 `mPm.mLock` 里取 `AndroidPackage`/`PackageSetting`（行 425-434），再在锁外 `performDexOptInternalWithDependenciesLI`（行 437）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant BOOT as 开机升级路径
+    participant ADB as adb shell
+    participant SCMD as PackageManagerShellCommand
+    participant BG as BackgroundDexOptService
+    participant DH as DexOptHelper
+    participant LOCK as mPm.mLock
+    DH->>DH: 行80 类定义
+    BOOT->>DH: performDexOptUpgrade 行114 按 pm.dexopt.boot 批量编译
+    ADB->>SCMD: cmd package compile 参数 -m -f -r --reset
+    SCMD->>SCMD: runCompile 行1771
+    SCMD->>DH: 转 performDexOptWithStatus 行405
+    BG->>DH: 空闲或充电时触发 bg-dexopt
+    DH->>DH: performDexOptWithStatus 行405 与 performDexOptTraced 行409
+    DH->>DH: performDexOptInternal 行422
+    DH->>LOCK: 锁内取 AndroidPackage 与 PackageSetting 行425 到 434
+    LOCK-->>DH: 返回包与设置
+    DH->>DH: 锁外 performDexOptInternalWithDependenciesLI 行437
+```
+
+**看图要点**：三条入口的参数与触发时机不同，但都统一经过 `performDexOptWithStatus`、`performDexOptTraced`、`performDexOptInternal`；锁内仅取包对象，编译在锁外进行。
 
 **自测问题**：
 - 为什么 `performDexOptInternal` 要把「取包」放在锁内、「编译」放在锁外？
@@ -78,6 +118,37 @@ graph TD
 3. `performDexOptLI`（行 256）计算 shared libraries、`instructionSets`（行 263-267）、所有 code paths（行 268），再逐个 dex 文件处理。
 4. 它会根据 `CompilerStats`、`PackageDexUsage`、profile 判断「是否需要重新编译、用什么 filter」。
 5. 跳过条件包括：包不可优化、`dexoptNeeded == NO_NEED`、filter 不支持、存储不足等。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant CALL as 调用方 DexOptHelper
+    participant PDO as PackageDexOptimizer
+    participant MIF as mInstallLock
+    participant WL as wake lock
+    participant STAT as CompilerStats 与 PackageDexUsage
+    CALL->>PDO: performDexOpt 行216
+    alt 包名为 android 行219 到 222
+        PDO-->>CALL: 拒绝 system_server 包
+    else uid 无效或 canOptimizePackage 失败 行223 到 229
+        PDO-->>CALL: 跳过该包
+    else 可以优化
+        PDO->>MIF: 持有 mInstallLock 取得 wake lock 行230 到 237
+        MIF->>WL: 避免休眠与并发安装打断
+        PDO->>PDO: performDexOptLI 行256
+        PDO->>PDO: 计算 instructionSets 行263 到 267 与全部 code paths 行268
+        PDO->>STAT: 查 CompilerStats PackageDexUsage profile
+        STAT-->>PDO: 是否重新编译与选择 filter
+        alt dexoptNeeded 为 NO_NEED 或 filter 不支持或存储不足
+            PDO-->>CALL: 跳过
+        else 需要编译
+            PDO-->>CALL: 进入 Installer.dexopt
+        end
+    end
+```
+
+**看图要点**：先拒绝 `android` 包、校验 uid 与 `canOptimizePackage`，再在 `mInstallLock` 内拿 wake lock；`performDexOptLI` 计算 `instructionSets` 与 code paths 并结合统计与 profile 决定是否跳过。
 
 **自测问题**：
 - 为什么 system_server 的 dexopt 要走 `DexManager` 的特殊路径？
@@ -100,6 +171,30 @@ graph TD
 5. `compilationReason` 只用于统计/策略（install、boot、bg-dexopt、cmdline 等），不改变编译算法。
 6. 编译失败抛 `InstallerException`，上层转成 `DEX_OPT_FAILED`；`controlDexOptBlocking` 可取消挂起编译。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant PDO as PackageDexOptimizer
+    participant INS as Installer
+    participant ILD as installd
+    PDO->>INS: dexopt 行611
+    INS->>INS: 组装 apkPath uid pkgName instructionSet dexoptNeeded
+    INS->>INS: 组装 outputPath dexFlags compilerFilter classLoaderContext seInfo
+    INS->>INS: 组装 downgrade targetSdkVersion profileName dexMetadataPath compilationReason
+    INS->>ILD: mInstalld.dexopt 行623
+    alt 编译成功
+        ILD-->>INS: 返回编译结果
+        INS-->>PDO: 返回成功
+    else 编译失败
+        ILD-->>INS: 返回错误
+        INS-->>PDO: 抛 InstallerException 上层转 DEX_OPT_FAILED
+    end
+    Note over INS,ILD: compilerFilter 决定编译深度 compilationReason 只用于统计与策略
+```
+
+**看图要点**：`Installer.dexopt` 只负责把 `apkPath`、`dexoptNeeded`、`compilerFilter`、`classLoaderContext`、`compilationReason` 等参数透传给 `installd`；`compilerFilter` 决定编译深度，`compilationReason` 只影响统计与策略。
+
 **自测问题**：
 - `speed` 与 `speed-profile` 的取舍是什么？
 - 为什么 dexopt 要与 `classLoaderContext` 一起传？
@@ -119,6 +214,30 @@ graph TD
 3. `adb shell cmd package bg-dexopt-job` 可手动触发后台任务（基线支持时）。
 4. 系统属性 `pm.dexopt.install`、`pm.dexopt.boot`、`pm.dexopt.bg-dexopt` 决定不同场景的默认 filter；改属性要重启或重新触发。
 5. 调优优先级：先确认 profile 是否采集（`dalvik.vm.usejitprofiles`），再调 filter；盲目全量 `speed` 会增加安装时间与存储占用。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant SCMD as PackageManagerShellCommand
+    participant DH as DexOptHelper
+    participant PKM as PackageManagerService
+    participant BG as BackgroundDexOptService
+    ADB->>SCMD: cmd package compile -m speed -f 包名
+    SCMD->>DH: runCompile 行1771 转 performDexOptWithStatus 行405
+    DH->>DH: performDexOptTraced 行409 与 performDexOptInternal 行422
+    DH-->>ADB: 返回编译结果
+    ADB->>SCMD: cmd package compile --reset 包名
+    SCMD->>DH: 清除编译产物
+    ADB->>PKM: dumpsys package 包名
+    PKM-->>ADB: Dexopt state 段列出各 code path 的 status filter reason
+    ADB->>BG: cmd package bg-dexopt-job
+    BG->>BG: 手动触发后台任务
+    Note over PKM: 属性 pm.dexopt.install 与 pm.dexopt.boot 与 pm.dexopt.bg-dexopt 决定默认 filter
+```
+
+**看图要点**：验证用 `cmd package compile` 强制编译或 reset，用 `dumpsys package` 的 `Dexopt state` 段看 status、filter、reason；默认 filter 由 `pm.dexopt.*` 属性决定，调优先看 profile 再动 filter。
 
 **自测问题**：
 - 为什么 `speed-profile` 在冷启动上可能不如 `speed`，但安装/存储成本更低？

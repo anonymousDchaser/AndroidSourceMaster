@@ -597,6 +597,102 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | C/C++ 指针与不透明句柄、回调函数、显式释放资源的习惯 | 不看本文能说出「为什么 C API 要成对提供 create/delete」 | 答不出先补 C 接口生命周期；否则直接进入 1.1 四类对象 |
+| 最近发展区（借力可学会） | 五步接入主链、`ACameraManager`/`ACameraDevice`/`ACameraCaptureSession`/`AImageReader` 分工、回调线程、`AImage` 生命周期、`maxImages` 与丢帧 | 借助 2.1-2.5 的签名与行号，能写出最小调用顺序并说出每步失败该释放什么 | 先看 1.3/2.3/2.6 示例 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `libcamera2ndk.so` 内部 Binder 编解码、vendor 变体 VNDK/sepolicy 细节、GLES/MediaCodec 渲染管线 | 知道它们属于库实现、平台分区与渲染边界即可 | 读第 6 章边界说明；BufferQueue 见 07 篇，CPU 优化见 08 篇 |
+
+**先行组织者（读前 30 秒）**：把 Camera NDK 想成「同一条相机流水线的英文版工作表」——管理器（`ACameraManager`）领号牌，设备（`ACameraDevice`）开门，会话（`ACameraCaptureSession`）下持续订单，图像队列（`AImageReader`）收快递；工作表只是语言换成 C，后厨（`CameraService` + HAL）一点没变。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `NdkCameraManager.cpp` 行 50 的 `ACameraManager_getCameraIdList` 与行 181 的 `openCamera`：枚举与打开。
+2. `NdkCameraDevice.cpp` 行 59 的 `createCaptureRequest` 与行 261 的 `createCaptureSession`：请求模板与会话。
+3. `NdkCameraCaptureSession.cpp` 行 71 的 `capture` 与行 118 的 `setRepeatingRequest`；取帧入口 `NdkImageReader.cpp` 行 827 的 `acquireLatestImage` 与 `AImage_delete`（`NdkImage.h:578`）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 JNI、Surface、BufferQueue 这些词，把「C/C++ 程序怎么用系统相机」讲明白。
+
+**我的 30 秒人话版**：
+> 写游戏或车载原生程序的人不想用 Java 调相机，系统就给了他们一套 C 语言工具包。用法和 Java 那套一模一样：先拿「管理器」问有哪些相机，选一个打开；再准备一个「收图盒子」，把盒子的窗口告诉相机当作画面出口；然后约定一次要出几路画面，建一个「会话」；最后给会话下持续订单，每来一张图，盒子就触发回调，程序取走处理完必须还回去，不然盒子会满、相机就卡住。它省的是语言层的转换，不是权限和硬件。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么打开的句柄自带回调 | `ACameraDevice_StateCallbacks`（`NdkCameraDevice.h` 行 131-166）在 `openCamera` 时传入（2.2 节） | 相机可能在任意时刻被抢或出错，回调要跟设备同生命周期 |
+| 「收图盒子」怎么和会话连起来 | `AImageReader_new`（`NdkImageReader.h:92`）→ `getWindow`（`:124`）→ `ACaptureSessionOutput_create` → `createCaptureSession`（`NdkCameraDevice.h:692-696`）（2.3 节） | 盒子的窗口就是相机输出端口，会话创建时把端口清单交上去 |
+| 为什么取完图必须还 | `AImage` 是引用计数，`AImage_delete`（`NdkImage.h:578`）前 plane 指针有效（2.5 节） | 不还盒子会耗尽 buffer，回调不再来；plane 指针也不能跨回调保存 |
+| 持续订单和单次订单差异 | `capture`（`NdkCameraCaptureSession.cpp:71`）是单帧/连拍，`setRepeatingRequest`（`:118`）是持续流（2.4 节） | 预览用持续订单，拍照插一单，两者共用会话队列 |
+
+**本轮过关标准**：合上文档，能用「管理器 + 会话 + 收图盒子 + 还图」讲清五步接入，并说出「NDK 不绕过 CameraService，权限冲突照旧」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：Camera NDK 是不是绕过了 Camera2 / `CameraService`，所以更快？
+   - **答**：不是。NDK 与 Java Camera2 是并列入口，底层都到 `CameraService`（`CameraService.cpp:1589`）与同一套 HAL；`openCamera`（`NdkCameraManager.cpp:181`）内部仍做权限检查、版本协商，把 native 版回调传下去。省掉的是 JNI 与 Java 对象分配（1.2 节第 1 点、Q1）。
+   - **源码证据**：1.4 节层次图评述；2.2 节实现位置；7.3 节 CameraService 说明。
+2. **追问**：`AImageReader` 的 `maxImages` 是 HAL 的 buffer 数吗？设小了到底丢谁的帧？
+   - **答**：不是 HAL buffer 数，是 reader 内部缓存的 `AImage` 上限（2.3 节、Q2）。设太小，慢消费者未 `AImage_delete` 前 reader 无法再收帧，表现为丢帧/回调停止；1080p YUV 建议 3-4，预览+编码可用 2-3。
+   - **源码证据**：2.3 节 `maxImages` 说明；2.5 节生命周期；8.1 节第 3 条。
+3. **追问**：`AImage_getPlaneData` 拿到的指针能存起来异步用吗？
+   - **答**：不能。指针只在 `AImage_delete` 前有效，跨回调保存会 use-after-free；要异步就立即拷贝到自己的帧池，或用 `AImage_deleteAsync(image, releaseFenceFd)` 把释放延后到 GPU/编码器用完（2.5 节、Q3、8.3 节）。
+   - **源码证据**：`NdkImage.h` 行 777 的签名；2.5 节「不要把 plane 指针跨回调保存」。
+4. **追问**：`PRIVATE` 格式能不能用 `AImage_getPlaneData` 读像素？
+   - **答**：不能。`AIMAGE_FORMAT_PRIVATE = 0x22`（`NdkImage.h:505`）是厂商内部格式，只能给 GPU/编码器当纹理/输入；要读像素必须用 `YUV_420_888`（`:182`）或 JPEG（`:189`）（2.3 节坑、Q5）。
+   - **源码证据**：1.5 节格式表；Q5。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「NDK 是一套更底层的私有接口」→ 错。它是同一框架的 C 入口，不改变权限、冲突与 HAL 契约（8.1 节第 1 条、8.5 节一句话总结）。
+- **反例 2**：「`AImageReader_getWindow` 拿到的 window 用完要 `ANativeWindow_release`」→ 错。window 由 reader 持有，释放入口是 `AImageReader_delete`（2.3 节所有权说明）。
+- **反例 3**：「`acquireLatestImage` 不会丢帧」→ 错。它主动丢弃旧帧只保最新，适合预览/低延迟；录像/每帧都要用 `acquireNextImage`（2.5 节、8.1 节第 4 条）。
+- **反例 4**：「用 NDK 就能绕过相机独占、和 Java 同时开同一台」→ 错。CameraService 默认一台相机只允许一个 client，第二个会收到 `onDisconnected`/`ERROR_CAMERA_IN_USE`；多路要靠 HAL 的 `getConcurrentStreamingCameraIds`（2.6 `:101`）声明（Q10、第 6 章边界提醒）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「C 版 Camera2」，说不出 `NdkCameraManager.cpp:50/181`、`NdkCameraDevice.cpp:59/261`、`NdkCameraCaptureSession.cpp:118` → 回看 2.1-2.4。
+2. 说不出 `AImage_delete` 与 `maxImages` 的关系，或把 `acquireLatestImage`/`acquireNextImage` 说反 → 回看 2.3、2.5 节与 Q2、Q3。
+3. 说不清零释放顺序（`stopRepeating` → `close` → `ACameraDevice_close` → `AImageReader_delete` → `ACameraManager_delete`）→ 回看 2.6 节示例末尾注意。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「不透明句柄 + 回调 + 显式释放」的框架迁移到其他 NDK（如 `AMediaCodec`、`AImageReader` 系列）。
+
+**三句话压缩版**：
+1. **是什么**：Camera NDK 是 Camera2 的 C 入口，四类对象 `ACameraManager`、`ACameraDevice`、`ACameraCaptureSession`、`AImageReader`，底层仍走 `CameraService`（`CameraService.cpp:1589`）与 HAL。
+2. **怎么走**：`ACameraManager_create` → `getCameraIdList`（`NdkCameraManager.cpp:50`）→ `openCamera`（`:181`）→ `AImageReader_new`（`NdkImageReader.h:92`）+ `getWindow`（`:124`）→ `createCaptureSession`（`NdkCameraDevice.cpp:261`）→ `createCaptureRequest`（`:59`）+ `addTarget`（`NdkCaptureRequest.h:124`）→ `setRepeatingRequest`（`NdkCameraCaptureSession.cpp:118`）→ `onImageAvailable`（`NdkImageReader.h:300`）→ `acquireLatestImage`（`NdkImageReader.cpp:827`）→ `AImage_getPlaneData`（`NdkImage.h:777`）→ `AImage_delete`（`:578`）。
+3. **为什么/边界**：省 JNI 与 Java 对象、原生线程直接回调、`ANativeWindow*` 直连 GLES/MediaCodec；但权限、独占、HAL 契约不变；库内部 Binder 实现与 vendor VNDK 细节属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左列「原生 App（C++）」→ 方框「Camera NDK」→ 下方方框「CameraService（与 Java 共用）」→「HAL」；从 NDK 右侧画一条支路到 `AImageReader`，标「`maxImages` 队列 + listener 线程 + `AImage_delete`」；在 Manager/Device/Session 三个框下分别标「`_delete` / `_close` / `_stopRepeating`」成对释放；右侧列出「`libcamera2ndk` + `libmediandk` + `libandroid`」链接库。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：用 Camera NDK 把预览帧直接送给 MediaCodec 编码（不经过 YUV CPU 拷贝），要怎么改示例？
+- 参考思路：用 `AImageReader_new` 建 `PRIVATE` 格式 reader（或直接用编码器输入 `ANativeWindow`），`AImageReader_getWindow` 的 `ANativeWindow*` 直接作为 `ACaptureSessionOutput` 与 `ACameraOutputTarget` 的目标；不经 `AImage_getPlaneData`，`PRIVATE` 只能当纹理/编码输入；注意 `libmediandk` 链接与 `TEMPLATE_RECORD` 模板（2.3 节、2.7 节对比表、Q5）。
+- **参考思路的正确性提示**：具体编码器 Surface 组合细节属 MediaCodec 专题，本文基线未核，答题时只给机制路径。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出五步接入顺序并标出 `NdkCameraManager.cpp:181`、`NdkCameraDevice.cpp:59/261`、`NdkCameraCaptureSession.cpp:118`、`NdkImageReader.cpp:827`。
+2. 解释「回调里只取指针不拷贝、异步处理」会出什么问题，以及两种正确做法。
+3. 给定「预览几秒后回调不再触发」，按「`AImage_delete` 是否漏调 → `maxImages` 是否过小 → reader 线程是否被阻塞」给出排查顺序。
+
+**回到原文补课路径**：
+- API 地图与五步接入：回看 1.1、1.3、1.4 与 5 节第 1 步。
+- 创建与回调：回看 2.1、2.2、2.3、2.4。
+- 取帧与生命周期：回看 2.5、2.6 与 Q2、Q3、Q5。
+- 对比、调试与坑：回看 2.7、8.1、8.2、8.3 节；BufferQueue 见 07 篇，CPU 优化见 08 篇。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

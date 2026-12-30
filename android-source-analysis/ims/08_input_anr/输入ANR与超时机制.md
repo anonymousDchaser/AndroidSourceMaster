@@ -846,6 +846,100 @@ ANR 统一处置见 `ams/08_error_anr`；事件读取派发见 `ims/03_read_disp
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把超时原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 系统有 ANR 机制；App 主线程卡住会超时；`/data/anr` 存 traces | 不看本文能说出「为什么应用不响应会被系统发现」 | 答不出先补 `ams/08_error_anr` 的 ANR 总览 |
+| 最近发展区（借力可学会） | `AnrTracker` 有序 `multiset`、投递时刻写 `timeoutTime`、`processAnrsLocked` 主循环、连接超时与无焦点窗口两条分支、`AnrController` token 转进程 | 借助 2.1-2.7 的代码锚点，能复述一次超时从 `startDispatchCycleLocked` 到 `AMS.inputDispatchingTimedOut` 的完整路径 | 先看 2.1/2.2 → 合上文档口述两条分支 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `WindowInfoHandle::getDispatchingTimeout` 内部实现、`AnrHelper` 的 traces/CPU/dropbox 收集细节、MTK `isAnrDeferrable` 的业务规则 | 知道它们属于 WMS 覆盖/AMS 处置边界即可，不要求能改 | 读第 6 章边界说明与 `ams/08_error_anr` |
+
+**先行组织者（读前 30 秒）**：把输入 ANR 想成「快递签收超时」——`InputDispatcher` 寄出事件时在 `DispatchEntry` 上写下「最晚签收时刻」（`timeoutTime` 行 3275），并把这个时刻登记进按时间排序的 `AnrTracker`；主循环每次睡觉前看一眼最早到期的快递，到期仍没人签收（`waitQueue` 非空）就报 ANR，然后由 Java 侧查「收件人是谁」。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `InputDispatcher.cpp` 行 3273-3275 的 `deliveryTime` 与 `timeoutTime`：计时起点与 deadline。
+2. `AnrTracker.h` 行 46-55 的 `std::multiset<std::pair<nsecs_t, sp<IBinder>>>` 与 `firstTimeout()` 行 58-63：O(1) 取最早超时。
+3. `InputDispatcher.cpp` 行 5849 的 `onAnrLocked(connection)` 与行 5855 的 `waitQueue.empty()` 复查：上报前最后一道闸。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `multiset`、`Binder`、`policyFlags` 这些词，把「系统怎么发现一个 App 收事件后迟迟不处理」讲明白。
+
+**我的 30 秒人话版**：
+> 系统把触摸事件交给某个应用时，会顺手记下「现在几点、最晚几点必须回话」。这个登记本按时间排队，系统每次空闲前先看最早的截止时间，到点了应用还没回话，就认定它不响应。还有另一种情况：系统知道应该有个窗口接事件，却迟迟找不到窗口，等一会儿也会报不响应。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「最晚几点必须回话」怎么算 | `getDispatchingTimeoutLocked` 行 733-744：monitor → 窗口覆盖行 741 → 默认行 743；默认值是 `5000 × HwTimeoutMultiplier()`（行 86-88） | 超时不是全局固定 5 秒，是逐连接计算、可被窗口覆盖 |
+| 为什么要用「按时间排队的登记本」 | `AnrTracker.h` 行 46-55 与 `AnrTracker.cpp` 行 58-63：`firstTimeout()` 取 `begin()->first` | 取最早一项是 O(1)，所以主循环可以直接睡到那个时刻 |
+| 登记了但应用其实已经处理完怎么办 | `onAnrLocked` 行 5855-5859 的 `waitQueue.empty()` 复查；正常完成时 `mAnrTracker.erase` 行 5803 | 上报前会复查，已经恢复就不报，避免误杀 |
+| 找不到窗口为什么也算 ANR | 行 1939-1956 启动 `mNoFocusedWindowTimeoutTime`；`processNoFocusedWindowAnrLocked` 行 672-691 二次确认 | 「有焦点应用但无焦点窗口」是独立计时器，和连接超时不是一回事 |
+
+**本轮过关标准**：合上文档，能用「快递登记本 + 截止时间 + 签收」讲清连接超时分支，并说出另一条「找不到收件窗口」的独立计时路径。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`AnrTracker` 为什么必须用 `multiset`，换成 `map` 会怎样？
+   - **答**：同连接、同时间戳、不同序列号可能并存（`AnrTracker.h` 行 52-54），`map` 拒绝重复键；`erase()` 只删一个匹配项（`AnrTracker.cpp` 行 34-40），`eraseToken()` 删该连接全部项（行 42-50）。
+   - **源码证据**：`AnrTracker.h` 行 46-55；`AnrTracker.cpp` 行 26-67。
+2. **追问**：超时时间是全局常量吗？窗口能不能自己定？
+   - **答**：不是。`getDispatchingTimeoutLocked` 行 733-744 三级取值：monitor 用 `mMonitorDispatchingTimeout`（行 735-737），普通窗口用 `window->getDispatchingTimeout(DEFAULT_INPUT_DISPATCHING_TIMEOUT)`（行 741），无窗口兜底默认值（行 743）。
+   - **源码证据**：`InputDispatcher.cpp` 行 733-744、86-88；`IInputConstants.aidl` 行 26 的 `UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000`。
+3. **追问**：为什么 ANR 判定在 Native，不在 AMS？Native 报给 AMS 时怎么知道是哪个进程？
+   - **答**：判定需要的 `waitQueue`、`deliveryTime`、焦点句柄都在 Native；Java 侧 `AnrController` 类注释（行 43-47）明确只做 token/pid → `ProcessRecord` 翻译，经 `InputManagerService` 行 2923-2939 → `InputManagerCallback` 行 97-111 → `AnrController` 行 63-132 → `ActivityRecord` 行 6727-6748 → `AMS.inputDispatchingTimedOut` 行 18003-18038。
+   - **源码证据**：`AnrController.java` 行 43-47、106-132；`ActivityManagerService.java` 行 18003-18038。
+4. **追问**：`dumpsys input` 里的 "at time of last ANR" 是实时状态吗？
+   - **答**：不是，是 ANR 发生时 `updateLastAnrStateLocked`（行 5908-5921）保存的快照，写 `ANR` / `Time` / `Reason` / `Window` 后再追加 `dumpDispatchStateLocked`，dump 时行 6222-6224 输出，需与 `/data/anr` 时间戳对齐。
+   - **源码证据**：`InputDispatcher.cpp` 行 5876、5908-5921、6222-6224。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「输入 ANR 就是 5 秒」→ 不完整。实际是 `5000 × HwTimeoutMultiplier()`（行 86-88），窗口可覆盖（行 741），instrumentation 下 Java 侧放宽到 60 秒（`ActivityTaskManagerService.java` 行 312）。
+- **反例 2**：「`APP_SWITCH_TIMEOUT` 也是 ANR 超时」→ 不是，它是行 93 的 500ms，用于切换应用时处理积压事件；`KEY_WAITING_FOR_EVENTS_TIMEOUT = 500ms`（行 106）则是 `shouldWaitToSendKeyLocked` 行 1885-1913 的派发节流。
+- **反例 3**：「到点一定报 ANR」→ 不一定：`waitQueue.empty()` 复查（行 5855）、无焦点窗口 token 复核（行 676-683）、Java 侧 `forTokenLocked` 丢弃（`AnrController.java` 行 68-72）、MTK `isAnrDeferrable()`（`AMS.java` 行 18023-18024）都可能让上报不发生。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只能说「5 秒超时」，说不出 `timeoutTime` 行 3275 与 `AnrTracker` 行 3436 → 回看 2.1、2.2、2.3。
+2. 把连接无响应与无焦点窗口混成一个计时器 → 回看 2.4、2.6 的对比表。
+3. 说不出 `AnrController` 在哪一步把 token 翻成进程 → 回看 2.7 与 3.1 时序图。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清输入 ANR，并能把「投递登记 → 最早超时唤醒 → 复查上报 → 翻译归属」迁移到别的超时判定场景。
+
+**三句话压缩版**：
+1. **是什么**：输入 ANR 是「事件投递后未在超时内 `finish`」或「有焦点应用但无焦点窗口」时，由 Native `InputDispatcher` 判定、经 policy 回调 Java 最终落到 AMS 的超时机制。
+2. **怎么走**：`startDispatchCycleLocked` 行 3275 写 `timeoutTime` → 行 3436 插入 `AnrTracker` → `dispatchOnce` 行 650 取 `firstTimeout` 决定唤醒 → `processAnrsLocked` 行 698 到期 → `onAnrLocked` 行 5849 / 5884 → `InputManagerService` 行 2923-2939 → `AnrController` → `AMS.inputDispatchingTimedOut` 行 18003 → `AnrHelper.appNotResponding` 行 18033。
+3. **为什么/边界**：判定放 Native 是因为 `waitQueue`、`deliveryTime`、焦点都在那里；Java 只翻译归属；超时= `5000 × HwTimeoutMultiplier()` 且逐窗口可覆盖；`APP_SWITCH_TIMEOUT`、`INJECTION_TIMEOUT_MILLIS` 不是 ANR 超时。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画 `InputDispatcher`，左侧写「投递：`deliveryTime` 行 3273 / `timeoutTime` 行 3275 → `AnrTracker` 行 3436」，右侧画两条出口：`onAnrLocked(connection)` 行 5849 与 `processNoFocusedWindowAnrLocked` 行 672 → `onAnrLocked(application)` 行 5884；下方画 Java 链 `InputManagerService` → `InputManagerCallback` → `AnrController` → `AMS`，并在 `AnrTracker` 旁标「`multiset`，取最早 O(1)」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：`LatencyTracker` 也用「年龄超过 `ANR_TIMEOUT`」裁剪事件，与输入 ANR 的超时判定有何同与不同？
+- 参考思路：同——都复用 `5000 × HwTimeoutMultiplier()`（见 `10_latency_perf`）；不同——ANR 是「未收到 `finish` 即上报」，延迟统计是「等事件成熟后算分段并进 KLL 草图」，且 ANR 后 `LatencyAggregator` 停止等待、ANR 不被算进延迟样本。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「连接超时」分支从 `timeoutTime` 到 `AMS.inputDispatchingTimedOut` 的 5 个关键节点并标出行号。
+2. 解释 `AnrTracker` 为什么用 `multiset`、空集合 `firstTimeout()` 返回什么、对主循环有什么影响。
+3. 给定一条 `"Input dispatching timed out (...)"`，说明如何凭 annotation 区分两条分支，并列出取证命令 `dumpsys input`、`adb shell dumpsys activity lastanr`、`adb shell getprop ro.hw_timeout_multiplier`。
+
+**回到原文补课路径**：
+- 常量与计时：回看 2.1、2.2 与 1.4 表。
+- 数据结构与主循环：回看 2.3、2.4。
+- 两条分支与现场：回看 2.5、2.6、Q4、Q5。
+- Java 回传与 pre-dump：回看 2.7、Q6、Q7；统一 ANR 处置见 `ams/08_error_anr`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
 
 ---

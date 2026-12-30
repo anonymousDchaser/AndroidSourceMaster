@@ -9,6 +9,39 @@
 
 **一句话坐标**：AMS 把广播拆成四层——`mReceiverResolver`（查找）+ `broadcastIntentLocked`（决策）+ `BroadcastQueue`（并行/串行执行）+ `BroadcastDispatcher`（延后与限流），跨进程投递统一走 `IApplicationThread` 单向 Binder。读码时始终盯住三条线：**两套接收者结构**、**队列选择**、**有序广播靠 `finishReceiver` 回调推进**。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as 发送方 App
+    participant AMS as AMS
+    participant Resolver as mReceiverResolver
+    participant BQ as BroadcastQueue
+    participant Disp as BroadcastDispatcher
+    participant AT as ActivityThread
+    participant Recv as BroadcastReceiver
+    App->>AMS: registerReceiverWithFeature 行13318
+    AMS->>AMS: ReceiverList 与 BroadcastFilter 登记 行13481 / 行13540
+    AMS->>Resolver: addFilter 动态接收者入表
+    App->>AMS: broadcastIntentLocked 行13825
+    AMS->>AMS: 加 FLAG_EXCLUDE_STOPPED_PACKAGES 行13850
+    AMS->>AMS: collectReceiverComponents 静态现查 PMS 行13622
+    AMS->>Resolver: queryIntent 收集动态接收者 行14388
+    AMS->>AMS: broadcastQueueForIntent 选队列 行681
+    AMS->>BQ: enqueueParallelBroadcastLocked 行14440
+    AMS->>BQ: enqueueOrderedBroadcastLocked 行14555
+    BQ->>Disp: 有序队列经 getNextBroadcastLocked 行1230
+    BQ->>AT: 并行直投 deliverToRegisteredReceiverLocked 行1183
+    Disp->>BQ: 有序广播逐个接收者
+    BQ->>AT: 派发前做后台限制判定 行1678
+    AT->>Recv: handleReceiver 行4319 onReceive 行4372
+    Recv-->>AMS: finishReceiver 行14786
+    AMS->>BQ: processNextBroadcastLocked 推进
+    alt 超时未回执
+        BQ->>AMS: broadcastTimeoutLocked 行2078 appNotResponding 行2184
+    end
+```
+**看图要点**：一次 `sendBroadcast` 先收集两套接收者（静态现查 PMS、动态查 `mReceiverResolver`），由 `broadcastQueueForIntent` 选定四条队列之一，随后最多拆成两条 `BroadcastRecord`——动态接收者进并行队列直投不等回调、合并后的记录进有序队列经 `BroadcastDispatcher` 逐个派发并在派发端做隐式广播限制；只有有序队列布置超时并依赖客户端 `finishReceiver` 回执推进，超时才走 `broadcastTimeoutLocked` 报广播 ANR。
+
 ---
 
 ## Stage 1：鸟瞰——先搞清「有几个池子、几条队列」
@@ -22,6 +55,34 @@
 2. 四条队列：`mBroadcastQueues = new BroadcastQueue[4]`（行 671），构造于行 2451/2453 等，名字 `foreground`/`background`/`offload_bg`/`offload_fg`；**下标 0 是前台**，dump/遍历优先级最高。
 3. 选队列唯一入口 `broadcastQueueForIntent`（行 681）：先判 `FLAG_RECEIVER_OFFLOAD_FOREGROUND` → `FLAG_RECEIVER_OFFLOAD` → `FLAG_RECEIVER_FOREGROUND`（行 701 决定 fg/bg）。超时常量 `BROADCAST_FG_TIMEOUT = 10*1000*HW_MULT`（行 529）、`BROADCAST_BG_TIMEOUT = 60*1000*HW_MULT`（行 530），赋值在行 2436/2440/2444。
 4. `BroadcastQueue` 是 `public final class`（行 104），**无子类**；`am/` 目录下**不存在** `BroadcastQueueModernImpl.java`/`BroadcastQueueImpl.java`。本版本是「BroadcastQueue + BroadcastDispatcher 双类架构」，且是 **4 条队列**，不是老网的「单队列」也不是新版的「按进程建队列」。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant AMS as AMS
+    participant RecvMap as mRegisteredReceivers
+    participant Resolver as mReceiverResolver
+    participant Sticky as mStickyBroadcasts
+    participant BQ as BroadcastQueue
+    AMS->>RecvMap: 动态接收者登记 行1074
+    AMS->>Resolver: IntentResolver 按 Intent 查找 行1080
+    AMS->>Sticky: 按 userId 与 action 分桶 行1128
+    AMS->>BQ: new BroadcastQueue x4 行671 / 行2436
+    Note over BQ: 下标0 前台 foreground background offload_bg offload_fg
+    AMS->>AMS: broadcastQueueForIntent 行681
+    alt 带 FLAG_RECEIVER_OFFLOAD_FOREGROUND
+        AMS-->>BQ: 选 offload_fg
+    else 带 FLAG_RECEIVER_OFFLOAD
+        AMS-->>BQ: 选 offload_bg
+    else 带 FLAG_RECEIVER_FOREGROUND 行701
+        AMS-->>BQ: 选 foreground
+    else 其余
+        AMS-->>BQ: 选 background
+    end
+    Note over BQ: FG 10s 行529 BG 60s 行530
+    Note over BQ: public final class 行104 无子类
+```
+**看图要点**：三张表各管一件事（动态接收者、按 Intent 查过滤器、粘性广播），四条队列由 `broadcastQueueForIntent` 按 offload 与前台 flag 唯一选定，`BroadcastQueue` 是 `final class` 无子类。
 
 **自测问题**：`dumpsys activity broadcasts` 里看到的 "background" 分节，对应源码哪一行？（答：行 2453 附近创建名为 `"background"` 的 `BroadcastQueue`。）
 
@@ -38,6 +99,33 @@
 2. AMS 侧以 `receiver.asBinder()` 为 key 查 `mRegisteredReceivers`（行 13491），不存在则 `new ReceiverList`（行 13481）并做 1000 上限检查（`MAX_RECEIVERS_ALLOWED_PER_APP`）；过滤器包成 `BroadcastFilter` 后行 13540 `mReceiverResolver.addFilter(getPackageManagerInternal().snapshot(), bf)`。
 3. `ReceiverList extends ArrayList<BroadcastFilter>`（行 36）同时实现 `IBinder.DeathRecipient`；`binderDied()`（行 67）把 `linkedToDeath` 置回 false 后直接 `owner.unregisterReceiver(receiver)`（行 69）——**绕回 AMS 的正常注销流程**，这就是动态注册自动消失的根因。
 4. 注册表与解析器分工：`mRegisteredReceivers` 按 IBinder 找人以便清理（反查），`mReceiverResolver` 按 Intent 找过滤器以便投递（正查）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as ContextImpl
+    participant AMS as AMS
+    participant RL as ReceiverList
+    participant BF as BroadcastFilter
+    participant Res as mReceiverResolver
+    participant PMS as PMS
+    App->>App: registerReceiverInternal 行1789
+    App->>App: 取 mMainThread.getHandler 包成 IIntentReceiver
+    App->>AMS: registerReceiverWithFeature 跨进程有返回值 行1816
+    AMS->>AMS: 按 receiver.asBinder 查 mRegisteredReceivers 行13491
+    alt 未登记
+        AMS->>RL: new ReceiverList 行13481
+        Note over RL: 检查 1000 上限 行13484
+        AMS->>BF: 包成 BroadcastFilter
+        BF->>Res: addFilter 行13540
+        Res->>PMS: getPackageManagerInternal snapshot
+    else 已登记
+        AMS->>AMS: 复用已有 ReceiverList
+    end
+    AMS-->>App: 返回匹配到的第一条粘性广播
+    RL-->>AMS: binderDied 行67 自动注销 receiver
+```
+**看图要点**：注册是有返回值的 Binder 调用，返回值即首条匹配的粘性广播；`ReceiverList` 实现死亡回调，`binderDied`（行 67）绕回 AMS 正常注销流程，这是动态注册随进程死亡自动消失的根因。
 
 **自测问题**：一个进程能注册无限个 receiver 吗？（答：不能，AMS 行 13484-13485 检查 1000 上限，超了抛 `IllegalStateException`。）
 
@@ -56,6 +144,36 @@
 4. **分流入队是本阶段最关键的一段**：无序且有动态接收者时，行 14440 `enqueueParallelBroadcastLocked` + 行 14441 `scheduleBroadcastsLocked`，随后把 `registeredReceivers` 置空；行 14555 `enqueueOrderedBroadcastLocked` + 行 14556 把合并后的记录入有序队列。**一次 sendBroadcast 最多 2 条 `BroadcastRecord`：并行给动态、有序给静态**。**无序广播里静态接收者仍然串行执行**，只有动态接收者真并行——这是网文最常见的错误。
 5. priority 归并只在有序场景生效（行 14478-14505 一带），无序时 `registeredReceivers` 已置空，归并几乎空转。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as 发送方
+    participant AMS as AMS
+    participant Sticky as mStickyBroadcasts
+    participant PMS as PMS
+    participant Res as mReceiverResolver
+    participant BQ as BroadcastQueue
+    App->>AMS: broadcastIntentLocked 行13825
+    AMS->>AMS: 加 FLAG_EXCLUDE_STOPPED_PACKAGES 行13850
+    alt 开机未就绪
+        AMS->>AMS: 强制 FLAG_RECEIVER_REGISTERED_ONLY 行13854
+    end
+    alt 粘性广播
+        AMS->>Sticky: 写入或覆盖 行14282
+        Note over Sticky: 不能带接收方权限
+    end
+    AMS->>PMS: collectReceiverComponents 静态接收者 行13622
+    AMS->>Res: queryIntent 动态接收者 行14388
+    alt 无序且有动态接收者
+        AMS->>BQ: enqueueParallelBroadcastLocked 行14440
+        AMS->>BQ: scheduleBroadcastsLocked 行14441
+        AMS->>AMS: registeredReceivers 置空
+    end
+    AMS->>BQ: enqueueOrderedBroadcastLocked 行14555
+    Note over AMS,BQ: 一次发送最多 2 条 BroadcastRecord
+```
+**看图要点**：静态接收者每次现查 PMS、动态接收者查内存表；分流入队时动态接收者进并行队列后 `registeredReceivers` 置空，合并后的记录进有序队列，所以一次 `sendBroadcast` 最多产生 2 条 `BroadcastRecord`，无序广播里的静态接收者仍是串行执行。
+
 **自测问题**：为什么静态接收者「进程没起来也能被拉起」，而动态接收者不行？（答：静态每次现查 PMS（行 13622），动态只存 AMS 内存且随进程死亡注销（ReceiverList 行 67）。）
 
 ---
@@ -71,6 +189,38 @@
 2. 有序段：行 1230 `r = mDispatcher.getNextBroadcastLocked(now)` 必须向 Dispatcher 要下一条；行 1446 `int recIdx = r.nextReceiver++` 每次只取一个；行 1478 `setBroadcastTimeoutLocked(timeoutTime)` 布置超时；行 1492 按 `BroadcastFilter`（动态）或 `ResolveInfo`（静态）分流投递。
 3. 后台限制**在派发端逐个接收者拦**：行 1678 `getAppStartModeLOSP(...)`，行 1681 判返回值 ≠ `APP_START_MODE_NORMAL`；行 1691-1696 四条件（`FLAG_RECEIVER_EXCLUDE_BACKGROUND` 或 `component==null && package==null && 未带 INCLUDE_BACKGROUND && 非签名权限`）同时满足即「隐式广播」，行 1697 `addBackgroundCheckViolationLocked`、行 1702 `skip = true`。**显式广播（`setPackage`/`setComponent`）不受此限**。
 4. 进程不存在时：行 1901 `mService.startProcessLocked(...)` 拉起，`HostingRecord.HOSTING_TYPE_BROADCAST`；行 1924 `mPendingBroadcast = r`。**每条队列同时只允许一个挂起广播**；进程 attach 后 `sendPendingBroadcastsLocked`（行 399）取回并补投。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant BQ as BroadcastQueue
+    participant Disp as BroadcastDispatcher
+    participant AMS as AMS
+    participant AT as App 进程
+    participant Proc as ProcessList
+    BQ->>BQ: processNextBroadcastLocked 并行段 行1145
+    loop mParallelBroadcasts 非空 行1160
+        BQ->>AT: deliverToRegisteredReceiverLocked 行1183
+        BQ->>BQ: addBroadcastToHistoryLocked 行1186 不等回调
+    end
+    BQ->>Disp: getNextBroadcastLocked 行1230
+    Disp-->>BQ: 返回下一条有序广播
+    BQ->>BQ: nextReceiver++ 取一个接收者 行1446
+    BQ->>BQ: setBroadcastTimeoutLocked 行1478
+    BQ->>AMS: getAppStartModeLOSP 后台限制 行1678
+    alt 满足隐式广播四条件 行1691
+        BQ->>BQ: addBackgroundCheckViolationLocked 行1697
+        BQ->>BQ: skip = true 行1702
+    else 正常派发
+        alt 进程不存在
+            BQ->>Proc: startProcessLocked 行1901
+            BQ->>BQ: mPendingBroadcast = r 行1924
+        else 进程存在
+            BQ->>AT: 派发广播
+        end
+    end
+```
+**看图要点**：并行段一次性投递并直接归档、不等回调也不布置超时；有序段逐个接收者取件、布置超时并在派发端做后台限制四条件判定，命中即 `skip = true`（行 1702）；进程不存在时 `mPendingBroadcast = r` 且每条队列同时只允许一个挂起广播。
 
 **自测问题**：`am broadcast -a xxx` 隐式发送静态接收者收不到，加上 `-p 包名` 就收到了——对应哪几行？（答：隐式判定四条件行 1691-1696，`skip = true` 行 1702；加 `-p` 后 `getPackage() != null`，条件不成立。）
 
@@ -94,6 +244,39 @@
 4. 超时三道门：`broadcastTimeoutLocked`（行 2078）先查 `mDispatcher.isEmpty()`（行 2083），再 `!mService.mProcessesReady` 直接 return（行 2090）、`r.timeoutExempt` 直接 return（行 2097），行 2105 计算 `timeoutTime`、行 2115 提前唤醒则滚动续期；真超时才行 2138 打日志、行 2142 `anrCount++`、行 2151 标 `DELIVERY_TIMEOUT`、行 2179 强 finish、行 2181 推进队列，最后行 2184 `mAnrHelper.appNotResponding` 报 ANR。
 5. 超时值带 `HW_TIMEOUT_MULTIPLIER`（AMS 行 529/530），`BroadcastConstants.DEFAULT_TIMEOUT`（行 52）只是默认且支持 `Settings.Global` 覆盖（行 166-168），所以 10s/60s 不是硬编码。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant AT as ActivityThread
+    participant Recv as BroadcastReceiver
+    participant PR as PendingResult
+    participant AMS as AMS
+    participant BQ as BroadcastQueue
+    participant Disp as BroadcastDispatcher
+    participant Alarm as AlarmManagerInternal
+    AT->>Recv: handleReceiver 反射创建 行4319 / 行4351
+    AT->>PR: setPendingResult 行4371
+    AT->>Recv: onReceive 行4372
+    alt 未调 goAsync
+        AT->>AMS: data.finish 自动回执 行4388
+    else 调 goAsync 行391
+        Recv->>PR: mPendingResult 置 null 行393
+        Note over PR: AMS 侧超时计时器照常跑
+        Recv->>AMS: sendFinished 行271 手动回执
+    end
+    AMS->>BQ: finishReceiver 行14786 反查队列
+    BQ->>BQ: processNextBroadcastLocked 推进
+    Alarm->>Disp: InFlightListener 推送 alarm 行172
+    Note over Disp: getNextBroadcastLocked 行814 优先取 mAlarmBroadcasts
+    BQ->>BQ: broadcastTimeoutLocked 行2078
+    alt 命中豁免门
+        Note over BQ: 行2083 isEmpty 行2090 未就绪 行2097 timeoutExempt
+    else 真超时
+        BQ->>AMS: mAnrHelper.appNotResponding 行2184
+    end
+```
+**看图要点**：`goAsync` 只是把 `mPendingResult` 置 null 让自动 finish 落空，服务端超时计时器照常走；`BroadcastDispatcher` 是策略层，alarm 由 `AlarmManager` 推送优先派发；超时判定有三道豁免门，真超时才标 `DELIVERY_TIMEOUT` 并报广播 ANR。
+
 **自测问题**：无序广播会触发广播 ANR 吗？（答：不会。并行路径不调 `setBroadcastTimeoutLocked`（行 1478 仅在有序分支）；动态接收者卡主线程会引发其它类型 ANR，但不是广播 ANR。）
 
 ---
@@ -116,6 +299,30 @@ adb logcat | grep "Background execution not allowed"  # 对应行 1699
 adb logcat | grep "Timeout of broadcast"               # 对应行 2138
 ```
 排查顺序：先看 `dumpsys activity broadcasts` 的**四条队列节名**确认进哪条队列 → 再看 `history` 确认是否派发过 → 最后用 `broadcast-stats` 找慢接收者。**队列选错**（漏加/误加 `FLAG_RECEIVER_FOREGROUND` 导致 60s 预期变 10s）是实际项目里最常见的一类问题。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant AMS as AMS
+    participant BQ as BroadcastQueue
+    participant Log as logcat
+    ADB->>AMS: dumpsys activity broadcasts 看四条队列节名
+    AMS-->>ADB: 对应行2451-2457
+    ADB->>AMS: dumpsys activity broadcasts history 看是否派发
+    AMS-->>ADB: 返回派发历史
+    ADB->>AMS: dumpsys activity broadcast-stats 找慢接收者
+    AMS-->>ADB: 返回慢接收者统计
+    ADB->>AMS: am broadcast -a MY_TEST 隐式
+    AMS-->>BQ: 静态接收者被 skip 行1702
+    ADB->>AMS: am broadcast -a MY_TEST -p 包名 显式
+    AMS-->>ADB: 显式广播应能收到 行1691 条件不成立
+    ADB->>Log: logcat -s BroadcastQueue
+    Log-->>ADB: Background execution not allowed 对应行1699
+    Log-->>ADB: Timeout of broadcast 对应行2138
+    Note over ADB: 排查顺序 队列节名 到 history 到 broadcast-stats
+```
+**看图要点**：隐式与显式广播的对照实验对应行 1691-1696 的四条件与行 1702 的 `skip = true`；排查时先看 `dumpsys activity broadcasts` 确认进哪条队列，再看 history 是否派发，最后用 `broadcast-stats` 定位慢接收者。
 
 **自测问题**：为什么 `addBackgroundCheckViolationLocked` 打了日志但广播没派发？（答：行 1697 记违规后行 1702 `skip = true`，该接收者被跳过；这正是 Android 8.0 隐式广播限制的落点。）
 

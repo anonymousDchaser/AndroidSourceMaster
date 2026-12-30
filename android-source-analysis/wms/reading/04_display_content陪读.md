@@ -22,6 +22,37 @@
 | DMS 事件 | `handleLogicalDisplayAddedLocked` / `sendDisplayEventLocked` | 1601 / 2402 |
 | WMS 回调 | `onDisplayAdded` / `onDisplayRemoved` / `onDisplayChanged` | 2481 / 2506 / 2523 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant DMS as DisplayManagerService
+    participant RWC as RootWindowContainer
+    participant DC as DisplayContent
+    participant DAPB as DisplayAreaPolicyBuilder
+    participant SF as SurfaceControl
+    DMS->>DMS: handleLogicalDisplayAddedLocked 行 1601
+    DMS->>DMS: sendDisplayEventLocked EVENT_DISPLAY_ADDED 行 1633 与 2402
+    DMS->>RWC: MSG_DELIVER_DISPLAY_EVENT 异步投递 行 2403-2404
+    RWC->>RWC: onDisplayAdded 行 2481 持 mGlobalLock 行 2483
+    RWC->>DC: getDisplayContentOrCreate 行 2484
+    DC->>DC: new DisplayContent 行 1030 重复 ID 抛异常 行 1032-1037
+    DC->>DMS: initializeDisplayBaseInfo 行 2740
+    DMS-->>DC: getDisplayInfo 行 2744 后 copyFrom 行 2746
+    DC->>DC: configureSurfaces 行 1102 与 1142
+    DC->>DAPB: instantiate 策略 行 1152-1154
+    DAPB->>DAPB: build 行 329 与 HierarchyBuilder.build 行 486
+    DAPB-->>DC: DisplayArea 树
+    DC->>SF: setContainerLayer 与 reparent mWindowingLayer 行 1145 与 1165
+    DC->>DC: onDisplayChanged 行 1106 与 new InputMonitor 行 1109
+    RWC->>RWC: onDisplayRemoved 行 2506 非主屏 remove 行 2516
+    RWC->>DC: onDisplayChanged 行 2523
+    DC->>DC: onConfigurationChanged 行 2571 与 updateBaseDisplayMetricsIfNeeded 行 2776
+    Note over DMS,RWC: 事件通道是 DisplayManager.DisplayListener 而非 DisplayTransactionListener
+```
+
+**看图要点**：一个 WMS 下并列多棵 `DisplayContent` 树；新屏由 DMS 异步事件触发，经 `DisplayContent` 构造、向 DMS 取 `DisplayInfo`、`configureSurfaces` 实例化策略建树，旋转只重排不重建。
+
 ---
 
 ## Stage 1：先建立坐标系——一个 WMS、多棵并列的树
@@ -43,6 +74,29 @@
 3. 行 285 `final int mDisplayId;` 是逻辑 ID，屏生命周期内不变；行 294 `String mCurrentUniqueDisplayId;` 是物理屏 ID，底层屏更换时会变。
 4. 行 302 `private SurfaceControl mOverlayLayer;` 放始终置顶、且被放大功能忽略的内容；行 308 `private SurfaceControl mWindowingLayer;` 放普通窗口，并兼作旋转动画 leash 的父节点。
 5. 行 330 `DisplayAreaPolicy mDisplayAreaPolicy;` 每屏独立层级策略；行 337 `final AppTransition mAppTransition;` 每屏独立转场——不同屏的尺寸/旋转/Insets 不同，共用会互相牵连。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant RWC as RootWindowContainer
+    participant DC as DisplayContent
+    participant RDA as RootDisplayArea
+    participant Policy as DisplayAreaPolicy
+    participant Trans as AppTransition
+    participant SF as SurfaceControl
+    RWC->>RWC: extends WindowContainer DisplayContent 行 169-170
+    RWC-->>DC: mChildren 下并列多个 DisplayContent
+    DC->>RDA: extends RootDisplayArea 行 263
+    DC->>DC: mDisplayId 行 285 逻辑 ID 不变
+    DC->>DC: mCurrentUniqueDisplayId 行 294 物理 ID 会变
+    DC->>SF: mOverlayLayer 行 302 与 mWindowingLayer 行 308
+    DC->>Policy: 每屏一个 mDisplayAreaPolicy 行 330
+    DC->>Trans: 每屏一个 mAppTransition 行 337
+    Note over DC,SF: mWindowingLayer 兼作旋转动画 leash 父节点
+```
+
+**看图要点**：多屏不是多个 WMS，而是一个 `mRoot` 下并列多个 `DisplayContent`；策略与转场必须每屏一份，两个 Display ID 一个稳定一个随物理屏变化。
 
 **自测问题**：
 1. 「多屏」是多个 WMS 吗？（答：不是。一个 WMS，`mRoot` 下并列多个 `DisplayContent`。）
@@ -68,6 +122,38 @@
 4. 行 1056 `initializeDisplayBaseInfo()`；实现行 2740，内部行 2744 `displayManagerInternal.getDisplayInfo(mDisplayId)`、行 2746 `mDisplayInfo.copyFrom(newDisplayInfo)`——**权威源在 DMS，WMS 只缓存**。
 5. 行 1058 `new AppTransition(...)`；行 1061 `new AppTransitionController(...)`；行 1067-1068 `mInputManager.monitorInput("PointerEventDispatcher" + mDisplayId, mDisplayId)` 建每屏 pointer 通道；行 1102 `configureSurfaces(pendingTransaction)`；行 1103 `pendingTransaction.apply()`；行 1106 `onDisplayChanged(this)`；行 1109 `new InputMonitor(mWmService, this)`。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant DC as DisplayContent
+    participant RWC as RootWindowContainer
+    participant DMI as DisplayManagerInternal
+    participant DMS as DisplayManagerService
+    participant WT as WallpaperController
+    participant AT as AppTransition
+    participant IM as InputManagerService
+    DC->>RWC: getDisplayContent 查重 行 1032-1037
+    alt 重复 ID
+        DC-->>RWC: throw IllegalArgumentException
+    end
+    DC->>DC: mDisplayId 行 1042 与 mCurrentUniqueDisplayId 行 1043
+    DC->>WT: new WallpaperController 行 1045
+    DC->>DC: getDisplayInfo 行 1046 与 InsetsStateController 行 1051
+    DC->>DMI: initializeDisplayBaseInfo 行 1056 与 2740
+    DMI->>DMS: getDisplayInfo mDisplayId 行 2744
+    DMS-->>DMI: DisplayInfo
+    DMI-->>DC: copyFrom 行 2746
+    DC->>AT: new AppTransition 行 1058 与 AppTransitionController 行 1061
+    DC->>IM: monitorInput PointerEventDispatcher 行 1067-1068
+    DC->>DC: configureSurfaces pendingTransaction 行 1102
+    DC->>DC: pendingTransaction.apply 行 1103
+    DC->>DC: onDisplayChanged 行 1106
+    DC->>DC: new InputMonitor 行 1109
+```
+
+**看图要点**：构造先拒绝重复 ID，再向 DMS 取权威 `DisplayInfo`、建每屏控制器与策略树，最后才提交事务并通知变更；全程不创建任何窗口。
+
 **自测问题**：
 1. `DisplayContent` 构造会创建窗口吗？（答：不会，只建屏级控制器、Surface 根与策略树；窗口要等后续 `addWindow`。）
 2. 为什么 `configureSurfaces` 要在 `onDisplayChanged` 之前？（答：先有图层结构，子节点才能被赋予正确的 Surface 父节点。）
@@ -90,6 +176,35 @@
 3. 行 1158 `getDisplayAreas(FEATURE_WINDOWED_MAGNIFICATION)`；行 1159 只有一个 area 且 `area.getParent() == this` 时，行 1164 `mWindowingLayer = area.mSurfaceControl`、行 1165 `transaction.reparent(mWindowingLayer, mSurfaceControl)`——复用放大区。
 4. 否则行 1169 `mWindowingLayer = mSurfaceControl`，再新建 `RootWrapper` 作为外层（行 1170 起），把窗口层挂到 wrapper 下，以便屏级动画有独立父节点。
 5. 策略实例内部就是 Stage 4 的 `DisplayAreaPolicyBuilder`，`mDisplayAreaPolicy` 生成的那棵 `DisplayArea` 树，正是专题 03 里挂 `WindowToken` 的骨架。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant DC as DisplayContent
+    participant B as SurfaceControl.Builder
+    participant SF as SurfaceControl
+    participant Provider as getDisplayAreaPolicyProvider
+    participant P as DisplayAreaPolicy
+    participant T as Transaction
+    DC->>DC: configureSurfaces 行 1142
+    DC->>B: setOpaque true 行 1144 与 setContainerLayer 行 1145
+    B->>SF: setName 与 build 行 1147
+    alt mDisplayAreaPolicy 为 null
+        DC->>Provider: instantiate 行 1152-1154 传 this 两次
+        Provider-->>DC: 新建 mDisplayAreaPolicy 行 1149
+    end
+    DC->>P: getDisplayAreas FEATURE_WINDOWED_MAGNIFICATION 行 1158
+    alt 只有一个 area 且父节点为 this
+        DC->>T: reparent 复用 area SurfaceControl 行 1164-1165
+        Note over DC: 此时 mWindowingLayer 复用放大区
+    else 其他情况
+        DC->>SF: mWindowingLayer 等于 mSurfaceControl 行 1169
+        DC->>DC: 新建 RootWrapper 作外层 行 1170 起
+    end
+```
+
+**看图要点**：根图层是不承载像素的容器层，`mDisplayAreaPolicy` 用 `== null` 保证只实例化一次，`mWindowingLayer` 有复用放大区与新建 `RootWrapper` 两种来源。
 
 **自测问题**：
 1. 根图层为什么必须是不透明的容器层？（答：它要作为整屏所有窗口的父节点，并且要让 SF 知道这一层不直接显示内容。）
@@ -116,6 +231,37 @@
 3. 行 518 `PendingArea[] areaForLayer`；行 519 `new PendingArea(null, 0, null)`；行 520 `Arrays.fill(areaForLayer, root)`——初始所有 layer 都指向 root。
 4. 外层遍历 `mFeatures`，内层遍历 layer：当 `feature.mWindowLayers[layer]` 为真且「`featureArea` 为空或父节点不等于 `areaForLayer[layer]`」时，行 541 新建 `PendingArea(feature, layer, areaForLayer[layer])`、行 542 挂到父节点；否则行 544 `areaForLayer[layer] = featureArea` 复用。不适用时把 `featureArea` 置空，打断连续性。
 5. 行 588 `root.instantiateChildren(mRoot, displayAreaForLayer, 0, featureAreas)` 创建真实 `DisplayArea` 节点；行 592 `mRoot.onHierarchyBuilt(mFeatures, displayAreaForLayer, featureAreas)` 缓存索引，供后续按 layer 查找。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant B as DisplayAreaPolicyBuilder
+    participant H as HierarchyBuilder
+    participant P as PendingArea
+    participant D as DisplayArea
+    participant T as DisplayArea.Tokens
+    B->>B: build 行 329
+    B->>B: validate 行 330 与 209 校验根与 id 唯一与 IME 容器
+    B->>B: 逐个构建 DisplayAreaGroup 行 336-340
+    B->>B: 补 DefaultSelectRootForWindowFunction 行 342-344
+    B->>H: mRootHierarchyBuilder.build 行 333 与 486
+    H->>T: 建 displayAreaForLayer 行 489
+    H->>H: 建 featureAreas 行 491
+    H->>P: PendingArea root 行 519 与 Arrays.fill 行 520
+    loop 外层 mFeatures 内层 layer
+        alt 条件成立且父节点不等于 areaForLayer
+            H->>P: new PendingArea 行 541 挂父节点 行 542
+        else 连续
+            H->>H: 复用 areaForLayer 行 544
+        end
+    end
+    H->>D: instantiateChildren 行 588
+    H->>D: onHierarchyBuilt 缓存索引 行 592
+    B-->>B: 返回 Result 行 346
+```
+
+**看图要点**：建树是 Feature 与 layer 的双循环——连续归属同一 `featureArea` 就复用、被打断就新建 `PendingArea`，最后统一实例化成真实 `DisplayArea` 并缓存索引。
 
 **自测问题**：
 1. 「复用」与「新建」的分界条件用一句话说？（答：当前 layer 是否仍属于同一个 `featureArea` 且父节点未被别的 Feature 改写；连续则复用，被打断则新建。）
@@ -144,6 +290,39 @@
 5. 行 2506 `onDisplayRemoved`；行 2508-2510 主屏直接 `throw new IllegalArgumentException("Can't remove the primary display.")`；行 2512 持锁；行 2516 `displayContent.remove()`。
 6. 行 2523 `onDisplayChanged`；行 2526-2528 取 `DisplayContent` 后调 `onDisplayChanged()`。**本基线不是 `DisplayTransactionListener` 通道**；该接口在 DMS 内部只用于 `performTraversal` 同步。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant DMS as DisplayManagerService
+    participant H as mHandler
+    participant UI as mUiHandler
+    participant RWC as RootWindowContainer
+    participant DC as DisplayContent
+    DMS->>DMS: handleLogicalDisplayAddedLocked 行 1601
+    DMS->>DMS: 配置颜色模式与电源控制器与失效缓存 行 1602-1626
+    DMS->>DMS: sendDisplayEventLocked 行 1633 与 2402
+    DMS->>H: obtainMessage MSG_DELIVER_DISPLAY_EVENT 行 2403
+    DMS->>H: sendMessage 异步投递 行 2404
+    H->>UI: 回调 DisplayListener 行 1311
+    UI->>RWC: onDisplayAdded displayId 行 2481
+    RWC->>RWC: synchronized mGlobalLock 行 2483
+    RWC->>DC: getDisplayContentOrCreate 行 2484
+    opt isBooted 或 isBooting
+        RWC->>DC: startSystemDecorations 行 2492
+    end
+    RWC->>RWC: onDisplayRemoved 行 2506
+    alt displayId 为主屏
+        RWC->>RWC: throw IllegalArgumentException 行 2508-2510
+    else 非主屏
+        RWC->>DC: displayContent.remove 行 2516
+    end
+    RWC->>DC: onDisplayChanged 行 2523 与 2526-2528
+    Note over DMS,RWC: 事件通道是 DisplayManager.DisplayListener 而非 DisplayTransactionListener
+```
+
+**看图要点**：DMS 用 Handler 异步投递显示事件避免持锁回调 WMS，WMS 侧回调虽在 UiHandler 但改树仍必须持有 `mGlobalLock`，主屏不可删除。
+
 **自测问题**：
 1. 事件回调在哪个线程？为什么还要加锁？（答：UiHandler 线程；窗口树也被 Binder 线程访问，必须用 `mGlobalLock` 串行化。）
 2. `getDisplayContentOrCreate` 如果返回 null，说明什么？（答：该 displayId 无法创建/找不到对应 Display，回调直接返回。）
@@ -167,6 +346,34 @@
 3. 行 2776 `updateBaseDisplayMetricsIfNeeded()`；行 2778 `getNonOverrideDisplayInfo(mDisplayId, mDisplayInfo)` 取不带 WM 覆盖的真实值；行 2779 `orientation = mDisplayInfo.rotation`；行 2780 `rotated = (orientation == ROTATION_90 || orientation == ROTATION_270)`；行 2781-2782 旋转时宽高对调。
 4. 行 2791 `displayMetricsChanged` 汇总宽/高/密度/DPI/cutout/圆角变化；行 2798 `physicalDisplayChanged = !newUniqueId.equals(mCurrentUniqueDisplayId)`；行 2800 任一为真才进入更新。
 5. 行 2807 仅 `physicalDisplayChanged` 时请求 `requestDisplaySwitchTransitionIfNeeded(...)`；行 2812 `updateBaseDisplayMetrics(mIsSizeForced ? mBaseDisplayWidth : newWidth, ...)`——`wm size` 的覆盖值就在这里优先。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant DC as DisplayContent
+    participant CC as ConfigurationContainer
+    participant DP as DisplayPolicy
+    participant DMI as getNonOverrideDisplayInfo
+    DC->>DC: onConfigurationChanged 行 2571
+    DC->>DC: 记录 lastOrientation 行 2572
+    DC->>CC: super.onConfigurationChanged 传播子树 行 2573
+    DC->>DP: onConfigurationChanged 行 2575
+    DC->>DC: updateImeParent 行 2579 与 mContentRecorder 行 2583
+    DC->>DMI: updateBaseDisplayMetricsIfNeeded 行 2776 与 2778
+    DMI-->>DC: 返回不带 WM 覆盖的 DisplayInfo
+    DC->>DC: orientation 行 2779 与 rotated 行 2780
+    alt rotated 为真
+        DC->>DC: 宽高对调 行 2781-2782
+    end
+    DC->>DC: physicalDisplayChanged 比较 newUniqueId 行 2798
+    opt physicalDisplayChanged 为真
+        DC->>DC: requestDisplaySwitchTransitionIfNeeded 行 2807
+    end
+    DC->>DC: updateBaseDisplayMetrics 行 2812 优先 mIsSizeForced
+```
+
+**看图要点**：旋转与尺寸变化只传播配置并重算基线指标，不重建 `DisplayContent`，仅物理屏真正更换时才请求 display switch 转场，`wm size` 覆盖值在最后一步才参与选择。
 
 **自测问题**：
 1. 旋转会重建 `DisplayContent` 吗？（答：不会，只更新基线并重排；只有 `EVENT_DISPLAY_REMOVED` 才 `remove()`。）

@@ -449,3 +449,97 @@ graph TD
 3. **oneshot 服务退出不等于失败**：要看退出码与设计意图，不要只看进程消失。
 
 4. **boot loop 的日志可能不完整**：优先串口/ramoops/last kmsg，不要只依赖已起来后的 logcat。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把调试命令再列一遍，而是把「知道要分阶段看日志」变成「能按五把尺子固定证据、按字段排除误判」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到五分钟现场排障。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 会连 `adb`、看 `logcat` 与 `dmesg`；知道黑屏 / 卡 logo / 重启是不同的现象 | 不看本文能说出「为什么不能只看 logcat」 | 答不出先补 `boot/01_overview` 的七段链路 |
+| 最近发展区（借力可学会） | 分阶段固定证据、五把尺子（`boot_progress`、`dmesg`、`logcat -b all`、`bootstat`、`getprop`）、init 两个 stage 与 `Service::Start/Reap`、Zygote 主链、SystemServer 三阶段与 boot phase、属性与 SELinux 隐形门、日志字段读法、检查清单、五分钟排障剧本、三条误判提醒 | 借助 1.1 表与 2.1-2.7 锚点，能对任意现象写出「先查什么、再查什么、什么算正常」 | 先看 1.4 阶段图与 8.7 剧本 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | bootloader / kernel 内部机制、厂商 init 扩展、16 KB 新版本源码行号 | 知道它们属于厂商 / 新版本边界即可，不要求能改 | 读第 6 章边界说明与 8.4 口径；后续看 `boot/11_version_diff` |
+
+**先行组织者（读前 30 秒）**：把启动调试想成「拿着五把尺子逐段体检」——`getprop sys.boot_completed` 先看生命体征，`boot_progress` 看时间线缺哪一环，`dmesg` 看底层与 avc，`logcat -b all` 看各进程的第一条错误，`bootstat` 对账落盘事件；每段只用它自己的尺子，不拿下一段的尺子量上一段。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `system/core/init/init.cpp` 行 932 的 `SecondStageMain`（行 1059 `StartPropertyService`、行 1092 `LoadBootScripts`）与行 322 的 `LoadBootScripts` 定义。
+2. `system/core/init/service.cpp` 行 553 的 `Service::Start`、行 261 的 `Service::Reap`、行 738 的 `Service::StartIfNotDisabled`。
+3. `frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` 行 883 的 `main`（行 954 `preload`、行 981 `new ZygoteServer`、行 1002 `runSelectLoop`）与 `SystemServer.java` 行 664/777/1092/1387/1455。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 EventLog、BootPhase、tombstone 这些词，讲清「为什么调试开机要分段、每段看什么」。
+
+**我的 30 秒人话版**：
+> 手机开机是一条跨很多程序的流水线，任何一段停住，表现出来都可能是黑屏或重启。调试时先别急着刷机，而是先问「完成信号到了吗、时间线走到哪一步」，再按段查：第一个管家有没有把服务叫起来，App 母体有没有崩溃日志，系统总管有没有被看门狗抓到卡死，最后才是屏幕有没有第一帧。每一段有自己的证据，不能拿后一段的日志解释前一段的失败。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| init 在第一段还是第二段失败 | `SecondStageMain`（`init.cpp:932`）、`StartPropertyService` 行 1059、`LoadBootScripts` 行 1092/322（2.1、2.2 节） | first stage 失败通常在 `dmesg`；second stage 失败看 init 日志的 `ParseConfig`、`cannot start` |
+| 服务为什么起不来或反复重启 | `Service::Start`（`service.cpp:553`）、`Service::Reap` 行 261、`StartIfNotDisabled` 行 738（2.3 节） | 看 `init.svc.<name>` 状态，再看 `Reap` 的退出码与 `oneshot/restart` 策略，`disabled` 服务不随 class 自动起 |
+| 为什么 `boot_completed=1` 还能黑屏 | `ActivityManagerService` 之后还有 SF / Launcher 首帧；三条误判提醒第 1 条（8.9 节） | `sys.boot_completed=1` 只代表 AMS 就绪，显示继续查 `dumpsys SurfaceFlinger` 与 Home |
+
+**本轮过关标准**：合上文档，能用「五把尺子 + 每段第一证据」讲清分阶段调试，并说出「`sys.boot_completed=1`、进程存在、oneshot 退出」这三件事各自不等于什么。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么一定要「先定阶段，再看该阶段第一条错误」？
+   - **答**：启动跨进程，上一段没起来会让下一段出现连带现象；日志字段表明确要求按时间顺序确认「上一条正常日志 → 第一条错误日志」，再看错误属于 init / Zygote / SystemServer / SELinux 哪类，不要用后续阶段的日志解释前面的失败。
+   - **源码证据**：1.2 节第 1、2 条、8.5 节读法；`init.cpp:322/932/1092`、`ZygoteInit.java:883`。
+2. **追问**：服务进程存在，但 `service list` 看不到它，为什么？
+   - **答**：进程起来不等于服务已 `addService`，要看服务初始化是否完成；`service list` 查的是 servicemanager，HIDL 服务在 `lshal`；AIDL 服务名与实例名也要对。
+   - **源码证据**：Q5、8.1 案例 A、8.9 节第 2 条。
+3. **追问**：`sys.boot_completed=1` 了还黑屏，怎么查？
+   - **答**：先 `dumpsys SurfaceFlinger` 看 display / layer，再 `dumpsys activity` 看 Home；看 `wm_boot_animation_done` 与 `sf_stop_bootanim` 是否出现；对照案例 C：根因可能在 SF / HWC / 显示链路，不是 AMS。
+   - **源码证据**：Q9、8.1 案例 C、8.6 清单第 8 项。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`sys.boot_completed=1` 就是首帧完成」→ 错。它只代表 AMS 就绪（8.9 节第 1 条、8.3 节）。
+- **反例 2**：「服务进程还在，服务就可用」→ 错。Binder 注册、初始化完成、SELinux 都可能让它不可用（8.9 节第 2 条、Q5）。
+- **反例 3**：「oneshot 服务进程消失就是失败」→ 错。要看退出码与设计意图（8.9 节第 3 条、8.3 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「看 logcat」，说不出另外四把尺子 → 回看 1.1、8.2、8.7。
+2. 把 `init.svc.<name>`、`sys.boot_completed`、`service.bootanim.exit` 的含义混淆 → 回看 8.8 字段速查。
+3. 遇到 boot loop 还在等 logcat → 回看 8.9 节第 4 条、Q8。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 Boot 调试，并能把同一框架迁移到五分钟现场排障。
+
+**三句话压缩版**：
+1. **是什么**：启动调试是按 bootloader → kernel → init → servicemanager → zygote → system_server → AMS/Launcher 分阶段固定证据，五把尺子是 `boot_progress`、`dmesg`、`logcat -b all`、`bootstat`、`getprop`。
+2. **怎么走**：先看 `sys.boot_completed` 与 `boot_progress` 定位阶段 → `dmesg` 找 kernel / init / avc → `logcat -b all -s init` 与 `init.svc.<name>` 看服务（`service.cpp:553/261`）→ `logcat -b crash` / tombstone / `/data/anr` / Watchdog 看 zygote 与 system_server → `service list`、`getprop` → `dumpsys SurfaceFlinger` / `dumpsys activity` 看首帧与 Home。
+3. **为什么/边界**：不能用下一阶段日志解释上一阶段失败；三条误判提醒要牢记；bootloader/kernel 内部与新版行号属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条竖轴七个节点：Bootloader → Kernel → init → servicemanager → Zygote → system_server → AMS/Launcher；每个节点右侧写第一证据；左边画五个方框写五把尺子，并连线到对应节点；最下面画一个流程图：`boot_completed?` → 否 → `init 服务?` → `Zygote?` → `system_server?` → `AMS/PKMS/SF`；是 → `首帧/Launcher`；右下角用红笔写三条误判。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现场同事反馈「开机卡 logo，没有 `sys.boot_completed`」，给你五分钟，按什么顺序排查？
+- 参考思路：按 8.7 剧本：固定现象 → `getprop sys.boot_completed` 与 `getprop init.svc.zygote` → `logcat -b events -d | grep boot_progress` 与 `bootstat` 看时间线缺哪一项 → `logcat -b all -s init` 的 ParseConfig / cannot start 与 `dmesg` → `logcat -b crash`、tombstone、`System zygote died` → crash / ANR / Watchdog 与 `dumpsys activity` → `service list` 与 `getprop init.svc.<name>` → `dmesg | grep avc` 与属性触发值 → `dumpsys SurfaceFlinger` → 最后固定 dmesg + logcat -b all + bootstat + tombstone，优先串口 / ramoops。
+- **参考思路的正确性提示**：步骤与命令均来自 8.7 五分钟现场排障剧本与 8.6 检查清单。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出五把尺子各自看什么、对应哪个阶段，以及至少 3 个代码锚点。
+2. 解释三条误判（`boot_completed=1`、进程存在、oneshot 退出），并各给一个反例场景。
+3. 给定「Zygote 反复死亡」，按 `logcat -b crash`、tombstone、preload、native 库 / ABI 写出排查顺序。
+
+**回到原文补课路径**：
+- 阶段与五把尺子：回看 1.1-1.4、8.2、8.8。
+- init 与 Service：回看 2.1-2.3、Q2、Q6。
+- Zygote / SystemServer：回看 2.4、2.5、Q3、Q4。
+- 时间线、属性与误判：回看 2.6、2.7、8.5、8.9、Q7、Q9。
+- 现场剧本与清单：回看 8.6、8.7；专题见 `boot/07_troubleshooting`、`boot/11_version_diff`。
+
+---

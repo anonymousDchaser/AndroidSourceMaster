@@ -24,6 +24,37 @@
 | AIDL 设备打开 | `hardware/interfaces/camera/device/aidl/.../ICameraDevice.aidl` | 187 |
 | AIDL 结果回调 | 同上目录 `ICameraDeviceCallback.aidl` | 151 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App应用
+    participant CS as cameraserver
+    participant Prov as AVB Provider
+    participant AVTP as AVTP协议栈
+    participant Sess as ICameraDeviceSession
+    participant CB as ICameraDeviceCallback
+    CS->>Prov: setCallback 契约行80 与 getCameraIdList 契约行121
+    Prov-->>CS: 每路 AVB 流一个设备 ID
+    CS->>Prov: getCameraDeviceInterface_V3_x 契约行187
+    Prov-->>CS: 返回设备代理
+    CS->>Prov: getCameraCharacteristics 契约行82
+    Prov-->>CS: 返回分辨率 格式 帧率 朝向
+    CS->>Prov: open 契约行175
+    Prov->>AVTP: 建立 AVB 流会话
+    Prov-->>CS: 返回 ICameraDeviceSession
+    CS->>Sess: configureStreams 契约行167
+    Sess->>AVTP: 映射 AVB 格式到 HAL 流
+    Sess-->>CS: 返回实际配置与 maxBuffers
+    CS->>Sess: processCaptureRequest 契约行245
+    Sess->>AVTP: 取一帧 AVTP 数据
+    AVTP-->>Sess: 返回帧 填入 StreamBuffer.buffer
+    Sess->>CB: processCaptureResult 契约行36 回填 SENSOR_TIMESTAMP 与 fence
+    CB-->>App: 帧与元数据到达 App
+    Note over Prov,AVTP: 本基线没有 AVB 源码 图按 HAL 契约与接入方案描述
+```
+
+**看图要点**：AVB Provider 按标准 Camera HAL 契约落地 provider、device、session、callback 四层接口，帧来自 AVTP 协议栈并填入 gralloc buffer，时间戳要对齐 AVTP presentation time 并正确传递 fence；接入还需 manifest、init.rc、SELinux 三件套，并用 `lshal` 与 `dumpsys media.camera` 验证。
+
 ---
 
 ## Stage 1：先读「一个摄像头必须提供什么」
@@ -39,6 +70,33 @@
 3. Session 至少实现 `configureStreams`（行 167）、`processCaptureRequest`（行 245）、`flush`、`close`；结果通过 callback 回。
 4. 静态能力里必须有镜头朝向、传感器尺寸、支持的流配置（分辨率/格式/帧率）、能力列表；缺了框架会拒绝配置流。
 5. AVB 摄像头通常没有 3A、没有闪光灯、固定焦距；这些都要在 metadata 里如实声明，否则上层算法会误判。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as cameraserver
+    participant Prov as AVB Provider
+    participant Dev as ICameraDevice
+    participant Sess as ICameraDeviceSession
+    participant CB as ICameraDeviceCallback
+    CS->>Prov: setCallback 契约行80
+    CS->>Prov: getCameraIdList 契约行121
+    Prov-->>CS: 返回 AVB 设备 ID
+    CS->>Prov: getCameraDeviceInterface_V3_x 契约行187
+    Prov-->>CS: 返回设备代理
+    CS->>Dev: getCameraCharacteristics 契约行82
+    Dev-->>CS: 镜头朝向 传感器尺寸 流配置 能力列表
+    CS->>Dev: setTorchMode 返回不支持 AVB 通常无闪光灯
+    CS->>Dev: open 契约行175
+    Dev-->>CS: 返回 ICameraDeviceSession
+    CS->>Sess: configureStreams 契约行167
+    CS->>Sess: processCaptureRequest 契约行245
+    Sess->>CB: processCaptureResult 契约行36 回结果
+    Sess->>Sess: flush 与 close 收尾
+    Note over Prov,Sess: 3A 无闪光灯 固定焦距要在 metadata 如实声明
+```
+
+**看图要点**：AVB 摄像头最少要实现 provider 的 `setCallback`、`getCameraIdList`、`getCameraDeviceInterface_V3_x`，device 的 `getCameraCharacteristics` 与 `open`，session 的 `configureStreams`、`processCaptureRequest`、`flush`、`close`，并在静态能力里如实声明没有 3A 与闪光灯。
 
 **自测问题**：
 - 一台只支持 1280x720 MJPEG 的 AVB 摄像头，`SCALER_STREAM_CONFIGURATION_MAP` 应该怎么写？
@@ -60,6 +118,34 @@
 4. `CaptureResult` 要回填 `SENSOR_TIMESTAMP`（AVB 帧的采集时间，需与 AVTP presentation time 对齐）、曝光/增益（固定值也要写）、滚动快门（如有）。
 5. `acquire_fence`/`release_fence` 必须正确：AVB 写入完成才能让消费者读；如果协议栈是异步回调，fence 要在回调里 signal。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as cameraserver
+    participant Sess as AVB Session
+    participant AVTP as AVTP协议栈
+    participant Buf as gralloc Buffer
+    participant CB as ICameraDeviceCallback
+    CS->>Sess: configureStreams 契约行167 下发流列表
+    Sess->>Sess: 映射 AVB 格式 如 MJPEG 到 BLOB 或 JPEG 原始 YUV 到 YCbCr_420_888
+    Sess-->>CS: 返回实际配置与 maxBuffers
+    CS->>Sess: processCaptureRequest 契约行245
+    Sess->>AVTP: 按协议栈手册读取 payload
+    AVTP-->>Sess: 返回一帧数据
+    Sess->>Buf: 写入 StreamBuffer.buffer 的 native_handle_t
+    Sess->>CB: processCaptureResult 契约行36 回填 SENSOR_TIMESTAMP 对齐 presentation time
+    Sess->>CB: 回填曝光 增益 滚动快门等 CaptureResult
+    alt 协议栈异步回调
+        AVTP-->>Sess: 写入完成
+        Sess->>CB: 在回调里 signal release_fence
+    else 同步写入
+        Sess->>CB: 写完即设置 release_fence
+    end
+    Note over Sess,CB: acquire_fence 与 release_fence 必须正确
+```
+
+**看图要点**：AVTP payload 格式厂商相关，`configureStreams` 时映射到 HAL 的 `PixelFormat`，`processCaptureRequest` 从协议栈取帧填入 gralloc buffer，`CaptureResult` 的 `SENSOR_TIMESTAMP` 要与 AVTP presentation time 对齐，fence 写入完成后才能让消费者读。
+
 **自测问题**：
 - AVB 帧率是 30fps，但 App 用 60fps 请求，provider 应该怎么处理？
 - 时间戳直接用「收到帧的系统时间」会带来什么问题？
@@ -80,6 +166,30 @@
 4. 编译产物要进 `PRODUCT_PACKAGES`；`device-camera.mk` 是本基线放相机 HAL 包的地方（样例）。
 5. 验证顺序：`lshal` 看服务是否注册 → `dumpsys media.camera` 看 provider 是否被枚举 → `CameraManager.getCameraIdList()` 看设备是否出现。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Build as 编译与配置
+    participant Manifest as manifest
+    participant Init as init.rc
+    participant SELinux as SELinux策略
+    participant Prov as AVB Provider
+    participant SM as ServiceManager
+    participant Tools as lshal与dumpsys
+    Build->>Manifest: 新增 hal 格式 hidl 或 aidl 实例 external/0
+    Build->>Init: 新增 service 启动 provider 二进制
+    Build->>SELinux: 放行 AVB 设备节点 协议栈 socket 与 hwbinder 查找
+    Build->>Build: 加入 PRODUCT_PACKAGES 与 device-camera.mk
+    Init->>Prov: class main user cameraserver group camera 拉起进程
+    Prov->>SM: 注册 hwbinder 或 vndbinder 服务
+    Tools->>Prov: lshal 查看服务是否注册
+    Tools->>Tools: dumpsys media.camera 查看 provider 是否被枚举
+    Tools->>Prov: CameraManager.getCameraIdList 查看设备是否出现
+    Note over Build,Tools: manifest init rc 与 sepolicy 缺一不可
+```
+
+**看图要点**：接入需要 manifest 的 hal 声明与独立 instance、init.rc 的 service、SELinux 对设备节点与 socket 的放行以及 `PRODUCT_PACKAGES` 打包，验证顺序是 `lshal`、`dumpsys media.camera`、`CameraManager.getCameraIdList`。
+
 **自测问题**：
 - 为什么新 provider 的 instance 名不能与内置 provider 冲突？
 - `lshal` 能看到服务但 `dumpsys media.camera` 看不到设备，可能是什么原因？
@@ -99,6 +209,31 @@
 3. 方式 C：CameraNDK。注意：**这不是绕过 Camera2 框架**，它仍走 `ICameraService`，只是 C 接口；用它拿 AVB 帧的前提是 AVB 已经注册成 Camera HAL。
 4. 真绕过的好处是低延迟、可拿私有格式；代价是失去 Camera2 的权限/生命周期/多客户端仲裁，buffer 与线程都要自己管。
 5. 如果 AVB 帧要给多个 App 用，建议仍在 HAL 层做 provider，让 CameraService 统一仲裁；私有服务只给单一特权 App。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as 特权App
+    participant SM as ServiceManager
+    participant Svc as IAVbCamera服务
+    participant AVTP as AVTP协议栈
+    participant SDK as 厂商AVB SDK
+    App->>SM: 获取 IAVbCamera AIDL 代理
+    SM-->>App: 返回代理
+    App->>Svc: 注册回调并请求开流
+    Svc->>AVTP: 打开 AVB 流
+    AVTP-->>Svc: 返回帧数据
+    Svc-->>App: 回调返回 SharedMemory 或 native_handle 或 AHardwareBuffer
+    alt 方式B JNI 直连
+        App->>SDK: native 库直接调用厂商 AVB SDK
+        SDK->>AVTP: 在 App 进程内收帧
+    else 方式C CameraNDK
+        App->>App: 仍走 ICameraService 不属于真绕过
+    end
+    Note over App,Svc: 私有服务只给单一特权 App 失去 CameraService 仲裁
+```
+
+**看图要点**：方式 A 用私有 `IAVbCamera` AIDL 服务把 `SharedMemory`、`native_handle` 或 `AHardwareBuffer` 回给单个特权 App，方式 B 用 JNI 直连厂商 SDK，方式 C 的 CameraNDK 并不绕过 `ICameraService`。
 
 **自测问题**：
 - 私有 AIDL 服务如何防止普通 App 拿到摄像头数据？
@@ -150,6 +285,33 @@
 - 能给出 manifest/init/sepolicy 的接入清单与验证命令。
 
 **回到专题**：看 [`camera/06_avb_hal/车载AVB摄像头接入.md`](../../06_avb_hal/车载AVB摄像头接入.md) 的「2. HAL 层实现」与「3. App 层实现」；再对照 [`camera/04_camera_hal/CameraHAL3与Provider接入.md`](../../04_camera_hal/CameraHAL3与Provider接入.md) 的接口细节。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SHELL as adb shell
+    participant lshal as lshal
+    participant DUMP as dumpsys media.camera
+    participant App as Camera2最小Demo
+    participant CS as cameraserver
+    participant Prov as AVB Provider
+    participant PERF as Perfetto
+    SHELL->>lshal: lshal 过滤 camera.provider
+    lshal-->>SHELL: 返回服务与 instance
+    SHELL->>DUMP: 查看 Camera module API version 设备 ID 静态能力
+    DUMP->>CS: 查询枚举结果
+    CS-->>DUMP: 返回 AVB 设备信息
+    App->>CS: 打开 AVB 相机
+    CS->>Prov: open 与 configureStreams
+    Prov-->>CS: 返回会话与首帧
+    CS-->>App: onOpened 与首帧 onCaptureCompleted
+    SHELL->>PERF: 抓端到端延迟 AVB采集到App显示
+    Prov->>CS: 拔插网线或重启后 cameraDeviceStatusChange
+    CS-->>App: 触发 onDisconnected
+    Note over lshal,Prov: 先确认 lshal 再确认 dumpsys 最后确认设备列表
+```
+
+**看图要点**：验证顺序是 `lshal` 确认服务与 instance、`dumpsys media.camera` 确认枚举与静态能力、Camera2 最小 Demo 确认 `onOpened` 与首帧 `onCaptureCompleted`，再用 Perfetto 比较端到端延迟并验证拔插网线的 `cameraDeviceStatusChange` 与 `onDisconnected`。
 
 ---
 

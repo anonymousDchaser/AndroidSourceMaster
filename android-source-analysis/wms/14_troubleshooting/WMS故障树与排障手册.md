@@ -456,6 +456,105 @@ adb logcat -b system -s WindowManager ActivityTaskManager InputDispatcher
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把故障树再背一遍，而是把「查得到」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 adb、`dumpsys`、`logcat` 的基本用法；知道窗口、焦点、输入、合成是四个不同角色 | 不看本文能说出「界面不对时，要分窗口树/图层/输入三份证据看」 | 答不出先补 `wms/16_debugging` 与 `wms/02_window_add` |
+| 最近发展区（借力可学会） | 五类故障归纳、`dumpsys window` 关键字段表、三份快照交叉验证表、`addWindow` 失败返回码、`performSurfacePlacement` 链路、`WindowState.attach`、`setFocusedWindow`、`mGlobalLock` 卡死排查 | 借助 2.1-2.10 与第 4 章 Top 10，能对给定症状先抓哪三份快照、对照哪张表、落到哪条路径 | 先看 1.3/1.4 → 用 2.10 交叉表排除 → 只在卡壳处回看对应小节 |
+| 超出当前区（暂不要求） | SF/HWC 合成策略细节、Skia/RenderThread 绘制、厂商动画/多屏定制实现 | 知道它们属 SF/HWC/App/厂商边界即可，只要求能区分不要求能改 | 读第 6 章边界说明；后续看 `sf/05_composition`、`hwc/04_validate_present` |
+
+**先行组织者（读前 30 秒）**：把排障想成「现场勘查三件套」：物业登记表（`dumpsys window` 看窗口在不在树、有没有 Surface、焦点是谁）、监控录像（`dumpsys SurfaceFlinger` 看 Layer 在不在、有没有 buffer）、门禁记录（`dumpsys input` 看事件到底给了谁）；三份必须同一时刻抓，再对时间线。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `WindowManagerService.java:1480` `addWindow` 与 `WindowState.java:1297` `attach`：窗口加不上/黑屏的第一现场。
+2. `RootWindowContainer.java:785/796` `performSurfacePlacement` → `:1002` `applySurfaceChangesTransaction`，配合 `WindowSurfacePlacer.java:36/57/97`：层级/frame/可见性最终生效处。
+3. `DisplayContent.java:3865` `setInputMethodWindowLocked` + `InputDispatcher.cpp:1915/6267`：IME 与焦点输入链。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `WindowContainer`、`SurfaceControl`、`InputChannel` 这些词，把「界面不对时怎么不瞎猜」讲明白。
+
+**我的 30 秒人话版**：
+> 屏幕出问题，别急着说是哪个模块的锅。先拿三张同一时刻的现场记录：系统认不认这个窗口、有没有给它画布、画面有没有真的被合成出来；再用触摸那本账看事件最后发给了谁。三张对不上，差在哪一步，问题就在那一步：窗口压根没登记、登记了但没画布、有画布但没内容、有内容但被盖上、或者点击发给了别的窗口。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「系统认不认这个窗口」看什么 | `dumpsys window` 字段表：`mCurrentFocus`、`mFocusedApp`、`mHasSurface`、`isVisible`/`mViewVisibility`、`mFrame`/`mAttrs`、`mDisplayId`、`mInputMethodWindow`、`mTouchableRegion`（2.9 节） | 窗口在树 ≠ 有 Surface ≠ 可见 ≠ 有焦点，四件事分开看 |
+| 「有没有画面」怎么看 | 2.10 交叉验证表：`dumpsys SurfaceFlinger` 看 Layer 是否存在、有无 buffer | 「窗口在但黑屏」通常是 Layer 无 buffer 或 SF 没合成，不是 WMS 没加窗 |
+| 「事件发给谁」看什么 | `dumpsys input` 的 `FocusedWindow` 与 `dumpsys window` 的 `mCurrentFocus` 必须一致（2.10 表、5 第 4 步） | 不一致先查焦点同步链，而不是怪 App |
+| 加窗失败看哪个返回 | `addWindow` 返回表：`BAD_TOKEN` / `ADD_NOT_APP_TOKEN` / `PERMISSION_DENIED` / `INVALID_DISPLAY`（2.1 表） | 不同返回对应 token 失效、父 token 缺失、系统窗口权限不足、displayId 不存在 |
+| 系统自己卡死怎么证 | `WindowManagerGlobalLock.java:8`、`WMS` 行 597/1219 共享锁；2.6 节 | 看 Watchdog/ANR trace 里是否出现 `WindowManagerGlobalLock`，找持锁线程 |
+
+**本轮过关标准**：合上文档，能对任一「黑屏/点击无反应/键盘不弹」给出三份快照的抓取命令（2.10 用法、5 动手验证）与初步归因，不把「窗口在」直接等同于「像素在」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：同一份「黑屏」，三份快照有哪几种组合，分别说明什么？
+   - **答**：窗口在树可见 + Layer 在但无 buffer + focused 正确 → App 没 draw；窗口在树可见 + 无 Layer + focused 正确 → WMS/SF 的 Surface 创建或事务问题；窗口不在树 + 无 Layer + focused 为空 → `addWindow` 失败或 Activity 未启动（2.10 表）。
+   - **源码证据**：2.10 节交叉验证表；2.3 节 `WindowState.attach`（`WindowState.java:1297`）与 `mHasSurface`/`mSurfaceControl` 排障要点。
+2. **追问**：`addWindow` 返回 `BAD_TOKEN` 时为什么先看 `dumpsys window tokens`？
+   - **答**：token 失效/Activity 已销毁或父子 token 关系不对都会落在 `BAD_TOKEN`/`ADD_NOT_APP_TOKEN`；`dumpsys window tokens` 直接列 WindowToken/AppWindowToken 层级，先确认 token 是否存在与类型是否匹配，再查 `WindowManager.LayoutParams.token` 与 `addView` 线程。
+   - **源码证据**：2.1 失败返回表；Q2；5 第 2 步。
+3. **追问**：`system_server` 卡在 WMS 锁怎么查？为什么会让 App ANR？
+   - **答**：Watchdog/ANR trace 里看到 `WindowManagerGlobalLock` 就找持锁线程与等待链（2.6 节排障要点）；锁内跨进程调用/IO/`SurfaceControl` 同步等待会拖死 system_server（2.6 节、8.1 第 4 条）；具体调用点见 `mGlobalLock`（`WMS` 行 597/1219）。
+   - **源码证据**：2.6 节；Q9；8.3 版本差异第 2 条。
+4. **追问**：为什么说「Z 序不止由 type 决定」？
+   - **答**：还受 subtype、`setLayer`、动画期间临时层级、`DisplayArea` 影响（8.4 面试陷阱）；动画期间的树形顺序不代表稳定态，要在动画结束后再看（2.2 排障要点、8.1 第 3 条）。
+   - **源码证据**：Q3；8.1 第 3 条；8.4 第 2 条。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「黑屏都是 WMS 的问题」→ 错。窗口在、Layer 在，可能只是 App 没 draw 或 SF 没合成（8.1 第 1 条）。
+- **反例 2**：「只看 `dumpsys window` 就够了」→ 不。没有 SF 的 Layer 状态，无法判断「窗口在但没像素」（8.1 第 2 条）。
+- **反例 3**：「动画没结束时的 Z 序就是最终层级」→ 错。动画期间层级会临时变化（2.2、8.1 第 3 条）。
+- **反例 4**：「多屏只看主屏就行」→ 错。每块 `DisplayContent` 的焦点/IME/输入都要单独看（8.1 第 5 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 背不出三份快照命令，或不会用 2.10 交叉表排除 → 回看 1.3、2.10、5 动手验证。
+2. 分不清 `addWindow` 的四个失败返回与 token 的关系 → 回看 2.1、Q2、5 第 2 步。
+3. 遇到系统卡死只说「重启」而不知道看 `WindowManagerGlobalLock` trace → 回看 2.6、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一套「三快照 + 时间线」方法迁移到新的界面故障。
+
+**三句话压缩版**：
+1. **是什么**：WMS 故障可归为「窗口没加上、层级不对、Surface 没就绪、焦点没给它、合成没跟上」五类，证据是三份同一时刻的快照加一条时间线。
+2. **怎么走**：`dumpsys window` 看树/焦点/`mHasSurface` → `dumpsys SurfaceFlinger` 看 Layer/buffer → `dumpsys input` 看 `FocusedWindow` → `logcat -b system`/`perfetto` 对时间线 → 落到 `add`/`layout`/`attach`/`transaction` 具体分支（1.4 故障树总图）。
+3. **为什么/边界**：WMS 管状态与事务、SF 管像素、IMS 管分发、App 管绘制；三份快照要对齐同一时刻，厂商定制与跨基线字段一致性不做保证（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画症状框「黑屏 白屏 层级错 焦点错 动画卡 输入不响应」，向左分出三条箭头：`dumpsys window`（标 `mCurrentFocus`、`mHasSurface`、`mFrame`、`mAttrs`）、`dumpsys SurfaceFlinger`（标 `Layer`、`queued-frames`、`--latency`）、`dumpsys input`（标 `FocusedWindow`、`FocusedApplications`）；三箭头汇到方框 `add / layout / attach / transaction`（旁注 `WMS.java:1480`、`RootWindowContainer.java:785/1002`、`WindowState.java:1297`），右侧再挂一条时间线 `logcat -b system -s WindowManager ActivityTaskManager InputDispatcher`。
+- 下方补两行：失败返回 `BAD_TOKEN`/`ADD_NOT_APP_TOKEN`/`PERMISSION_DENIED`/`INVALID_DISPLAY`；锁卡死看 `WindowManagerGlobalLock`（`WindowManagerGlobalLock.java:8`）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：用户报「键盘弹不出来」，但输入框能点、光标在闪，用本专题方法怎么排？
+- 参考思路：按 2.10 表第 5 行：先看 `dumpsys window` 的 `mInputMethodWindow` 是否为空，再看 SF 的 IME Layer 是否存在，再看 `dumpsys input` 的 focused 是否在输入框；若 `mInputMethodWindow` 为空，回 WMS 查 IME 窗口 add/attach 与 `DisplayContent.java:3865` 的 `setInputMethodWindowLocked`，同时看 `InputMethodManagerService` 的 show 请求是否被 WMS 接受（2.4、Q4）。
+- **参考思路的正确性提示**：具体判断需以现场三份快照为准，不同厂商输入法可能存在差异。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出故障树总图（1.4）与三快照交叉表（2.10），至少写出 5 个关键字段。
+2. 给定「点击无反应但触摸有反应」，用 `mCurrentFocus`、`mTouchableRegion`、`FocusedWindow`、`FLAG_NOT_TOUCHABLE` 给出排查顺序。
+3. 解释 `addWindow` 四个失败返回的根因，并说明「怎么证明不是 WMS 的问题」（Q10：三份证据 + 响应时间/线程栈）。
+
+**回到原文补课路径**：
+- 故障树与三快照方法：回看 1.3、1.4、2.9、2.10。
+- 加窗/布局/Surface：回看 2.1-2.3、5 第 1-3 步。
+- 焦点/IME/锁：回看 2.4、2.6、Q4、Q9。
+- 动画、多屏、系统窗口：回看 2.5、2.7、2.8、Q7、Q8。
+- 排障入口与清单：回看 8.2、8.5、8.6；详细取证流程见 `wms/16_debugging`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

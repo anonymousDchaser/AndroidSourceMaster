@@ -8,6 +8,36 @@
 > **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先看六职责面 hook 表 → 只用案例 2 走一遍完整决策 → 对照 `ams/demos/02_bg_whitelist` 找落点偏差 → 补上开关/锁/监控护栏 → 把其余 hook 点逐项映射到源码。
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant SS as SystemServer
+    participant AMS as ActivityManagerService
+    participant ARC as AppRestrictionController
+    participant BLD as Build
+    participant WD as Watchdog
+    participant UC as UserController
+    participant OA as OomAdjuster
+    Dev->>SS: 读六职责面 hook 点表格
+    SS->>AMS: mActivityManagerService.systemReady 行 2883
+    AMS->>AMS: systemReady 行 8219
+    Note over SS: PHASE_THIRD_PARTY_APPS_CAN_START 600 行 112 与 PHASE_BOOT_COMPLETED 1000 行 121
+    Dev->>AMS: 案例 2 落点 getAppStartModeLOSP 行 6184
+    AMS-->>Dev: 白名单命中返回 APP_START_MODE_NORMAL
+    ARC->>ARC: calcAppRestrictionLevel 行 1740 与 applyRestrictionLevel 行 2154
+    Dev->>Dev: 对照 demo 落点纠错 改 AMS 不改 ActiveServices
+    Dev->>AMS: 核查厂商注入点 mAmsExt 行 771 与 mAnrManager 行 797
+    Dev->>BLD: 查 HW_TIMEOUT_MULTIPLIER 行 1226-1227
+    BLD-->>WD: 行 779 参与 Watchdog 超时计算
+    Dev->>UC: 映射 USER_SWITCH_TIMEOUT_MS 行 149 与屏障 行 1997
+    Dev->>OA: 映射冻结白名单 isFreezeWhitelisted 行 1501
+    Dev->>Dev: 套护栏 persist.sys.demo. 开关 默认关闭可回退
+```
+
+**看图要点**：定制路线固定是「查 hook 点表 → 走案例 2 决策链 → 对照 demo 纠错落点 → 补开关/锁/监控护栏 → 映射其余 hook 点」，所有改动优先复用厂商扩展点并带可回退开关。
+
 ---
 
 ## Stage 1：先读 hook 点表格——把「需求」翻译成「职责面 + 决策点」
@@ -28,6 +58,27 @@
 2. 启动面落点：`SystemServer.startBootstrapServices`（行 1092）、`startCoreServices`（行 1387）、`startOtherServices`（行 1455），`mActivityManagerService.systemReady(...)` 在行 2883；AMS 侧 `systemReady` 定义在行 8219（专题表格写 8218，按源码纠正）。
 3. BootPhase：`PHASE_THIRD_PARTY_APPS_CAN_START = 600`（SystemService 行 112）、`PHASE_BOOT_COMPLETED = 1000`（行 121）；SystemServer 中 `startBootPhase` 的推进点见行 2747 / 2751 / 2838 / 2886 / 3015。
 4. 读表时要带着「这个 hook 改动后影响谁」的问题：启动面影响所有服务，后台面影响所有 App，进程面影响 LMK 行为，风险从高到低不同。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant SS as SystemServer
+    participant AMS as ActivityManagerService
+    participant SVC as SystemService
+    Dev->>SS: startBootstrapServices 行 1092
+    SS->>SS: startCoreServices 行 1387
+    SS->>SS: startOtherServices 行 1455
+    SS->>AMS: mActivityManagerService.systemReady 行 2883
+    AMS->>AMS: systemReady 行 8219
+    SS->>SVC: startBootPhase 行 2747 行 2751 行 2838 行 2886 行 3015
+    SVC-->>SS: PHASE_THIRD_PARTY_APPS_CAN_START 600 行 112
+    SVC-->>SS: PHASE_BOOT_COMPLETED 1000 行 121
+    Note over Dev: 六职责面 启动 后台限制 ANR 异常 多用户 进程 监控
+```
+
+**看图要点**：启动面的 hook 分散在 SystemServer 的三个启动阶段与 `systemReady`，BootPhase 常量来自 `SystemService`，读表时要判断每个 hook 是决策条件还是时序点。
 
 **自测问题**：
 - Q1-1：`systemReady` 定义在 AMS 哪一行？（8219）
@@ -55,6 +106,32 @@
 4. 分层框架另有 `AppRestrictionController`（行 195）的 `calcAppRestrictionLevel`（行 1740）/ `calcAppRestrictionLevelFromTackers`（行 1808）/ `applyRestrictionLevel`（行 2154）——白名单应明确「绕过四态门禁」还是「降低 restriction level」，两者不是一回事。
 5. 后台启动 Activity 走 `ActivityStarter.shouldAbortBackgroundActivityStart` 独立判定，改 Service 门禁不会自动放行 Activity。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Caller as 调用方
+    participant AS as ActiveServices
+    participant AMS as ActivityManagerService
+    participant ARC as AppRestrictionController
+    Caller->>AS: startServiceLocked 行 683
+    AS->>AMS: getAppStartModeLOSP 行 790-791
+    AMS->>AMS: 白名单插入点 行 6184 开头或行 6193 之前
+    alt 命中白名单
+        AMS-->>AS: APP_START_MODE_NORMAL
+    else 未命中
+        AMS->>AMS: 判断 uidRec 为 null 或 alwaysRestrict 或 forcedStandby 或 uidRec.isIdle 行 6193
+        AMS->>AMS: instant app 返回 DISABLED 行 6202-6204
+        AMS->>AMS: appRestrictedInBackgroundLOSP 或 appServicesRestrictedInBackgroundLOSP 行 6213-6216
+        AMS->>AMS: DELAYED 兼容放行 行 6223-6237
+    end
+    AS->>AS: 行 792 判断不等于 NORMAL 进拒绝分支
+    Note over AS: 后台 Activity 走 ActivityStarter.shouldAbortBackgroundActivityStart 独立判定
+    ARC->>ARC: calcAppRestrictionLevel 行 1740 与 applyRestrictionLevel 行 2154
+```
+
+**看图要点**：白名单要插在 AMS 的 `getAppStartModeLOSP` 方法内而不是调用方 `ActiveServices`，并且要分清「绕过四态门禁」和「降低 restriction level」是两条路径。
+
 **自测问题**：
 - Q2-1：案例 2 的白名单插在哪个文件哪个方法？（AMS `getAppStartModeLOSP`，行 6184）
 - Q2-2：只放行 Service 会让后台 Activity 也放行吗？（不会，另一条链）
@@ -79,6 +156,30 @@
 3. 本基线确实有厂商注入点：AMS 行 427 导入 `VendorConfig`，行 429-435 导入 MTK `AmsExt` / `AnrManager` / `MtkSystemServer`，字段在行 771（`mAmsExt`）与行 797（`mAnrManager`）。**优先复用扩展点，不要硬改主流程**。
 4. demo 坑表里的「只放行 Service 没放行 Activity」与本基线一致（见 Stage 2 Q2-2）；「白名单被滥用」对应源码里的签名校验建议。
 5. 回到案例 2 的风险段：白名单要可动态更新、加签名校验，避免误放行恶意应用——与 demo 第 4 节一一对应。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant DOC as Demo文档
+    participant AS as ActiveServices
+    participant AMS as ActivityManagerService
+    participant SH as adb shell
+    Dev->>DOC: 读 diff 头 ActiveServices.java
+    DOC-->>Dev: 落点与 AMS 行 6184 不一致
+    Dev->>AS: 回看调用点行 790 只是调用
+    Dev->>AMS: 纠正落点 getAppStartModeLOSP 行 6184
+    Dev->>AMS: 检查厂商注入点 VendorConfig 行 427 与 AmsExt 行 429-435
+    AMS-->>Dev: 字段 mAmsExt 行 771 与 mAnrManager 行 797
+    Dev->>DOC: 读配置 persist.sys.demo.ams_whitelist
+    Dev->>SH: adb shell setprop
+    SH->>Dev: am start-foreground-service 验证
+    Dev->>Dev: 对照坑表 只放行 Service 没放行 Activity
+    Note over Dev: 优先复用厂商扩展点 不要硬改主流程
+```
+
+**看图要点**：对照 demo 的第一件事就是纠错——diff 头写的 `ActiveServices.java` 是调用点，真正的修改落点在 AMS 行 6184；验证靠属性开关加 `am start-foreground-service`。
 
 **自测问题**：
 - Q3-1：demo 的落点错误是什么？（把 `getAppStartModeLOSP` 写到 ActiveServices，实际在 AMS 行 6184）
@@ -106,6 +207,29 @@
 4. 任何白名单/时序改动都要带 `persist.sys.demo.*` 开关、默认值关闭、可在线回退；否则出问题只能靠改代码回滚。
 5. 锁原则：不要在 AMS 锁内做 I/O 或跨进程回调；先定位持锁范围，再把耗时操作移到锁外（方法级准则，具体锁见 `ActivityManagerGlobalLock` / `mProcLock`）。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant BLD as Build
+    participant AH as AnrHelper
+    participant WD as Watchdog
+    participant AMS as ActivityManagerService
+    Dev->>BLD: 查 HW_TIMEOUT_MULTIPLIER 行 1226-1227
+    Note over BLD: 调 ro.hw_timeout_multiplier 而不是改死值
+    Dev->>AH: appNotResponding 行 71 行 77
+    Dev->>WD: DEFAULT_TIMEOUT 60 秒 行 99 与 mWatchdogTimeoutMillis 行 193
+    WD->>BLD: 行 779 用 Build.HW_TIMEOUT_MULTIPLIER 参与计算
+    Dev->>AMS: 查 mAnrManager.delayMessage 行 1717
+    AMS->>AMS: 拦截 SERVICE_TIMEOUT_MSG 行 1717 与 PROC_START_TIMEOUT_MSG 行 1764
+    Dev->>Dev: 加 persist.sys.demo. 开关 默认关闭可在线回退
+    Dev->>Dev: 锁原则 锁内不做 I O 与跨进程回调
+    Note over Dev: 修改后回归多用户 多屏 低内存
+```
+
+**看图要点**：改超时优先调官方倍率 `HW_TIMEOUT_MULTIPLIER` 或走厂商 `mAnrManager` 延后拦截，不要改死值；任何改动都要配开关、守住锁原则。
+
 **自测问题**：
 - Q4-1：改 ANR 超时的正确姿势是什么？（调 `ro.hw_timeout_multiplier` 或「记录 + 延后弹框」，不改死值）
 - Q4-2：Watchdog 默认超时是多少？（60s；debug 版 10s）
@@ -131,6 +255,31 @@
 3. **本基线厂商冻结白名单**：`OomAdjuster.java` 行 1498-1504 通过 `mVendorConfig.isFreezeWhitelisted(app.processName)`（行 1501）把指定包设为 `shouldNotFreeze`——这是车机定制的真实范例，比新写一套判定更稳妥。
 4. 幽灵进程上限 `MAX_PHANTOM_PROCESSES` 默认 32（ActivityManagerConstants 行 184、字段行 791），可 DeviceConfig 改；FGS 契约超时行 232 同理。
 5. 监控面：`AppExitInfoTracker`（行 98）的查询 `getExitInfo`（行 526）与落盘 `schedulePersistProcessExitInfo`（行 757）可直接复用做数据上报——只加统计、不改决策，风险最低。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Dev as 开发者
+    participant UM as UserManager
+    participant UC as UserController
+    participant OA as OomAdjuster
+    participant PL as ProcessList
+    participant C as ActivityManagerConstants
+    participant AET as AppExitInfoTracker
+    Dev->>UM: 查 isHeadlessSystemUserMode 行 2035
+    Dev->>UC: 查 USER_SWITCH_TIMEOUT_MS 3000 行 149
+    Dev->>UC: 查屏障 AtomicInteger 行 1964 与归零 行 1997
+    Dev->>OA: 查 adj 入口 行 2594 与冻结决策 行 3096
+    Dev->>OA: 查 mVendorConfig.isFreezeWhitelisted 行 1501
+    Dev->>PL: 查 mOomMinFreeLow 行 390 与 mOomMinFreeHigh 行 396
+    Dev->>C: 查 DEFAULT_MAX_CACHED_PROCESSES 32 行 149 与 MAX_PHANTOM_PROCESSES 行 184 行 791
+    Dev->>AET: 查 getExitInfo 行 526 与 schedulePersistProcessExitInfo 行 757
+    AET-->>Dev: 只加统计不改决策 风险最低
+    Note over Dev: 每个 hook 点判断改决策条件还是改阈值或时序
+```
+
+**看图要点**：剩余 hook 点逐一映射到真实源码位置，先判断是决策条件还是阈值/时序，再优先复用已有扩展点与动态配置；监控面只加统计风险最低。
 
 **自测问题**：
 - Q5-1：车机冻结白名单在本基线通过哪个类判定？（`VendorConfig`，OomAdjuster 行 1501）

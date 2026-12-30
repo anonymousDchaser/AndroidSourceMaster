@@ -12,7 +12,7 @@
 
 | 体系 | 篇数 | 行数 | 主要讲什么 | 入口 |
 |---|---|---|---|---|
-| AMS | 41 | 20,660 | Activity / Service / 广播 / Provider / 进程 / 内存 / ANR / 多用户 / 冻结 / 退出追踪 | [AMS 目录](android-source-analysis/ams/README.md) |
+| AMS | 41 | 20,869 | Activity / Service / 广播 / Provider / 进程 / 内存 / ANR / 多用户 / 冻结 / 退出追踪 | [AMS 目录](android-source-analysis/ams/README.md) |
 | WMS | 41 | 21,057 | 启动 / 窗口添加 / 层级树 / 多屏 / 动画 / 焦点 / Surface 生命周期 / 系统窗口 / 拖拽 / 投屏安全 | [WMS 目录](android-source-analysis/wms/README.md) |
 | IMS | 37 | 20,033 | 启动 / EventHub / Reader / Dispatcher / 焦点 / Channel / 应用侧接收 / ANR / 注入映射 / 延迟 | [IMS 目录](android-source-analysis/ims/README.md) |
 | SF | 32 | 14,955 | SurfaceFlinger 总览 / 一帧旅程 / VSync / BufferQueue / 合成策略 / 性能 | [SF 目录](android-source-analysis/sf/README.md) |
@@ -29,9 +29,9 @@
 
 内容分三类，配合着看效率最高：
 
-- **机制专题**：讲清楚「是什么、为什么这么设计」，每个体系按 01~13 编号推进。
+- **机制专题**：讲清楚「是什么、为什么这么设计」，每个体系按 01~13 编号推进。每个编号专题另附第 9 章「维果茨基 ZPD 学习路径与费曼三轮迭代」：三区定位脚手架 + 讲给门外汉 / 讲给同事 / 讲给面试官 3 轮费曼自检，读完能讲得出、能迁移。
 - **定制 Demo**：固定 10 章——场景与需求、AOSP 原生实现全景、原生能力边界、方案选型、完整实现、集成编译、验证方法、排错表、风险回退、延伸问答。Boot / AMS / WMS / IMS / SF / HWC / Camera / PKMS 均有配套 Demo；性能调试另有 10 个深度故障案例。
-- **源码陪读**：讲「下一步打开哪个文件、看哪几行、怎么自测」，跟着专题一起读。
+- **源码陪读**：讲「下一步打开哪个文件、看哪几行、怎么自测」，跟着专题一起读。每篇含 1 张覆盖全文主线的**全景时序图**，以及每个 Stage 小节对应的**局部时序图**，图中类名/方法/行号均与该小节正文一致。
 
 ## 怎么开始读
 

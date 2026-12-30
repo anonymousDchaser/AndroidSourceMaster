@@ -675,6 +675,105 @@ adb shell getprop persist.sys.demo.watermark.enable
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 WMS 定制案例再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 WMS 管窗口、有系统窗口与应用窗口；知道 App 可设窗口 flag | 不看本文能说出「定制 WMS = 在已有决策链上改判定条件或时序，而不是重写 WMS」 | 答不出先补 `wms/01`~`wms/06` 的窗口加入、层级、输入焦点 |
+| 最近发展区（借力可学会） | 十个职责面与 15 个 hook 点、`addWindow` 准入链、`relayoutWindow` + `FLAG_SECURE` 同步、`Watermark` 骨架、`DisplayPolicy.addWindowLw`、`InputMonitor` 两段式、`DisplayWindowPolicyController` 迁移、跨屏拖拽缺口、属性开关与回退 | 借助 2.0 总表与 2.1-2.10 节，能给定需求定位到「面 → hook 点 → 修改内容 → 风险」 | 先看 1.4 地图与 2.0 总表 → 选一个案例照抄骨架 → 只卡壳处回看对应小节 |
+| 超出当前区（暂不要求） | `Android.bp` CPU boost 注入、SF 合成与面板切频实现、ATMS 任务组织、SystemUI 绘制内容 | 知道它们属构建/SF/ATMS/SystemUI 边界即可，不要求能改 | 读第 6 章边界说明；后续看 `sf/01`~`sf/08` 与 `wms/10_multiuser_display` |
+
+**先行组织者（读前 30 秒）**：把 WMS 定制想成「给一栋大楼改配电箱」：先看需求落在哪个用电区（十个职责面），再找那个区里最小的开关（hook 点），改完必须装一个可回退的总闸（属性开关），最后按楼层逐项验收（多屏、横竖屏、输入、功耗）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `Session.addToDisplayAsUser` 行 211-216 → `WindowManagerService.addWindow` 行 1480 → `checkAddPermission` 行 1488-1492：所有窗口加入的单一收口。
+2. `relayoutWindow` 行 2333/2344 持锁 + 行 2459-2460 `FLAG_SECURE` 同步 + `SurfaceControl.java` 行 3391 `setSecure`：运行期属性改动的总闸与落地。
+3. `SurfaceControl.java` 行 3654-3660 `setFrameRate` 与行 2939 `setFrameRateSelectionPriority`：高刷联动的「窗口策略 → 图层帧率 → SF 决策」三段式。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `WindowState`、`Transaction`、`DisplayArea` 这些词，把「给 Android 系统窗口加一个定制功能要改哪里、怎么保证不出事」讲明白。
+
+**我的 30 秒人话版**：
+> 系统里有个总管管着所有窗口：谁能不能进来、进来放哪、盖在谁上面、谁拿焦点、触摸给谁、切换时播什么动画、能不能截屏。加定制不是把总管换掉，而是看你的需求属于哪一类，找到那一类里做决定的那一小步，在那里加一个判断或插一段逻辑。因为这一步影响所有窗口，所以必须配一个开关能一键关掉，改完还要用系统自带的诊断命令逐项检查多屏、横竖屏、触摸和耗电。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「谁能不能进来」在哪改 | `Session.addToDisplayAsUser` 行 211-216 → `addWindow` 行 1480 → `checkAddPermission` 行 1488-1492；`PhoneWindowManager.checkAddPermission` 行 2517-2559 | 准入链拒绝原因表：行 1488/1505/1512/1520/1540 各有返回码 |
+| 「运行中属性变了怎么办」 | `relayoutWindow` 行 2333-2377；行 2361 调 `adjustWindowParamsLw`；行 2371-2376 禁止运行中改 type；行 2459-2460 同步 secure | 所有运行期 flag/size/visibility 变更统一经 `relayoutWindow`，`FLAG_SECURE` 变化走既有 setSecure 链 |
+| 「水印这种加一层怎么做」 | `Watermark.java` 行 57-132：行 115 `dc.makeOverlay()`、行 121 `setLayer(ctrl, WATERMARK_LAYER)`、行 125 `setTrustedOverlayInputInfo`、行 134-143 `positionSurface`；`WindowManagerPolicyConstants.java` 行 244 | 复用官方 overlay + BLAST 骨架，保留不遮挡输入声明，层级不要用 `Integer.MAX_VALUE` |
+| 「焦点改了为什么点不动」 | `updateFocusedWindowLocked` 行 6144-6148 委托 `RootWindowContainer`；`InputMonitor.setInputFocusLw` 行 358-364 同步输入焦点 | 焦点有两条链：窗口焦点与输入 focus token 必须同时改 |
+| 「多屏能放什么 App」 | `DisplayWindowPolicyController.java` 行 35、98 `setSupportedWindowingModes`、109 `canContainActivities`、115 `canActivityBeLaunched`；`DisplayAreaPolicy.java` 行 95/145 | 基线里旧类名已迁移为 `android.window.DisplayWindowPolicyController`，窗口落在哪个 DisplayArea 由 `DisplayAreaPolicy` 决定 |
+
+**本轮过关标准**：合上文档，能拿到任意一条定制需求，用「属于哪个面 → 改哪个 hook → 怎么回退 → 怎么回归」四步说清思路，并至少举出 3 个案例的 hook 行号。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：防截屏为什么「只改 Java flag」不够？
+   - **答**：`WindowManager.LayoutParams.FLAG_SECURE`（`WindowManager.java` 行 1876，`0x00002000`）只是意图；要经 `relayoutWindow` 行 2459-2460 调 `WindowSurfaceController.setSecure`（行 210），最终由 `SurfaceControl.java` 行 3391-3399 把图层属性交给 SF 才生效。
+   - **源码证据**：2.2 节、2.10 表、案例 10；`Display.FLAG_SECURE` 是另一套语义。
+2. **追问**：`InputMonitor.updateInputWindowsLw` 为什么不是立即生效？改了节流会怎样？
+   - **答**：行 328 调 `scheduleUpdateInputWindows` 投递到 `mHandler` 异步合并，避免每次布局同步重建输入窗口列表；紧急时用 `updateInputWindowsImmediately`（行 346-352）在同一事务合并；节流过度会导致触摸落到旧窗口，强行同步会拉长 relayout。
+   - **源码证据**：`InputMonitor.java` 行 324-329/346-352；2.6 表。
+3. **追问**：跨屏拖拽为什么基线不支持？要补哪几处？
+   - **答**：`DragDropController.performDrag` 行 138 有跨屏缺口注释，行 140 只取发起窗口的 `callingWin.getDisplayContent()`；需在 `prePerformDrag`（行 106-107）扩展目标屏、在 `DragState` 投放判定按目标屏解析窗口，并在 `mGlobalLock` 内只做轻量判定。
+   - **源码证据**：2.9 节、案例 9、8.4 汇报思路。
+4. **追问**：自定义水印为什么必须调 `setTrustedOverlayInputInfo`？层级能用 `MAX_VALUE` 吗？
+   - **答**：缺了行 125 的声明，叠层可能被判定为遮挡输入而吃掉全屏触摸；行 121 用 `WATERMARK_LAYER`（`WindowManagerPolicyConstants.java` 行 244），不要盲目 `Integer.MAX_VALUE` 压过系统关键层。
+   - **源码证据**：`Watermark.java` 行 113-127；2.3 节定制项表。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「防截屏就是加 `FLAG_SECURE`」→ 不完整，漏了 relayout 同步（行 2459）到 `setSecure`（行 3391）的落地链。
+- **反例 2**：「强制焦点只改 `updateFocusedWindowLocked` 就行」→ 错，输入焦点还需 `InputMonitor.setInputFocusLw`（行 358）同步，否则「看得见点不动」。
+- **反例 3**：「系统栏就是 WMS 画出来的」→ 错，`DisplayPolicy.addWindowLw`（行 1139）只管窗口登记与 inset，绘制在 SystemUI。
+- **反例 4**：「高刷改 WMS 就能决定面板刷新率」→ 错，`setFrameRate`（行 3654-3660）只是请求，切频由 SF 与驱动决定。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 拿到需求说不出属于十个职责面的哪一个 → 回看 1.4 地图与 2.0 总表。
+2. 只说「改 `addWindow`」却给不出前面的 `checkAddPermission`（行 1488）和策略鉴权（`PhoneWindowManager` 行 2517）→ 回看 2.1、案例 2。
+3. 没提属性开关（如 `persist.sys.demo.watermark.enable`）与锁内耗时风险 → 回看 3.1 流程图、8.1、8.2。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一套「归类 → hook → 开关 → 回归」方法迁移到新的定制需求。
+
+**三句话压缩版**：
+1. **是什么**：WMS 定制是在准入、叠层、层级焦点、系统栏、转场、输入、多屏分屏、性能高刷、拖拽、安全十个职责面上找最小 hook 点注入产品策略。
+2. **怎么走**：窗口加入经 `Session.addToDisplayAsUser`（行 211）→ `addWindow`（行 1480）→ `checkAddPermission`（行 1488）；运行期属性走 `relayoutWindow`（行 2333）→ `SurfaceControl.Transaction`（行 3391/3654）；输入焦点经 `InputMonitor`（行 324/358）；多屏经 `DisplayWindowPolicyController`（行 35/109/115）。
+3. **为什么/边界**：WMS 决定属性与策略、SF 负责合成、SystemUI 负责绘制、ATMS 管任务栈；任何定制都必须带开关、护住 `mGlobalLock`、并做多屏/横竖屏/输入/功耗回归。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画一条横轴分五段：`Session 行211` → `WMS addWindow 行1480` → `relayout 行2333` → `InputMonitor 行324` → `SurfaceControl 行3391/3654` → `SF`；在 `addWindow` 下挂 `checkAddPermission 行1488` 与 `PhoneWindowManager 行2517`；在 `relayout` 下挂 `FLAG_SECURE 行2459`；在 `InputMonitor` 旁挂 `setInputFocusLw 行358` 与 `setTouchableRegion 行315`。
+- 再在右侧画十个面的小方框，逐个连到横轴对应点（准入→addWindow、叠层→`Watermark 行115`、系统栏→`DisplayPolicy 行1139`、转场→`AppTransitionController 行182`、拖拽→`DragDropController 行97`、多屏→`DisplayWindowPolicyController 行35`）；底部画一条 `属性开关 → 回归 dumpsys → 合入` 的闭环。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：产品要求「车机副驾屏只允许某签名 App 显示，且禁止截屏」，用本专题方法给出改动位置清单。
+- 参考思路：准入面在 `addWindow` 行 1505-1518 追加 DisplayId→包名映射，并配合 `DisplayWindowPolicyController.canContainActivities`（行 109）过滤，拒绝时返回 `ADD_INVALID_DISPLAY`（行 1510/1517，参考 2.1 拒绝原因表）；安全面在 `addWindow`/`relayoutWindow` 强制 `FLAG_SECURE` 并走 `setSecure`（行 3391）既有链；用属性开关 `persist.sys.demo.watermark.enable` 控制；用 `dumpsys window displays`、`dumpsys window containers` 与 `dumpsys input` 回归。
+- **参考思路的正确性提示**：具体签名白名单与副屏 DisplayId 映射属产品实现，需结合目标设备代码与本文 2.1/2.10 锚点核实。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「加窗 → 改属性 → 输入 → 图层」主链并标出行 211/1480/1488/2333/2459/3391。
+2. 任选两个案例，说出各自属于哪个职责面、hook 点行号、风险与属性开关名。
+3. 解释为什么水印层要 `setTrustedOverlayInputInfo`（行 125）、为什么跨屏拖拽要自己补（行 138/140）、为什么强制焦点要同步输入焦点（行 358）。
+
+**回到原文补课路径**：
+- 职责面地图与总表：回看 1.4、2.0。
+- 准入/属性/叠层/系统栏：回看 2.1-2.4。
+- 焦点/输入/转场：回看 2.5-2.7。
+- 多屏/拖拽/安全高刷：回看 2.8-2.10。
+- 案例与坑：回看第 4 章、8.1、8.2；调试验证回看 5 阶段四、8.3；基础机制见 `wms/01`~`wms/12`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

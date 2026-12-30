@@ -25,6 +25,7 @@
 | 送消费者 | `Camera3OutputStream::queueBufferToConsumer` | 341 |
 | 输出流还 buffer | `Camera3OutputStream::returnBufferLocked` | 347 |
 
+**全景时序图**：
 ```mermaid
 sequenceDiagram
     participant App as App
@@ -32,19 +33,35 @@ sequenceDiagram
     participant RT as RequestThread
     participant HAL as CameraHAL
     participant BQ as BufferQueue
-    App->>CS: capture或setRepeatingRequest
-    CS->>RT: 入队
-    RT->>CS: getBuffer
-    CS->>BQ: dequeueBuffer
-    BQ-->>CS: 空闲buffer
-    RT->>HAL: processCaptureRequest
-    HAL-->>CS: processCaptureResult
-    CS->>BQ: queueBufferToConsumer
+    participant OUT as Camera3OutputUtils
+    App->>CS: capture 或 setRepeatingRequest
+    CS->>CS: Camera3Device.capture 行755 或 setStreamingRequest 行844
+    CS->>CS: captureList 行836 再 submitRequestsHelper 行782-834
+    CS->>RT: queueRequestList 或 setRepeatingRequests 行814-818
+    RT->>RT: threadLoop 行3403 调 waitForNextRequestBatch
+    RT->>RT: prepareHalRequests 一次请求优先于重复请求
+    RT->>CS: Camera3Stream.getBuffer 行650
+    CS->>BQ: dequeueBuffer 拿空闲槽 设置 acquire_fence
+    BQ-->>CS: 返回 ANativeWindowBuffer
+    CS-->>RT: 返回 camera_stream_buffer_t
+    alt HIDL 路径 本基线运行期
+        RT->>HAL: processBatchCaptureRequests 行1471 走 processCaptureRequest_3_7 或 2.x
+    else AIDL 路径 仅作对照
+        RT->>HAL: AidlHalInterface processBatchCaptureRequests 行1141
+    end
+    Note over RT,HAL: 元数据优先写 FMQ 写不下回退 HWBinder
+    HAL-->>CS: 异步回调 processCaptureResult
+    CS->>OUT: processCaptureResult 行467-683 按 frame_number 匹配
+    OUT->>CS: 归还 output buffer 到 Camera3Stream
+    CS->>BQ: queueBufferToConsumer 行341
     BQ-->>App: onImageAvailable
-    HAL-->>CS: returnBuffer
+    HAL-->>CS: notify SHUTTER 触发 onCaptureStarted
+    HAL-->>CS: returnBuffer 行740 释放 buffer
+    CS-->>App: onCaptureCompleted 元数据完整
+    Note over App,BQ: 请求与结果是两条独立异步链 fence 保证时序
 ```
 
-**看图要点**：请求与结果是两条独立的异步链；buffer 在 HAL、Camera 服务、BufferQueue、App 之间循环，fence 保证时序。
+**看图要点**：全景把入队分支、`RequestThread` 从 `BufferQueue` 取 buffer、HIDL 与 AIDL 两条下发路径、`Camera3OutputUtils` 结果处理、`queueBufferToConsumer` 与 `returnBuffer` 串成主线；请求与结果是两条独立的异步链，buffer 在 HAL、Camera 服务、BufferQueue、App 之间循环，fence 保证时序。
 
 ---
 
@@ -61,6 +78,28 @@ sequenceDiagram
 3. 重复请求的入口是 `setStreamingRequest`（行 844），它在行 861 调 `submitRequestsHelper(..., repeating=true)`。
 4. `lastFrameNumber` 由 `RequestThread` 返回，表示这批请求预计占用的最后一帧；它不是立即可用的真实帧号。
 5. 请求进入 `RequestThread` 的 `mRequestQueue` 后，`submitRequestsHelper` 立即返回；真正的 HAL 调用在请求线程。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant C3D as Camera3Device
+    participant RT as RequestThread
+    App->>C3D: capture 行755
+    C3D->>C3D: CameraMetadata 包成 PhysicalCameraSettingsList
+    C3D->>C3D: captureList 行836-842 转调 submitRequestsHelper
+    C3D->>C3D: submitRequestsHelper 行782-834
+    alt repeating 为 false
+        C3D->>RT: queueRequestList 行814-818
+    else repeating 为 true 即 setStreamingRequest 行844
+        C3D->>RT: setRepeatingRequests 行861
+    end
+    RT-->>C3D: 返回 lastFrameNumber
+    C3D-->>App: submitRequestsHelper 立即返回
+    Note over C3D,RT: 真正 HAL 调用在 RequestThread
+```
+
+**看图要点**：`capture` 把单请求包成 list 复用 `captureList`，真正的 repeating 分叉在 `submitRequestsHelper` 行 814-818，入队后立即返回，`lastFrameNumber` 由 `RequestThread` 给出。
 
 **自测问题**：
 - 为什么 `capture` 不在调用线程里直接调 HAL？
@@ -83,6 +122,36 @@ sequenceDiagram
 5. 元数据优先写 `mRequestMetadataQueue`（FMQ）；写不下才回退 HWBinder（日志 `couldn't utilize fmq, fallback to hwbinder`）。
 6. HAL 返回 `numRequestProcessed`，服务端据此更新帧号；未处理的请求留在队列下一轮再发。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant RT as RequestThread
+    participant HIDL as HidlCamera3Device
+    participant AIDL as AidlCamera3Device
+    participant FMQ as mRequestMetadataQueue
+    participant HAL as CameraHAL
+    RT->>RT: threadLoop 行3403 行3416 调 waitForNextRequestBatch 行4178
+    RT->>RT: 合并一次性队列与重复请求 一次性优先
+    RT->>RT: prepareHalRequests 为输出流取 buffer
+    alt HIDL 路径
+        RT->>HIDL: processBatchCaptureRequests 行1471
+        HIDL->>HIDL: 按版本选择 3_7 行1616 或 3_4 行1619 或 2.x 行1622
+        HIDL->>FMQ: 优先写 metadata 到 mRequestMetadataQueue
+        alt FMQ 写不下
+            HIDL->>HAL: 回退 HWBinder 下发请求
+        else FMQ 写入成功
+            HIDL->>HAL: 经 FMQ 路径下发 processCaptureRequest
+        end
+    else AIDL 路径
+        RT->>AIDL: processBatchCaptureRequests 行1141
+        AIDL->>HAL: mAidlSession 调 processCaptureRequest 行1246
+    end
+    HAL-->>RT: 返回 numRequestProcessed
+    Note over RT,HAL: 未处理请求留在队列下一轮再发
+```
+
+**看图要点**：`threadLoop` 调 `waitForNextRequestBatch` 合并一批请求并 `prepareHalRequests` 取 buffer，HIDL 路径按版本选 `processCaptureRequest_3_x` 且元数据优先走 FMQ，AIDL 路径走 `mAidlSession`，HAL 返回 `numRequestProcessed`。
+
 **自测问题**：
 - 为什么 HAL 的 `processCaptureRequest` 要求「同一时间只能有一个调用」？
 - FMQ 写失败会丢请求吗？
@@ -103,6 +172,29 @@ sequenceDiagram
 4. `queueBufferToConsumer`（行 341）把填好的 buffer 推回 `BufferQueue`，App 的 `Surface`/`ImageReader` 才能取到。
 5. `returnBuffer`（行 740）是 HAL 归还 buffer 的路径；输出流侧对应 `returnBufferLocked`（行 347）与 `returnBufferCheckedLocked`（行 439），负责 fence 校验与 buffer 回收。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant RT as RequestThread
+    participant CS as Camera3Stream
+    participant OS as Camera3OutputStream
+    participant BQ as BufferQueue
+    participant HAL as CameraHAL
+    RT->>CS: getBuffer 行650
+    CS->>OS: 加锁后调 getBufferLocked 行259
+    OS->>BQ: ANativeWindow 的 dequeueBuffer 取空闲槽
+    BQ-->>OS: 返回 ANativeWindowBuffer
+    OS-->>RT: 包成 camera_stream_buffer_t 含 buffer 与 acquire_fence
+    RT->>HAL: 下发请求 HAL 写完后回填 release_fence
+    HAL->>OS: returnBuffer 行740 对应 returnBufferLocked 行347
+    OS->>OS: returnBufferCheckedLocked 行439 校验 fence
+    OS->>BQ: queueBufferToConsumer 行341 推给消费者
+    BQ-->>OS: 消费者取走后槽位回收
+    Note over OS,BQ: acquire_fence 给生产者 release_fence 给消费者
+```
+
+**看图要点**：`Camera3Stream.getBuffer` 经 `Camera3OutputStream.getBufferLocked` 向 `BufferQueue` 取槽，HAL 归还走 `returnBuffer` 到 `returnBufferLocked` 与 `returnBufferCheckedLocked` 校验 fence，`queueBufferToConsumer` 才把 buffer 推给消费者。
+
 **自测问题**：
 - 如果 HAL 一直不返回 buffer，App 会看到什么现象？
 - `maxBuffers` 增大能解决「HAL 等 buffer」吗？为什么？
@@ -122,6 +214,34 @@ sequenceDiagram
 3. buffer 归还后，输出流把它推给消费者（Stage 3 的 `queueBufferToConsumer`）；App 的 `onImageAvailable` 或 `onCaptureCompleted` 才触发。
 4. `notify` 负责 shutter、error、buffer 丢失等异步事件；它不携带完整 buffer。
 5. 结果里的 `SENSOR_TIMESTAMP` 是帧采集时间，`onCaptureStarted` 的 `timestamp` 通常与之对应；不要拿 `capture` 的返回值当时间戳。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant HAL as CameraHAL
+    participant C3D as Camera3Device
+    participant OUT as Camera3OutputUtils
+    participant CS as Camera3Stream
+    participant OS as Camera3OutputStream
+    participant BQ as BufferQueue
+    participant App as App进程
+    HAL->>C3D: ICameraDeviceCallback.processCaptureResult
+    C3D->>OUT: processCaptureResult 行467-683
+    OUT->>OUT: 按 frame_number 匹配 request 与 stream
+    opt 元数据与 buffer 分批返回
+        OUT->>OUT: 中途结果先处理 最后一次才完整
+    end
+    OUT->>CS: 归还每个 output buffer
+    CS->>OS: returnBufferLocked 行347
+    OS->>BQ: queueBufferToConsumer 行341
+    BQ-->>App: onImageAvailable
+    OUT-->>App: 元数据完整后 onCaptureCompleted
+    HAL->>C3D: notify shutter 或 error
+    C3D-->>App: onCaptureStarted 携带 timestamp
+    Note over HAL,App: SENSOR_TIMESTAMP 是帧采集时间 不是 capture 返回值
+```
+
+**看图要点**：结果走 `Camera3OutputUtils.processCaptureResult` 按 `frame_number` 找流并归还 buffer 到 `Camera3OutputStream`，buffer 回 `BufferQueue` 触发 `onImageAvailable`，元数据完整才触发 `onCaptureCompleted`，`notify` 是独立的快门与错误通道。
 
 **自测问题**：
 - 为什么 `onCaptureCompleted` 可能比 `onImageAvailable` 早或晚？
@@ -170,6 +290,31 @@ sequenceDiagram
 - 能回答 Stage 1-4 的自测问题。
 
 **回到专题**：看 [`camera/07_dataflow/数据流与Buffer管理.md`](../../07_dataflow/数据流与Buffer管理.md) 的「2. 核心代码剖析」；再回到 [`camera/03_camera_service/CameraService与相机服务.md`](../../03_camera_service/CameraService与相机服务.md) 的「2.4 Camera3Device」。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SHELL as adb shell
+    participant DUMP as dumpsys media.camera
+    participant PERF as Perfetto
+    participant CS as Camera3Device
+    participant HAL as CameraHAL
+    SHELL->>DUMP: 查看 Pending requests In-flight Stream buffers 计数
+    DUMP->>CS: 读取请求队列与流状态
+    CS-->>DUMP: 返回队列与 buffer 计数
+    SHELL->>PERF: 抓 camera tag
+    PERF->>CS: 记录 processCaptureRequest 时间点
+    PERF->>HAL: 记录 processCaptureResult 时间点
+    HAL-->>PERF: 返回 frame_number 与 fence 日志时间
+    alt 调小 maxBuffers
+        CS-->>SHELL: 观察 getBuffer 阻塞与丢帧
+    else 调大 maxBuffers
+        CS-->>SHELL: 观察内存占用变化
+    end
+    Note over SHELL,HAL: 请求与结果配对耗时用 Perfetto 对齐
+```
+
+**看图要点**：先用 `dumpsys media.camera` 看队列与 buffer 计数，再用 Perfetto 对齐 `processCaptureRequest` 与 `processCaptureResult` 的配对耗时，并对比调小与调大 `maxBuffers` 的现象。
 
 ---
 

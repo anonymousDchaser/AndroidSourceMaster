@@ -31,6 +31,44 @@
 | Java 映射 | `frameworks/base/core/java/android/view/KeyCharacterMap.java` | 351 / 355 / 385 / 494 |
 | 按键常量 | `frameworks/base/core/java/android/view/KeyEvent.java` | 92 / 105 / 107 / 165 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as 调用方
+    participant IM as InputManager
+    participant IMS as InputManagerService
+    participant JNI as com_android_server_input_InputManagerService.cpp
+    participant Dispatcher as InputDispatcher
+    participant State as InjectionState
+    participant KCM as KeyCharacterMap
+    App ->> IM: 1140 三参或 1179 两参 injectInputEvent
+    IM ->> IM: 1142 空事件与 1147 非法 mode 客户端快速失败
+    IM ->> IMS: Binder 调 injectInputEventToTarget 869
+    IMS ->> IMS: 870 checkCallingPermission INJECT_EVENTS 超时固定 30 秒 322
+    IMS ->> JNI: 890 nativeInjectInputEvent 带 FLAG_DISABLE_KEY_REPEAT
+    JNI ->> JNI: 1696 转 optional uid 与 Key 拷贝 1707 或 Motion 取指针 1720
+    JNI ->> Dispatcher: 1714 或 1727 调 injectInputEvent 4215
+    Dispatcher ->> Dispatcher: 4226 算 endTime 4228 打 INJECTED 与 TRUSTED
+    Dispatcher ->> Dispatcher: 4243 Key 分支或 4289 Motion 分支过拦截
+    Dispatcher ->> Dispatcher: 4379 入队 4375 建 InjectionState 挂最后 entry
+    alt mode 为 NONE 异步
+        Dispatcher ->> State: 4394 直接置 SUCCEEDED 不等待
+    else mode 为 WAIT_FOR_RESULT
+        Dispatcher ->> State: 4412 wait_for 等 injectionResult 脱离 PENDING
+    else mode 为 WAIT_FOR_FINISHED
+        Dispatcher ->> State: 4417 再等 pendingForegroundDispatches 归零
+    end
+    State -->> Dispatcher: 返回结果 超时则 TIMED_OUT
+    Dispatcher -->> JNI: 返回注入结果
+    JNI -->> IMS: 返回 int 结果
+    alt 返回 TARGET_MISMATCH 且调用方有权限
+        IMS ->> IMS: 913 递归 injectInputEventToTarget 用 INVALID_UID 回退所有窗口
+    end
+    IMS -->> IM: 返回 boolean
+    Note over KCM: 第 6 阶段按键映射是独立链路 .kl 管到 keyCode .kcm 管到字符
+```
+**看图要点**：注入主链从 Java 校验、Binder 鉴权、JNI 转换到 Native 入队等待；30 秒超时固定不乘倍率，按键映射是另一条从 `.kl` 到 `.kcm` 的独立链。
+
 ---
 
 ## Stage 1：Java API——三种同步模式与客户端快速失败
@@ -48,6 +86,27 @@
 2. 行 1142 空事件抛 `IllegalArgumentException`；行 1147 非法 `mode` 抛异常。两者都在客户端就拒绝，避免无谓 Binder 调用。
 3. 行 1179-1181 转调三参重载，uid 传 `Process.INVALID_UID`，表示注入到所有窗口。
 4. 不等。注释（行 228-232）明确只等到「dispatcher 能根据当前焦点判断注入是否被允许」，要等应用 `finishInputEvent` 必须用 `WAIT_FOR_FINISHED`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as 调用方
+    participant IM as InputManager
+    participant AIDL as InputEventInjectionSync.aidl
+    participant IMS as InputManagerService
+    App ->> IM: 1140 调三参 injectInputEvent
+    IM ->> IM: 1142 事件为空则抛 IllegalArgumentException
+    IM ->> IM: 1147 mode 非法则抛异常 避免无谓 Binder 调用
+    alt 两参重载
+        App ->> IM: 1179 调两参 injectInputEvent
+        IM ->> IM: 1181 转调三参 uid 传 Process.INVALID_UID 表示所有窗口
+    end
+    IM ->> AIDL: 对照三种模式常量 225 235 244
+    AIDL -->> IM: ASYNC 为 0 WAIT_FOR_RESULT 为 1 WAIT_FOR_FINISH 为 2
+    Note over IM: WAIT_FOR_RESULT 只等到能判断注入是否被允许 不等应用 finishInputEvent
+    IM ->> IMS: 校验通过才发起 Binder 调用
+```
+**看图要点**：客户端只做空事件与非法 mode 的快速失败；`WAIT_FOR_RESULT` 与 `WAIT_FOR_FINISHED` 语义不同，前者不等应用处理完。
 
 **自测问题**：
 - 哪个模式会等 `pendingForegroundDispatches` 归零？（答：`WAIT_FOR_FINISHED`，Stage 5 验证。）
@@ -73,6 +132,37 @@
 4. 行 899-913：带 uid 注入若返回 `TARGET_MISMATCH`，且有 `INJECT_EVENTS` 权限，就递归调 `injectInputEventToTarget(event, mode, Process.INVALID_UID)`（行 913），变成「注入所有窗口」。回退后 `injectIntoUid=false`，再次 mismatch 会走异常分支，不会无限递归。
 5. 行 890-892 调 `mNative.injectInputEvent`，并传 `WindowManagerPolicy.FLAG_DISABLE_KEY_REPEAT`，禁止注入按键触发系统按键重复。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Client as 调用方
+    participant IMS as InputManagerService
+    participant Native as mNative
+    participant Dispatcher as InputDispatcher
+    Client ->> IMS: Binder 到 injectInputEventToTarget 869
+    IMS ->> IMS: 870 checkCallingPermission 查 INJECT_EVENTS 第三参为 true
+    alt 权限不通过
+        IMS -->> Client: 抛 SecurityException
+    else 权限通过
+        IMS ->> IMS: 886 clearCallingIdentity 以 system_server 身份执行
+        IMS ->> Native: 890-892 调 native 并传 FLAG_DISABLE_KEY_REPEAT
+        Native ->> Dispatcher: 发起注入
+        Dispatcher -->> Native: 返回注入结果
+        Native -->> IMS: 返回 int result
+        IMS ->> IMS: 894 restoreCallingIdentity
+        alt result 为 TARGET_MISMATCH 且带 uid
+            IMS ->> IMS: 899-913 递归 injectInputEventToTarget 用 INVALID_UID 回退所有窗口
+        end
+        alt result 为 TIMED_OUT
+            IMS ->> IMS: 920 打日志并返回 false
+        else 其它结果
+            IMS ->> IMS: 909 按结果分派
+        end
+    end
+    Note over IMS: 322 INJECTION_TIMEOUT_MILLIS 固定 30 秒 不乘倍率
+```
+**看图要点**：Binder 边界必须服务端再查 `INJECT_EVENTS`；`clearCallingIdentity` 让 native 以 system_server 身份执行；`TARGET_MISMATCH` 回退一次后 `injectIntoUid` 为假不会无限递归。
+
 **自测问题**：
 - 注入超时后服务端返回什么？（答：`TIMED_OUT` 分支打日志并返回 false，行 920。）
 - 为什么说「有 INJECT_EVENTS 就能注入任意 uid」？（答：服务端不校验 targetUid 与 callingUid 是否匹配，注释在行 876-877。）
@@ -94,6 +184,31 @@
 2. `KeyEvent` 用 `android_view_KeyEvent_toNative`（行 1707）完整拷贝内容；`MotionEvent` 用 `android_view_MotionEvent_getNativePtr`（行 1720）直接取 native peer 指针。
 3. 行 1714 与行 1727 都调 `getDispatcher().injectInputEvent(...)`，只是对象类型不同。
 4. 行 2333：`{"injectInputEvent", "(Landroid/view/InputEvent;ZIIII)I", (void*)nativeInjectInputEvent}`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IMS as InputManagerService
+    participant JNI as com_android_server_input_InputManagerService.cpp
+    participant Key as KeyEvent
+    participant Motion as MotionEvent
+    participant Dispatcher as InputDispatcher
+    IMS ->> JNI: 890 调 mNative.injectInputEvent 对应 1696
+    JNI ->> JNI: 1701 把 injectIntoUid 转成 std optional 区分未指定与 -1
+    alt 事件类型为 KeyEvent
+        JNI ->> Key: 1707 android_view_KeyEvent_toNative 完整拷贝内容
+        Key -->> JNI: 返回 native KeyEvent
+        JNI ->> Dispatcher: 1714 调 getDispatcher 的 injectInputEvent
+    else 事件类型为 MotionEvent
+        JNI ->> Motion: 1720 android_view_MotionEvent_getNativePtr 直接取 peer 指针
+        Motion -->> JNI: 返回 native 指针
+        JNI ->> Dispatcher: 1727 调 getDispatcher 的 injectInputEvent
+    else 其它事件类型
+        JNI ->> IMS: 1734 抛运行时异常并返回 FAILED
+    end
+    Note over JNI: 2333 注册表中 injectInputEvent 对应 nativeInjectInputEvent
+```
+**看图要点**：`KeyEvent` 需要拷贝、`MotionEvent` 只取 native 指针，两条分支最终都落到同一个 `injectInputEvent`。
 
 **自测问题**：
 - 为什么 MotionEvent 不需要拷贝？（答：它本身持有 native 指针。）
@@ -119,6 +234,33 @@
 4. Key 分支：行 4246 `validateKeyEvent`；行 4256 `accelerateMetaShortcuts` 加速元数据快捷键；行 4252 无障碍注入加 `AKEY_EVENT_FLAG_IS_ACCESSIBILITY_EVENT`；行 4270 调 `interceptKeyBeforeQueueing`。
 5. 行 4269 左右先判断 `!(policyFlags & POLICY_FLAG_FILTERED)`，未过滤才调拦截；用 `android::base::Timer` 计时，超过 `SLOW_INTERCEPTION_THRESHOLD = 50ms`（行 101）告警（行 4271）。Motion 分支对应行 4309 / 4310。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Disp as InputDispatcher.cpp
+    participant Event as InputEvent
+    participant Policy as InputPolicy
+    participant Entry as inboundQueue
+    Disp ->> Disp: 4215 injectInputEvent 入口
+    Disp ->> Disp: 4226 endTime 等于 now 加 timeout 作为统一 deadline
+    Disp ->> Event: 4228 policyFlags 打上 INJECTED 与 TRUSTED
+    Disp ->> Disp: 4236 resolvedDeviceId 设为 VIRTUAL_KEYBOARD_ID
+    alt 带 POLICY_FLAG_FILTERED
+        Disp ->> Event: 4237-4238 保留 event.getDeviceId 原设备
+    end
+    alt Key 分支 4243
+        Disp ->> Event: 4246 validateKeyEvent 校验按键
+        Disp ->> Event: 4252 无障碍注入加 AKEY_EVENT_FLAG_IS_ACCESSIBILITY_EVENT
+        Disp ->> Event: 4256 accelerateMetaShortcuts 处理元数据快捷键
+        Disp ->> Policy: 4269-4270 未过滤才调 interceptKeyBeforeQueueing 超 50ms 告警 4271
+    else Motion 分支 4289
+        Disp ->> Event: 4295-4297 无 displayId 时补 ADISPLAY_ID_DEFAULT
+        Disp ->> Policy: 4309-4310 调 interceptMotionBeforeQueueing 并计时告警
+    end
+    Disp ->> Entry: 构造 Entry 后交给 4379 入队阶段
+```
+**看图要点**：入口先算统一 `endTime` 并打 `INJECTED|TRUSTED`；deviceId 默认虚拟键盘，仅经过 InputFilter 才保留原设备；拦截回调未过滤才调且超 50ms 告警。
+
 **自测问题**：
 - 注入的按键为什么不会触发系统自动重复？（答：`FLAG_DISABLE_KEY_REPEAT`，见 Stage 2。）
 - Motion 事件没有 displayId 时补成什么？（答：行 4295-4297 补 `ADISPLAY_ID_DEFAULT`。）
@@ -142,6 +284,39 @@
 3. 行 4396-4412：循环读 `injectionState->injectionResult`，非 `PENDING` 就 break；否则 `remainingTimeout = endTime - now()`，`<= 0` 就置 `TIMED_OUT`（行 4408），否则 `mInjectionResultAvailable.wait_for(...)`（行 4412）。
 4. 行 4417-4433：在已 `SUCCEEDED` 且模式为 `WAIT_FOR_FINISHED` 时，再等 `pendingForegroundDispatches == 0`，同样受 `endTime` 约束。
 5. 状态对象可能被多个 entry 共享（一个 MotionEvent 的多个历史样本），派发过程也持有引用（行 4374）；引用计数保证异步模式下不会提前销毁，行 4437 `release()` 归零才 delete。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Disp as InputDispatcher.cpp
+    participant Entry as injectedEntries
+    participant State as InjectionState
+    participant Caller as 调用方
+    Disp ->> Entry: 4375 把状态挂在 injectedEntries.back 最后一条 entry
+    Disp ->> State: 新建 InjectionState refCount 1 injectionResult 为 PENDING
+    alt mode 为 NONE 异步
+        Disp ->> State: 4371 injectionIsAsync 置 true
+        Disp ->> State: 4394 injectionResult 置 SUCCEEDED 不进入等待
+    else mode 为 WAIT_FOR_RESULT 或 WAIT_FOR_FINISHED
+        loop injectionResult 仍为 PENDING
+            Disp ->> State: 4396-4412 读 injectionResult
+            alt remainingTimeout 小于等于 0
+                Disp ->> State: 4408 置 TIMED_OUT 并 break
+            else 还有剩余时间
+                Disp ->> Disp: 4412 mInjectionResultAvailable.wait_for 剩余时间
+            end
+        end
+        alt 模式为 WAIT_FOR_FINISHED 且已 SUCCEEDED
+            loop pendingForegroundDispatches 未归零
+                Disp ->> Disp: 4417-4433 继续等待 仍受 endTime 约束
+            end
+        end
+    end
+    Disp ->> State: 4437 release 引用计数归零才 delete
+    Disp -->> Caller: 返回 SUCCEEDED 或 TIMED_OUT 等结果
+    Note over Disp: 演算 now 1000ms 加 timeout 30000ms 得 endTime 31000ms 行 4226
+```
+**看图要点**：`InjectionState` 挂在最后一个 entry 上，三种模式分别立即返回、等派发决策、再等应用处理完；超时只结束等待，事件仍在队列里。
 
 **自测问题**：
 - 30 秒超时后事件还在队列里吗？（答：在；`release()` 只释放状态对象，事件按正常流程走完。）
@@ -172,6 +347,39 @@
 3. 行 351-362：设备不存在时 `inputDevice = im.getInputDevice(VIRTUAL_KEYBOARD)`（行 355），所以注入事件用虚拟键盘也能查到字符表。
 4. 行 92 `KEYCODE_UNKNOWN = 0`；行 105 `KEYCODE_HOME = 3`；行 107 `KEYCODE_BACK = 4`；行 165 `KEYCODE_A = 29`。
 5. `.kcm`。`.kl` 只负责 scanCode/usageCode → keyCode，与语言无关；语言差异在 `KeyCharacterMap` 的 `.kcm` 表里。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant EventHub as EventHub
+    participant KCM as KeyCharacterMap
+    participant KLM as KeyLayoutMap
+    participant IMS as InputManagerService
+    participant PWM as PhoneWindowManager
+    participant Dispatcher as InputDispatcher
+    participant App as 应用
+    EventHub ->> KCM: 985 先查 KeyCharacterMap 的 mapKey 405
+    alt KCM 命中
+        KCM -->> EventHub: 返回映射后的 keyCode
+    else 未命中
+        EventHub ->> KLM: 1003 调 keyLayoutMap.mapKey 160
+        alt KLM 命中
+            KLM ->> EventHub: 172-173 写 keyCode 与 flags
+        else 查不到
+            KLM -->> EventHub: 167 置 AKEYCODE_UNKNOWN 并返回 NAME_NOT_FOUND
+        end
+    end
+    EventHub ->> KCM: 1010 tryRemapKey 436 按 metaState 二次重映射 keyCode
+    Note over KCM: getDisplayLabel 281-291 取键帽标签 不随 Shift 变
+    EventHub ->> KCM: 305 getCharacter 结合修饰键取实际字符
+    EventHub ->> IMS: 得到 keyCode 后可选走 JNI interceptKeyBeforeQueueing 1216
+    IMS ->> PWM: 3003-3004 转调 interceptKeyBeforeQueueing 3659
+    PWM ->> Dispatcher: 决定放行或改写后交给分发
+    Dispatcher -->> App: findFocusedWindowTargetsLocked 1915 后应用收到 KeyEvent
+    Note over IMS: reloadKeyboardLayouts 568-572 让 .kl 改动重新加载生效
+    Note over KCM: Java 侧 KeyCharacterMap.load 351-362 找不到设备时回退 VIRTUAL_KEYBOARD 355
+```
+**看图要点**：`.kl` 只管 scanCode 到 keyCode 且查不到返回 `AKEYCODE_UNKNOWN`，字符由 `.kcm` 结合 metaState 决定；`tryRemapKey` 是映射后的 keyCode 二次重映射。
 
 **自测问题**：
 - `.kl` 命中最終写出的两个字段是什么？（答：`keyCode` 与 `flags`。）

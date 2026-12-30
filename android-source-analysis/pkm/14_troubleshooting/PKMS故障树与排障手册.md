@@ -462,6 +462,102 @@ adb logcat -b all | grep -E "PackageManager|PackageInstaller|avc: denied"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 会用 `adb logcat`、`adb shell dumpsys`、`adb shell pm` 等基础命令；知道 App 装不上时「先看日志」 | 不看本文能说出「为什么不能只凭 `dumpsys` 下结论」 | 答不出先补 1.2 的 6 条排障原则 |
+| 最近发展区（借力可学会） | 「症状 → 七层」定位法（启动扫描/安装会话/解析校验/状态提交/查询过滤/权限签名/dexopt 存储）；每层的第一手证据（EventLog、logcat、dumpsys、packages.xml、pm）；安装主链与会话状态；Settings 恢复机制；权限与 SELinux 的边界 | 借助 1.1 的七层表、2.1-2.6 的证据与 3 节决策树，能对任一症状说出「先去哪一层、敲哪条命令、看哪个关键字」 | 先看 1.1/1.4 → 合上文档口述某症状的排查路径 → 只卡壳处回看对应小节 |
+| 超出当前区（暂不要求） | SELinux `.te` 规则具体写法、存储硬件/文件系统损坏的内核细节、厂商私有 `PmsExt` 实现、perfetto 深度 trace 分析 | 知道它们属专题 15、内核/文件系统、厂商扩展边界即可，不要求能改 | 读第 6 章边界说明；后续看 `15_uid_selinux`、`17_version_diff`、`18_debugging` |
+
+**先行组织者（读前 30 秒）**：把 PKMS 排障想成「医院分诊」——病人主诉（症状）不能直接开刀（重刷/删文件），先按分诊台（七层表）分到哪一科（启动扫描/安装会话/解析校验/状态提交/查询过滤/权限签名/dexopt），在本科做常规检查（每层第一手证据的命令），拿到化验单（logcat/dumpsys/EventLog）后再对照病历（源码失败分支）找病因，最后小剂量试药（最小改动）并留好复诊/撤回通道（备份 packages.xml）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. 启动时间线：`PackageManagerService.main` 行 1447 → `InitAppsHelper.initSystemApps` 行 189 → `scanDirTracedLI` 行 396 → `systemReady` 行 4075；`Settings.readLPw` 行 2985 优先读 `packages-backup.xml` 行 2987-3000。
+2. 安装主链：`PackageInstallerSession.commit` 行 1639 → `streamValidateAndCommit` 行 1829 → `InstallPackageHelper.installPackagesLI` 行 935 → `preparePackageLI` 行 1094 → `commitPackagesLocked` 行 1925。
+3. 查询与签名：`ComputerEngine.queryIntentActivitiesInternal` 行 513 → `IntentResolver.queryIntent` 行 453 → `AppsFilterBase.shouldFilterApplication` 行 313；`PackageManagerServiceUtils.verifySignatures` 行 510 / `SigningDetails.checkCapability` 行 622。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 IntentResolver、streamValidateAndCommit 这些词，把「PKMS 出问题怎么不瞎修」讲明白。
+
+**我的 30 秒人话版**：
+> 手机里管 App 的系统服务出问题时，表面都像「装不上、打不开、找不到」，但坏的地方可能完全不同：有的坏在开机登记那一步，有的坏在安装包接收仓库，有的坏在检查包内容，有的坏在记账文件，有的坏在查找 App 的规则，有的坏在权限和签名，还有的坏在编译加速或存储。所以第一步不是删文件重刷机，而是先看「卡在哪一层」：开不了机就看开机时间线，装不上就看安装命令返回的错误码和会话状态，打不开就看查找组件的命令输出；拿到证据再对着代码里的失败分支找原因，动手前先备份，改完小范围复测。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「开机登记」去哪看进度 | EventLog 的 `boot_progress_pms_start` / `pms_scan_*` / `pms_ready`（2.1、Q1） | 卡在哪个进度点就说明坏在扫描前/扫描中/systemReady 阶段，不是一句话「开机慢」 |
+| 「记账文件」坏了为什么不能直接删 | `Settings.readLPw` 行 2985 优先读 `packages-backup.xml`（行 2987-3000）；2.1 注意、Q4 | 直接删主文件会丢全部安装状态；先 `adb pull` 主文件与 backup 再分析 |
+| 为什么权限拒绝不能全归 PKMS | `PermissionManagerServiceImpl.grantRuntimePermission` 行 1351 与 `avc: denied` 是两条线（2.4、Q6） | `avc denied` 是 SELinux 问题，要查 `seapp_contexts` 与 `.te`，不是权限服务改状态 |
+| 装不上但有错误码，为什么还要看会话 | `PackageInstallerSession.commit` 行 1639 / `streamValidateAndCommit` 行 1829 之后失败会 `destroy()`（2.2） | 错误码对应哪条失败分支要看会话与安装主链，不能只看最后一行 logcat |
+
+**本轮过关标准**：合上文档，能说出七层名称与每层的「第一条命令」，并能解释为什么排障第一步是分层而不是直接动手。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：开机卡在动画，怎么在 2 分钟内判断是扫描、Settings 还是 dexopt 卡住？
+   - **答**：先 `adb logcat -b events | grep -E "boot_progress_pms|boot_progress_system_run"` 看停在 `pms_start`、`pms_scan_*` 还是 `pms_ready`；再看 `logcat -b all` 是否出现 `Reading from backup settings file`（指向 Settings），以及 `dmesg` 存储错误；`InitAppsHelper.initSystemApps` 行 189 / `scanDirTracedLI` 行 396 对应扫描段。
+   - **源码证据**：2.1 行 78-97、Q1、Q8。
+2. **追问**：`pm install` 返回成功，但目标用户下 App 没出现，是安装失败吗？
+   - **答**：不是安装链路失败，是「按用户状态」问题：`PackageUserStateImpl` 行 47 按 userId 存 `installed/enabled/stopped`，主用户有不代表 user 10 有；用 `pm list packages --user 10` 与 `dumpsys package` 的 `User 10` 段确认，必要时 `pm install-existing --user 10 <包名>`。
+   - **源码证据**：2.5 行 200-208、Q5。
+3. **追问**：组件明明在 APK 里，`resolve-activity` 却查不到，排查顺序是什么？
+   - **答**：先 `dumpsys package` 看组件是否注册、`exported` 与 intent-filter；再看解析链 `ComputerEngine.queryIntentActivitiesInternal` 行 513 → `IntentResolver.queryIntent` 行 453 → `AppsFilterBase.shouldFilterApplication` 行 313；Android 11+ 包可见性会让「有组件但查不到」成为正常行为，需要 `<queries>`。
+   - **源码证据**：2.3 行 136-156、Q3。
+4. **追问**：签名不匹配时 `verifySignatures` 和 `checkCapability` 分别管什么？
+   - **答**：`PackageManagerServiceUtils.verifySignatures` 行 510 比较新旧签名是否一致；`SigningDetails.checkCapability` 行 622 处理签名轮换场景下的能力校验；常见根因是 debug/release 混装或证书被换。
+   - **源码证据**：2.4 行 172-179、Q2。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「只要 `INSTALL_FAILED_*` 就是 PKMS 的 bug」→ 错。很多是 APK/签名/存储/策略问题，先看 APK、签名、存储、策略（8.1 第 1 点、8.4）。
+- **反例 2**：「删 `packages.xml` 能修所有开机问题」→ 错。会丢全部安装状态，可能让问题更重；应先用 backup 恢复（8.1 第 2 点、Q4）。
+- **反例 3**：「`avc: denied` 就是运行时权限被拒」→ 错。SELinux 与权限模型是两条完全不同的排查路径（8.1 第 3 点、Q6）。
+- **反例 4**：「`dumpsys package` 输出就是唯一事实」→ 错。它只是状态快照，失败原因要结合 logcat 时间线（第 6 章「明确不做」、8.1 第 4 点）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出七层名称，或拿到症状不知道先去哪一层 → 回看 1.1、1.4、3 节决策树。
+2. 把 `PackageInstallerSession.commit` 行 1639 与 `InstallPackageHelper.installPackagesLI` 行 935 的先后说反 → 回看 2.2、5 节第 2 步。
+3. 把 SELinux `avc denied` 当成运行时权限拒绝，或不知道 `Settings.readLPw` 行 2985 的 backup 优先 → 回看 2.1、2.4、Q4、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本手册，并能把同一套分诊方法迁移到 bugreport 分析等现场场景。
+
+**三句话压缩版**：
+1. **是什么**：PKMS 排障是一套「症状 → 七层 → 第一手证据 → 源码失败分支 → 最小改动验证」的方法论，不是背错误码。
+2. **怎么走**：先按 1.1 七层表定位 → 采集证据（`logcat -b events` 的 `boot_progress_pms_*`、`dumpsys package`、`pm list staged-sessions`、`packages.xml`、`df -h /data`）→ 对照主链（启动：`main` 1447/`initSystemApps` 189/`scanDirTracedLI` 396/`systemReady` 4075；安装：`commit` 1639/`streamValidateAndCommit` 1829/`installPackagesLI` 935）→ 小改复测。
+3. **为什么/边界**：PKMS 状态集中在 `packages.xml`，先只读后操作；SELinux/内核/厂商扩展只给入口；不量产建议直接删 `packages.xml`。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部写「症状」，向下分七叉（启动扫描/安装会话/解析校验/状态提交/查询过滤/权限签名/dexopt 存储），每叉旁边写一条命令与一个锚点（`boot_progress_pms`/`pm list staged-sessions`/`aapt dump badging`/`packages.xml`/`resolve-activity`/`avc: denied`/`cmd package compile`）；主线下方画安装主链五框 `commit 1639 → streamValidateAndCommit 1829 → installPackagesLI 935 → preparePackageLI 1094 → commitPackagesLocked 1925`；左下角画 `Settings.readLPw 2985 → packages-backup.xml 2987` 与「先 pull 备份」的警告三角。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现场只能拿到一份 bugreport，如何用七层模型快速初筛 PKMS 问题？
+- 参考思路：同——先在 bugreport 里按七层找第一手证据（`dumpsys package`、`logcat`、`packages.xml`、`df`），先只读后操作，任何修改前备份 `packages.xml`；不同——没有交互设备，不能现场复现，要先在时间线上对齐 `boot_progress_pms_*` 与报错时间戳，再决定怀疑哪一层。
+- **参考思路的正确性提示**：bugreport 具体文件路径不在本文范围；只有 2.6 采集脚本与 Q10 的「先看 bugreport 里的 dumpsys/logcat/packages.xml/df」可直接引用。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档默写七层表与每层第一条命令，并标出 `main` 1447 / `commit` 1639 / `installPackagesLI` 935 / `readLPw` 2985 四个锚点。
+2. 给定「开机卡动画」，按 2.1 写出从 EventLog 时间线到三种可能根因的排查顺序。
+3. 给定「`resolve-activity` 查不到组件」，按 2.3 写出从 `dumpsys package` 到 `AppsFilterBase.shouldFilterApplication` 行 313 的分层判断。
+
+**回到原文补课路径**：
+- 方法总纲：回看 1.1、1.2、1.4、3 节决策树。
+- 开机与安装：回看 2.1、2.2、Q1、Q2、Q4；查询与权限：回看 2.3、2.4、Q3、Q6。
+- 存储/dexopt/多用户：回看 2.5、2.6、Q5、Q7、Q9、Q10。
+- 调试命令与版本坑：回看 8.2、8.3、8.4；衔接 `15_uid_selinux`、`17_version_diff`、`18_debugging`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

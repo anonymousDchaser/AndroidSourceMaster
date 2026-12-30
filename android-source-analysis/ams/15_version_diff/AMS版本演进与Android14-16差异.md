@@ -508,4 +508,109 @@ adb logcat -b all | grep -E "ForegroundService|SecurityException|RemoteServiceEx
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节把「知道有 Android 14/15/16」推进到「能按版本 tag 与行为变更判断定制和排障影响」：先用 ZPD 定位缺口，再用费曼三轮逐层压实；每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+| --- | --- | --- | --- |
+| 已会区（独立完成） | 知道有 Android 14 / 15 / 16，知道有 targetSdk 与行为变更的概念 | 不看本文能说出「为什么同一个限制有的 App 中招、有的不中」 | 答不出先回 1.2 第 1 条 |
+| 最近发展区（借力可学会） | Android 14 的 FGS 类型强制、`BroadcastQueueModernImpl` 按进程队列、动态接收器导出标志、JobScheduler ANR；Android 15 的 `Service.onTimeout(int,int)` 与 dataSync/mediaProcessing 配额、BAL/SAW 收紧、私有空间、Binder frozen 回调；Android 16 的 Job 配额细化、有序广播优先级进程内、`ApplicationStartInfo` | 能按「设备 API + App targetSdk + AOSP 重构 + 厂商」四条线，对照本文 2.8 的汇总表说出某条能力属于哪一版 | 先读 1.3、1.4 与 2.8 表 → 再按 2.1-2.7 逐个知识点对照 → 合上复述 |
+| 超出当前区（暂不要求） | 各 tag 的具体行号与实现细节、厂商私有 AMS 扩展（MTK/高通/车厂） | 知道「新版只信路径与 tag，不信行号」即可 | 读第 6 章；8.1 的复核方式与 8.5 的源码位置索引 |
+
+**先行组织者（读前 30 秒）**：把版本差异想成「规则每年换一版」——先看设备支持到第几版（`adb shell getprop ro.build.version.sdk`），再看 App 的 `targetSdkVersion` 决定新规则是否对它强制；新版本还会把底层实现（广播队列、冻结）整个重做，所以排障用的 dumpsys 与日志关键字也要跟着换。
+
+**本专题 3 个「命令 / 版本锚点」（无统一源码行号，记住这 3 处，主线就散不了）**：
+1. 版本口径：`getprop ro.build.version.sdk` 得 33 / 34 / 35 / 36 分别对应 Android 13 / 14 / 15 / 16（1.4 表、第 5 章第 1 步）。
+2. Android 14 广播队列：路径 `frameworks/base/services/core/java/com/android/server/am/BroadcastQueueModernImpl.java` 与 `BroadcastProcessQueue.java`（`android14-release` / `android15-release`），`mBroadcastQueues` 收敛为一条，内部按进程分 `mPendingUrgent` / `mPending` / `mPendingOffload`（2.2）。
+3. Android 15 FGS 超时：`Service.onTimeout(int,int)` 与 `dataSync` / `mediaProcessing` 的 6h / 24h 配额（2.4），排障看 `dumpsys activity services` 的 `fgsTimeout`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借「设备版本 + targetSdk」两条线起步）**：不用 compat change、AOSP 重构这些词，把「为什么换个系统版本，App 的行为和排障方法都要跟着变」讲明白。
+
+**我的 30 秒人话版**：
+> 新版本不是只加功能：有些新规矩看设备升没升级，所有人都得遵守；有些还要看 App 自己声明「我兼容到第几版」才生效。还有些底层实现被整个重写（比如广播从四条全局队列变成按进程排队），所以老版本记的日志关键字和 dumpsys 输出到新版本要对一下。判断影响，先看设备 API 和 App 的 targetSdk，再按官方行为变更逐条对照。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+| --- | --- | --- |
+| 怎么知道设备是哪个版本 | `adb shell getprop ro.build.version.sdk` 与 `getprop ro.build.version.release`（第 5 章第 1 步、8.3） | 14=34、15=35、16=36；版本号与 API 以官方页面和 `getprop` 为准（1.4 注） |
+| 为什么同一个限制有的 App 中招有的不中 | 1.2 第 1 条：行为变更按 `targetSdk` 分层；缓存广播排队、Android 16 Job 配额/有序广播优先级是 all apps，FGS 类型、动态接收器 flag 是 targetSdk（8.2 第 1 条） | 先分 all apps 还是 targetSdk，再谈影响 |
+| Android 14 广播队列怎么变了 | 2.2：4 条传统队列收敛为 `BroadcastQueueModernImpl`，内部按目标进程建 `BroadcastProcessQueue`，分 urgent / pending / offload 三个子队列；冷启动一次一个 `mRunningColdStart`；无序/动态可 `assumeDelivered`；按 `runnableAt` 调度 | `dumpsys activity broadcasts` 要看进程队列与 `runnableAt`，不再只看 4 条队列 |
+| Android 15 的 6 小时配额是什么 | 2.4：`targetSdk >= 35` 的 `dataSync` 与 `mediaProcessing` 在后台各有 6h / 24h 累计配额，耗尽调 `Service.onTimeout(int,int)`，几秒内不 `stopSelf()` 抛 `RemoteServiceException`（"did not stop within its timeout"）；`shortService` 约 3 分钟 | 两类分别计算，超时走 ANR 路径之外的新证据点 |
+| Android 16 有序广播优先级怎么变 | 2.7：`IntentFilter#setPriority` 只在同一 App 进程内生效，跨进程顺序不再保证；优先级被夹在 `SYSTEM_LOW_PRIORITY+1` 与 `SYSTEM_HIGH_PRIORITY-1` 之间，只有系统组件能设边界值 | 靠广播优先级做跨 App 排序的方案要改用显式 Binder / Job 协调 |
+
+**本轮过关标准**：合上文档，能说出设备 API 版本怎么看、all apps 与 targetSdk 各举两例、Android 14 广播队列与 Android 15 FGS 超时的最大变化。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 6 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么本文对新版本只给路径与 tag、不给行号？
+   - **答**：第 2 章开头明确「本基线引用是 Android 13 实测，新版只给路径/tag，避免把 13 的行号套到 14/15/16」；第 6 章也写明「新版行号一律不写，不同 tag、不同厂商分支会有偏移」。
+   - **源码证据**：第 2 章导语、第 6 章边界说明；8.1 的「用 Android 13 行号读 Android 14」列为易错点。
+2. **追问**：动态注册广播在 Android 14 为什么会崩？
+   - **答**：`targetSdk >= 34` 时 `registerReceiver()` 必须显式传 `RECEIVER_EXPORTED` 或 `RECEIVER_NOT_EXPORTED`，否则抛 `SecurityException`；只给系统或同 App 用的接收器写 `RECEIVER_NOT_EXPORTED`。源码位置在 `ContextImpl.java` 与 `LoadedApk.java`（`android14-release`）。
+   - **源码证据**：2.3 的变成什么样与源码位置表；Q3；第 5 章第 4 步的 `logcat` 关键字 `SecurityException`。
+3. **追问**：Android 15 的 BAL / SAW 收紧具体收紧在哪？
+   - **答**：`PendingIntent` 创建者默认不再继承 BAL 权限；不可见窗口（包括部分 `SYSTEM_ALERT_WINDOW` 覆盖窗）不再算 BAL 豁免；持有 `SYSTEM_ALERT_WINDOW` 的 App 只有当前有可见 overlay 才能从后台起 FGS，否则 `startForegroundService()` 抛 `ForegroundServiceStartNotAllowedException`。排查看 `BackgroundActivityStartController` 与 `dumpsys activity activities` 的 `mBackgroundLaunch` 相关字段。
+   - **源码证据**：2.4 的变成什么样与排障影响；Q5。
+4. **追问**：Android 15 的私有空间和普通 profile 有什么区别？
+   - **答**：新 user type `android.os.usertype.profile.PRIVATE`，接口 `UserManager.USER_TYPE_PROFILE_PRIVATE`；锁定时 profile user 被 stopped（无后台、无通知、无最近任务），解锁后 started；每台设备只允许一个、只能挂 main user，可与工作资料共存，可用 `DISALLOW_ADD_PRIVATE_PROFILE` 禁用。排查时 `dumpsys user` 会多出 private profile，先确认 user 是否 stopped。
+   - **源码证据**：2.5；Q6；8.2 第 4 条「忽略私有空间的 user 状态」。
+5. **追问**：冻结进程为什么会让 Binder 调用失败？Android 15 提供了什么新手段？
+   - **答**：同步 Binder 调用到冻结进程会触发系统杀远端进程；oneway / async 调用会被缓冲，可能溢出或产生旧事件。Android 15 提供 `IBinder.addFrozenStateChangeCallback` 与 `RemoteCallbackList` 的 frozen-callee 策略（DROP / ENQUEUE_MOST_RECENT / ENQUEUE_ALL）。排查看 `dumpsys activity` 的 "Apps frozen" 与 `logcat` 的 `freezing|froze`。
+   - **源码证据**：2.6；Q7；8.3 的 `adb shell dumpsys activity` 过滤 `frozen`。
+6. **追问**：Android 16 的 Job 配额改了什么？怎么查停止原因？
+   - **答**：按 App standby bucket 计配额，active bucket 也有上限；top 时启动、之后转不可见的 Job 继续受配额约束；与 FGS 并发运行的 Job 不再无限额；`JobInfo#setImportantWhileForeground` 变 no-op；新增 `STOP_REASON_TIMEOUT_ABANDONED` 与 `JobScheduler#getPendingJobReasonsHistory`。证据在 JobScheduler APEX（`android16-release`）。
+   - **源码证据**：2.7；2.8 表；8.3 的 `logcat` 过滤 `JobScheduler`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Android 14 的缓存广播排队是 targetSdk 变更」→ 错，它是 all apps 生效；FGS 类型、动态接收器 flag 才是 targetSdk 变更（8.2 第 1 条）。
+- **反例 2**：「拿 Android 13 的行号去读 Android 14 的 `BroadcastQueue`」→ 错，广播队列重构后行号与文件都变了，必须按 tag 重新定位（8.2 第 2 条）。
+- **反例 3**：「JobScheduler 超时也是 Service ANR，查 `ActiveServices` 就行」→ 错，Android 14 起 JobScheduler 回调超时会显式 ANR（约 8s 的 `onStartJob` / `onStopJob`），证据在 JobScheduler APEX 与 `ApplicationExitInfo`（2.3、8.2 第 3 条）。
+- **反例 4**：「私有空间锁定后 App 被杀了」→ 错，是 private profile 的 user 处于 stopped，不是进程崩溃（8.2 第 4 条）。
+- **反例 5**：「同步调用冻结进程失败是 Binder 驱动坏了」→ 是同步事务到冻结进程会被杀（2.6、8.2 第 5 条）。
+- **反例 6**：「Android 16 的广播队列文件一定叫 `BroadcastQueueModernImpl.java`」→ 社区资料有 `BroadcastQueueImpl` / `BroadcastQueueModernImpl` 两种说法，应以 `android16-release` 实际文件为准（2.2、2.7 的注意）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 分不清 all apps 与 targetSdk 两类变更 → 回看 1.2 第 1 条与 8.2 第 1 条。
+2. 说不出 14 / 15 / 16 各一条代表性变化及其源码路径 → 回看 2.8 汇总表与 8.4 速记。
+3. 说不出 `BroadcastQueueModernImpl` 与 `BroadcastProcessQueue` 的分工、或把 Job ANR 当 Service ANR → 回看 2.2、2.3。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 AMS 版本演进，并能把「设备 API + targetSdk + AOSP 重构 + 厂商定制」迁移到任意一次系统升级评估。
+
+**三句话压缩版**：
+1. **是什么**：AMS 每代都通过行为变更（all apps / targetSdk）、AOSP 重构（广播队列、冻结）与厂商定制改变边界；本文对照 14 / 15 / 16 的「变成什么样、为什么、源码在哪」。
+2. **怎么走**：先确认设备 API 与 App targetSdk（`getprop ro.build.version.sdk`、`targetSdkVersion`）→ 按「行为变更 + AOSP 重构 + 厂商定制」三条线对照（1.3 图）→ 新版只信路径与 tag（`android14-release` / `android15-release` / `android16-release`），并用 `dumpsys activity services` / `broadcasts`、`dumpsys user`、`logcat -b all` 验证（第 5 章第 4 步、8.3）。
+3. **为什么/边界**：all apps 与 targetSdk 影响范围不同；AOSP 重构会改 dumpsys 与日志关键字；定制项目不看 targetSdk 容易「本地好的、量产炸」；厂商私有扩展不在公开 AOSP，不猜测实现（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画一条版本轴：API 33（本基线）/ 34 / 35 / 36，对应 `android13-release` 到 `android16-release`；在 34 下标「FGS 类型、现代广播队列、动态接收器 flag、Job ANR」，35 下标「FGS 6h 配额 / `onTimeout`、BAL / SAW、私有空间、Binder frozen 回调」，36 下标「Job 配额、有序广播优先级、`ApplicationStartInfo`」；上方画两个圈「all apps」与「targetSdk」，用箭头指向轴上的条目；左下写验证命令 `dumpsys activity services` / `broadcasts` / `dumpsys user`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：项目从 Android 13 基线升级到 Android 15，怎么评估 AMS 相关改动工作量？
+- 参考思路：先 `getprop ro.build.version.sdk` 确认设备为 35；按 2.8 表中的 FGS、广播队列、动态接收器、BAL、冻结、多用户、Job / ANR 逐项对照：FGS 类型（2.1）与 6h 配额（2.4）、`BroadcastQueueModernImpl` 与 `BroadcastProcessQueue`（2.2）、动态接收器 flag（2.3）、private profile user type（2.5）、`IBinder.addFrozenStateChangeCallback`（2.6）。厂商白名单若在 `BroadcastQueue` 里，Android 14 起要同时改 `BroadcastQueueModernImpl` 与 `BroadcastProcessQueue`（2.2 定制影响）。验证用 8.3 的命令，FGS 配额可用 `adb shell am compat enable FGS_INTRODUCE_TIME_LIMITS <pkg>`（Q4）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档列出 14 / 15 / 16 各三个 AMS 相关变化与对应的分支 / tag。
+2. 区分 all apps 与 targetSdk 各两项，并各举一个本文中的例子。
+3. 给定「车机 DVR 长录像，升级到 targetSdk 35」，用 dataSync / mediaProcessing 配额、`Service.onTimeout(int,int)` 与 `RemoteServiceException` 给出方案与验证命令。
+
+**回到原文补课路径**：
+- 版本口径与阅读方法：回看 1.2-1.4。
+- Android 14：回看 2.1-2.3 与 Q1-Q3。
+- Android 15：回看 2.4-2.6 与 Q4-Q7。
+- Android 16：回看 2.7。
+- 汇总与索引：回看 2.8、8.1、8.4、8.5。
+
+---
+
 > 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [AMS 调试手册](../16_debugging/AMS调试手册.md)。

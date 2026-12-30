@@ -30,6 +30,47 @@
 | JNI 回执 | 同上 | 157 / 166 / 215 / 222 / 533 |
 | DecorView 桥梁 | `frameworks/base/core/java/com/android/internal/policy/DecorView.java` | 376 / 402-403 / 457 / 460 / 501-502 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant Dispatcher as InputDispatcher
+    participant JNI as android_view_InputEventReceiver.cpp
+    participant IER as InputEventReceiver
+    participant VRI as ViewRootImpl
+    participant Stage as InputStage
+    participant Decor as DecorView
+    participant View as View 树
+    participant Choreo as Choreographer
+    Dispatcher ->> JNI: 事件到达 InputChannel fd 触发 looper 回调
+    JNI ->> JNI: consumeEvents 322 循环 consume 直到 WOULD_BLOCK
+    JNI ->> IER: dispatchInputEvent seq 与 InputEvent 450
+    IER ->> IER: mSeqMap.put 记录 event 序号到 seq 266
+    IER ->> VRI: onInputEvent 9240
+    VRI ->> VRI: mInputCompatProcessor.processInputEventForCompatibility 9249
+    alt 兼容层返回空列表
+        VRI ->> IER: finishInputEvent 9256 handled 为 true
+    else 返回 null 或非空列表
+        VRI ->> VRI: enqueueInputEvent 8979 按到达顺序尾插
+        VRI ->> VRI: doProcessInputEvents 9054 摘链后 deliverInputEvent 9084
+        VRI ->> Stage: stage.deliver q 9133 起点三选一
+        Stage ->> Stage: forward 5995 沿 mNext 传递
+        Stage ->> Decor: ViewPostImeInputStage 调 dispatchKeyEvent 6656 或 dispatchPointerEvent 6740
+        Decor ->> View: dispatchTouchEvent 457 优先 cb 否则 super 460
+        View -->> Decor: 返回 handled
+        Decor -->> VRI: 回写 FLAG_FINISHED_HANDLED 9144
+        VRI ->> IER: finishInputEvent 9142
+        IER ->> JNI: nativeFinishInputEvent seq 与 handled 215
+        JNI ->> Dispatcher: mOutboundQueue 157 到 processOutboundEvents 215 sendFinishedSignal 222
+        Dispatcher -->> JNI: 下一条事件可继续派发
+    end
+    alt hasPendingBatch 且未 skipCallbacks 331
+        JNI ->> VRI: onBatchedInputEventPending 349
+        VRI ->> Choreo: postCallback CALLBACK_INPUT 9191
+        Choreo ->> VRI: doConsumeBatchedInput 9218 后 doProcessInputEvents 9222
+    end
+```
+**看图要点**：全程在 App 主线程体内完成「JNI 读取 → Java 入队 → 责任链分发 → 回执写 socket」；兼容层吞事件时直接回执，batch 路径延后到 Choreographer 的 CALLBACK_INPUT 再消费。
+
 ---
 
 ## Stage 1：先定线程——receiver 建在哪，回调就在哪
@@ -51,6 +92,32 @@
 5. 没有通道就没有 receiver，事件也不可能到达该窗口（例如 `INPUT_FEATURE_NO_INPUT_CHANNEL`）。
 
 **边界**：Java（App 主线程）→ **JNI**（`android_view_InputEventReceiver.cpp` 的 `nativeInit`，行 496）→ C++。线程归属在此刻确定，后面不再变。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App 主线程
+    participant VRI as ViewRootImpl
+    participant WIR as WindowInputEventReceiver
+    participant IER as InputEventReceiver
+    participant JNI as android_view_InputEventReceiver.cpp
+    participant Native as NativeInputEventReceiver
+    App ->> VRI: setView 进入窗口建立流程
+    alt inputChannel 非空 1365
+        VRI ->> WIR: new WindowInputEventReceiver inputChannel 与 Looper.myLooper 1370
+        WIR ->> IER: super 构造 9234
+        IER ->> IER: 绑定 looper.getQueue 78
+        IER ->> JNI: nativeInit 传 WeakReference inputChannel 与 mMessageQueue 79
+        JNI ->> Native: 创建 NativeInputEventReceiver 持有 mReceiverWeakGlobal
+        Native -->> IER: 返回 mReceiverPtr 79
+    else inputChannel 为空
+        VRI ->> VRI: 不创建 receiver 事件不可能到达该窗口
+    end
+    Note over IER, JNI: 线程归属在 nativeInit 时确定 回调后续都走 App 主线程
+    JNI -->> IER: 弱引用取不到 Java 对象时返回 DEAD_OBJECT
+    IER ->> IER: 回调入口 dispatchInputEvent 265
+```
+**看图要点**：receiver 创建在主线程，`inputChannel` 非空是前提，native 只持弱引用与 `mReceiverPtr`。
 
 **自测问题**：
 - JNI 回调发生在 binder 线程吗？（答：不是，是 App 主线程 Looper。）
@@ -77,6 +144,35 @@
 5. `seq` 是 dispatcher 分配的序号，Java 行 266 存进 `mSeqMap`，回执时用它匹配（Stage 6）。
 
 **边界**：C++ / **App 主线程**。`InputConsumer::consume` 内部在 `InputTransport.cpp` 行 770，是 06 的接缝。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant JNI as android_view_InputEventReceiver.cpp
+    participant Consumer as InputConsumer
+    participant IER as InputEventReceiver
+    JNI ->> JNI: consumeEvents 302 进入
+    alt consumeBatches 为 true
+        JNI ->> JNI: 308-310 先清 mBatchedInputEventPending
+    end
+    loop 每构造一个 InputEvent 就循环一次
+        JNI ->> Consumer: 322 调 mInputConsumer.consume
+        Consumer -->> JNI: 返回 status 与 InputEvent
+        alt status 既非 OK 也非 WOULD_BLOCK
+            JNI ->> JNI: 324-328 直接 return
+        else status 为 OK
+            JNI ->> IER: 450-451 回调 dispatchInputEvent 带 seq
+        else status 为 WOULD_BLOCK
+            JNI ->> JNI: 循环结束
+        end
+    end
+    alt 非 skipCallbacks 且未 pending 且 hasPendingBatch 331
+        JNI ->> JNI: 343 置 mBatchedInputEventPending 为 true
+        JNI ->> IER: 349-351 回调 onBatchedInputEventPending
+        JNI ->> JNI: 353 回调抛异常时复位
+    end
+```
+**看图要点**：循环以 `WOULD_BLOCK` 收尾，`hasPendingBatch` 只发通知不直接给事件，等下一帧主动来收批。
 
 **自测问题**：
 - `hasPendingBatch()` 为真但 `consumeBatches=false` 时会怎样？（答：不返回事件，回调通知，等下一帧。）
@@ -105,6 +201,32 @@
 
 **边界**：JNI → Java 回调在 **App 主线程**；外部注入也是 post 到主线程 Handler，线程一致、时序不同。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant JNI as android_view_InputEventReceiver.cpp
+    participant IER as InputEventReceiver
+    participant VRI as ViewRootImpl
+    participant Handler as 主线程 Handler
+    participant Compat as mInputCompatProcessor
+    JNI ->> IER: 450-451 调 dispatchInputEvent seq 与 InputEvent
+    IER ->> IER: 266 mSeqMap.put 记录 event 序号与 seq 映射
+    IER ->> VRI: 267 回调 onInputEvent 9240
+    Note over VRI: 外部注入入口走另一条同名 dispatchInputEvent
+    VRI ->> VRI: 9502 dispatchInputEvent event 与 receiver
+    VRI ->> Handler: 9503-9507 包成 MSG_DISPATCH_INPUT_EVENT 异步消息
+    Handler ->> VRI: 5709-5715 handleMessage 调 enqueueInputEvent 8979
+    VRI ->> Compat: 9249 processInputEventForCompatibility
+    alt 返回 null
+        Compat -->> VRI: 9265 常规入队
+    else 返回空列表
+        VRI ->> IER: 9256 finishInputEvent handled 为 true
+    else 返回非空列表
+        Compat -->> VRI: 9259-9261 逐条按 FLAG_MODIFIED_FOR_COMPATIBILITY 入队
+    end
+```
+**看图要点**：两条同名 `dispatchInputEvent` 最终都汇入 `enqueueInputEvent`，区别是 native 回调带 `seq`、外部注入经异步 Handler。
+
 **自测问题**：
 - 哪条入口带 `seq`？（答：native 回调那条，行 265。）
 - 兼容层直接消费时回执什么？（答：`handled=true`，行 9256。）
@@ -130,6 +252,39 @@
 5. 行 9115-9121：`shouldSendToSynthesizer()` → `mSyntheticInputStage`；否则 `shouldSkipIme()` → `mFirstPostImeInputStage`，再否则 `mFirstInputStage`。行 9133 `stage.deliver(q)`，无 stage 则行 9135 直接回执。
 
 **边界**：纯 Java / **App 主线程**。队列不跨进程，也不跨线程。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant VRI as ViewRootImpl
+    participant Queue as mPendingInputEvent 单链表
+    participant Handler as 主线程 Handler
+    participant Stage as InputStage
+    VRI ->> Queue: 8979 enqueueInputEvent 构造 QueuedInputEvent
+    VRI ->> Queue: 9003-9013 尾插 mPendingInputEventTail 并计数加一
+    Note over VRI: 8998-9002 时间戳不可信 必须按到达顺序
+    alt processImmediately 为 true
+        VRI ->> VRI: 9042 当前回调里同步调 doProcessInputEvents
+    else processImmediately 为 false
+        VRI ->> VRI: 9045-9051 scheduleProcessInputEvents 发异步 MSG_PROCESS_INPUT_EVENTS
+        VRI ->> Handler: 异步消息避开同步屏障
+    end
+    VRI ->> VRI: 9056 while mPendingInputEventHead 非空
+    VRI ->> Queue: 9054 取头摘链 计数减一
+    VRI ->> VRI: 9084 deliverInputEvent q
+    alt shouldSendToSynthesizer 为真
+        VRI ->> Stage: 9115-9121 起点选 mSyntheticInputStage
+    else shouldSkipIme 为真
+        VRI ->> Stage: 起点选 mFirstPostImeInputStage
+    else 其它
+        VRI ->> Stage: 起点选 mFirstInputStage
+    end
+    VRI ->> Stage: 9133 stage.deliver q
+    opt 无可用 stage
+        VRI ->> VRI: 9135 直接 finishInputEvent
+    end
+```
+**看图要点**：队列按到达顺序尾插，`processImmediately` 分流同步排空与异步消息，stage 起点三选一后才 `deliver`。
 
 **自测问题**：
 - 一条事件入队后一定会在本次 `onInputEvent` 里处理完吗？（答：`processImmediately=true` 时是同步排空；外部注入走异步。）
@@ -157,6 +312,42 @@
 
 **边界**：Java / App 主线程；跨进程边界在 Stage 2 已经结束，这里全是进程内调用。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant VRI as ViewRootImpl
+    participant Stage as InputStage
+    participant PostIme as ViewPostImeInputStage
+    participant Decor as DecorView
+    participant Callback as Window.Callback
+    participant View as View 树
+    VRI ->> Stage: 9133 stage.deliver q
+    Stage ->> Stage: onProcess 结果由 apply 6001 分派
+    alt 结果为 forward
+        Stage ->> Stage: 5995 forward 调 onDeliverToNext 6026
+        Stage ->> Stage: 6029-6030 mNext.deliver q
+    else 链已到末端
+        Stage ->> VRI: 6032 finishInputEvent q
+    end
+    Note over Stage: 1394-1404 链按 Synthetic 到 ViewPostIme 到 NativePostIme 到 EarlyPostIme 到 Ime 到 ViewPreIme 到 NativePreIme 倒序拼好
+    Stage ->> PostIme: 6509 ViewPostImeInputStage 的 onProcess 6514
+    alt 按键事件
+        PostIme ->> Decor: 6656 processKeyEvent 调 mView.dispatchKeyEvent
+    else 指针事件
+        PostIme ->> Decor: 6740 processPointerEvent 调 mView.dispatchPointerEvent
+    end
+    Decor ->> Decor: 402 dispatchKeyEvent 判断 cb 非空且 mFeatureId 小于 0
+    alt 主窗口
+        Decor ->> Callback: 402 cb.dispatchKeyEvent 优先给 Activity
+    else 非主窗口
+        Decor ->> View: 402 super.dispatchKeyEvent
+    end
+    Decor ->> Decor: 457 dispatchTouchEvent 优先 cb 否则 super 460
+    View -->> Decor: 返回 handled
+    Decor -->> VRI: 9144 handled 写入 FLAG_FINISHED_HANDLED
+```
+**看图要点**：每个 stage 把结果 `apply` 成 `forward` 或 `finish`，链末端 `ViewPostImeInputStage` 才把事件交给 `DecorView` 与 View 树。
+
 **自测问题**：
 - 事件在 `InputStage` 链中被某个 stage 消费后还会继续往后传吗？（答：不会，`finish(q)` 终止链。）
 - Dialog 的 `dispatchTouchEvent` 会优先给 Activity 吗？（答：不会，`mFeatureId >= 0` 时走 `super`。）
@@ -183,6 +374,40 @@
 5. 行 9217 是 `if (mInputEventReceiver != null)` 条件判断，行 9218 才是 `consumeBatchedInputEvents(frameTimeNanos)`；行 9222 随后 `doProcessInputEvents()`。`ConsumeBatchedInputRunnable.run`（行 9357）用 `getFrameTimeNanos()`（行 9359），本帧消费到 batch 就再 post 一帧（行 9364），避免饿死。
 
 **边界**：回执从 Java 主线程进入 JNI，再写 socket；消费端仍在同一主线程，只是延后到 `CALLBACK_INPUT`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant VRI as ViewRootImpl
+    participant IER as InputEventReceiver
+    participant JNI as android_view_InputEventReceiver.cpp
+    participant Native as NativeInputEventReceiver
+    participant Consumer as InputConsumer
+    participant Choreo as Choreographer
+    VRI ->> IER: 9142 finishInputEvent q
+    IER ->> IER: 209 mSeqMap.indexOfKey 取 seq 并在 214 删除
+    IER ->> JNI: 215 nativeFinishInputEvent mReceiverPtr seq handled
+    JNI ->> Native: 533 与 157 NativeInputEventReceiver.finishInputEvent
+    Native ->> Native: 166 把 Finish 塞进 mOutboundQueue 再 processOutboundEvents 215
+    alt socket 可写
+        Native ->> Consumer: 222 mInputConsumer.sendFinishedSignal
+    else WOULD_BLOCK
+        Native ->> Native: 236-242 保留队首 设置 INPUT 与 OUTPUT 事件等待可写
+    else DEAD_OBJECT
+        Native ->> Native: 放弃该 Finish
+    end
+    IER ->> IER: 218 recycleIfNeededAfterDispatch
+    JNI ->> IER: 349-351 回调 onBatchedInputEventPending 到 9281
+    VRI ->> Choreo: 9191 postCallback CALLBACK_INPUT
+    Choreo ->> VRI: 9357 ConsumeBatchedInputRunnable.run 取 getFrameTimeNanos 9359
+    VRI ->> VRI: 9217 判断 mInputEventReceiver 非空
+    VRI ->> JNI: 9218 consumeBatchedInputEvents frameTimeNanos
+    VRI ->> VRI: 9222 doProcessInputEvents
+    opt 本帧消费到 batch
+        VRI ->> Choreo: 9364 再 post 一帧避免饿死
+    end
+```
+**看图要点**：回执经出站队列写 socket，`WOULD_BLOCK` 改监听可写重试；批消费靠 Choreographer 的 `CALLBACK_INPUT` 驱动，9217 是判断、9218 才是调用。
 
 **自测问题**：
 - 不调用 `finishInputEvent` 会怎样？（答：dispatcher 认为上一条未完成，新事件进不来，最终超时 ANR——`InputEventReceiver.java` 行 124-129 注释。）

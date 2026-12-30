@@ -29,6 +29,42 @@
 | 事件账本 | `.../dispatcher/InputState.cpp` | 31 / 45 / 95 / 272 |
 | 写入端 | `frameworks/base/services/core/java/com/android/server/wm/InputMonitor.java` | 319 / 324 / 358 / 644-651 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant IMON as InputMonitor
+    participant SF as SurfaceFlinger
+    participant DISP as InputDispatcher
+    participant FR as FocusResolver
+    participant EV as 事件源 reader 下游
+    participant TS as TouchState
+    participant INS as InputState
+    IMON->>SF: setInputWindowInfoIfNeeded 写事务 applyChangesToSurface 行 650
+    SF->>DISP: onWindowInfosChanged 行 6364
+    DISP->>DISP: setInputWindowsLocked 行 6382
+    DISP->>DISP: updateWindowHandlesForDisplayLocked 替换 Z 序 行 4763
+    DISP->>FR: setInputWindows 焦点复核 行 4773
+    DISP->>DISP: 焦点变更副作用 行 4775
+    EV->>DISP: 事件进入 dispatchMotionLocked 行 1680
+    alt source 属于 POINTER
+        DISP->>DISP: findTouchedWindowTargetsLocked 行 2036
+        DISP->>TS: 拷贝 tempTouchState 推演 行 2057-2059
+        TS-->>DISP: 返回命中窗口
+    else 非 POINTER 按键
+        DISP->>DISP: findFocusedWindowTargetsLocked 行 1915
+        DISP->>FR: getFocusedWindowToken 行 41
+        FR-->>DISP: 返回 token 并反查 handle 行 4605-4608
+    end
+    DISP->>DISP: dispatchEventLocked 准备发布
+    alt 焦点离开旧窗口
+        DISP->>INS: trackKey 行 45 与 trackMotion 行 95 记账
+        DISP->>INS: synthesizeCancelationEvents 行 272
+        INS-->>DISP: 返回 CANCEL 事件
+        DISP->>DISP: CANCEL_NON_POINTER_EVENTS 行 6284-6286
+    end
+```
+**看图要点**：窗口信息由 `InputMonitor` 写 Surface 事务经 SurfaceFlinger 到达 dispatcher 并刷新 Z 序与焦点；按键焦点由 `FocusResolver` 按 token 裁决，触摸焦点由 `TouchState` 按坐标命中；焦点变化时 `InputState` 账本合成 CANCEL。
+
 ---
 
 ## Stage 1：先看分叉——同一颗事件为什么走两条路
@@ -48,6 +84,26 @@
 4. 由 `dispatchOnceInnerLocked` 调用（行 908 是 Motion 分支的调用点），此时已持 `mLock`；所以下面所有 `*Locked` 方法都不必自己加锁。
 
 **边界**：本 Stage 全在 **C++ / dispatcher 线程**（`InputDispatcher` 的 native 线程，`start()` 里创建）。从这里往下没有 Java。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    DISP->>DISP: dispatchOnceInnerLocked 调用 dispatchMotionLocked 行 908
+    DISP->>DISP: dispatchMotionLocked 行 1680
+    DISP->>DISP: isFromSource 判定 AINPUT_SOURCE_CLASS_POINTER 行 1698
+    alt POINTER 鼠标 触摸 手写笔
+        DISP->>DISP: findTouchedWindowTargetsLocked 行 1707-1709
+    else 非 POINTER 按键 轨迹球
+        DISP->>DISP: findFocusedWindowTargetsLocked 行 1710-1713
+        DISP->>DISP: getFocusedWindowHandleLocked 只查 token 行 1921
+    end
+    alt injectionResult 为 PENDING
+        DISP-->>DISP: return false 保留 mPendingEvent 行 1715-1716
+    end
+    Note over DISP: 全程持 mLock 在 dispatcher 线程 无 Java
+```
+**看图要点**：分叉判据是 `source` 不是事件 `type`——POINTER 类走触摸命中测试，按键与轨迹球只查 token 焦点；`PENDING` 返回 false 让 `mPendingEvent` 留到下一轮。
 
 **自测问题**：
 - 触摸笔的悬停（HOVER）走哪条路？（答：POINTER，走 `findTouchedWindowTargetsLocked`。）
@@ -76,6 +132,30 @@
 
 **边界**：Java 段在 system_server（`InputMonitor` 跑在 WMS 的动画 Handler 上）；跨进程靠 **SurfaceFlinger 事务**，不是 Binder 直调；进 native 后仍在 **dispatcher 线程**（监听器回调线程）里取 `mLock`。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant IMON as InputMonitor
+    participant SC as SurfaceControl 事务
+    participant SF as SurfaceFlinger
+    participant DISP as InputDispatcher
+    participant FR as FocusResolver
+    IMON->>IMON: setInputWindowInfoIfNeeded 行 644-651
+    alt isChanged 为真
+        IMON->>SC: applyChangesToSurface 行 650
+    end
+    Note over IMON,SF: WMS 从不直接调 native 跨进程靠事务
+    SC->>SF: 提交窗口 input 属性
+    SF->>DISP: DispatcherWindowListener onWindowInfosChanged 行 6364
+    DISP->>DISP: 按 displayId 分组 行 6382
+    DISP->>DISP: setInputWindowsLocked 行 4714
+    DISP->>DISP: updateWindowHandlesForDisplayLocked 替换 Z 序 行 4763
+    DISP->>FR: setInputWindows 焦点复核 行 4773
+    DISP->>DISP: mLooper wake 行 6386
+    Note over DISP: 旧入口 setInputWindows 行 4694 只剩测试 汇合点 4714
+```
+**看图要点**：生产路径是 `InputMonitor` 写 Surface 事务 → SurfaceFlinger 汇总 → `onWindowInfosChanged` 6364 → `setInputWindowsLocked` 4714；旧入口 4694 只剩测试，最终都汇合到 4714 之后并 wake 唤醒 dispatcher。
+
 **自测问题**：
 - 如果只改 `touchableRegion` 不改 Z 序，会触发焦点复核吗？（答：会，`setInputWindowsLocked` 每次都调 `mFocusResolver.setInputWindows`，行 4773。）
 - 行 4694 的函数为什么还留着？（答：测试与兼容入口；生产已改走 WindowInfosListener。）
@@ -101,6 +181,26 @@
 5. 行 183 改 `mFocusedWindowTokenByDisplay`，返回 `FocusChanges{oldFocus,newFocus,displayId,reason}`（行 175-189）。
 
 **边界**：纯 **C++ / dispatcher 线程**。`InputDispatcher::getFocusedWindowHandleLocked`（4605-4608）只是「token → handle」的一次反查，不做任何裁决。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant FR as FocusResolver
+    DISP->>FR: setInputWindows 触发焦点复核 行 57-90
+    FR->>FR: getFocusedWindowToken 行 41 返回 sp IBinder
+    FR->>FR: isTokenFocusable 检查该 token 的 handle 行 141-173
+    Note over FR: 全部 handle 可聚焦 且至少一个不带 NOT_VISIBLE 行 151-159
+    alt 普通焦点请求
+        FR->>FR: 写入 mFocusRequestByDisplay 持久化 行 106
+    else 条件焦点请求 focusedToken 非空
+        FR->>FR: 仅 currentFocus 相等时继续 且不持久化 行 106-120
+    end
+    FR->>FR: updateFocusedWindow 改 mFocusedWindowTokenByDisplay 行 183
+    FR-->>DISP: 返回 FocusChanges oldFocus newFocus displayId reason 行 175-189
+    Note over DISP: getFocusedWindowHandleLocked 只做 token 反查 行 4605-4608
+```
+**看图要点**：`FocusResolver` 只认 token——容器记在 `mFocusedWindowTokenByDisplay`，`isTokenFocusable` 要求同 token 的 handle 全部可聚焦且至少一个可见，条件请求不持久化，普通请求写入 `mFocusRequestByDisplay`。
 
 **自测问题**：
 - 窗口全部不可见时 `Focusability` 返回什么？（答：`NOT_VISIBLE`，行 168。）
@@ -130,6 +230,30 @@
 
 **演算示例**：Z 序表 `[Dialog(100,100-300,300), Activity(0,0-1080,2400), SpyOverlay]`，触点 `(200,200)` → Dialog 命中返回；触点 `(500,500)` → Dialog 不命中且未标 outside → Activity 命中；若 Dialog 标了 `WATCH_OUTSIDE_TOUCH`，`(500,500)` 会先把 Dialog 记为 outside，再让 Activity 当主目标。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    DISP->>DISP: findTouchedWindowTargetsLocked 行 2036
+    loop 按 Z 序从前往后
+        DISP->>DISP: getWindowHandlesLocked 前端在头部 行 369
+        DISP->>DISP: windowAcceptsTouchAt 行 475
+        alt displayId 不符或 NOT_VISIBLE
+            DISP->>DISP: 跳过 行 478-481
+        else NOT_TOUCHABLE 且非手写笔拦截
+            DISP->>DISP: 跳过 行 482-485
+        else touchableRegionContainsPoint 命中
+            DISP-->>DISP: 返回该窗口 行 486-488
+        end
+    end
+    Note over DISP: region 由 WMS 填进 InputWindowInfo native 只做包含判断
+    Note over DISP: spy 窗口被显式排除 行 1123
+    opt WATCH_OUTSIDE_TOUCH
+        DISP->>DISP: 登记 FLAG_DISPATCH_AS_OUTSIDE 进 TouchState 行 1127-1131
+    end
+```
+**看图要点**：命中从 Z 序前端开始，依次过滤 displayId/`NOT_VISIBLE`、`NOT_TOUCHABLE`（手写笔拦截例外）、region 包含；spy 窗口跳过，未命中但标 `WATCH_OUTSIDE_TOUCH` 的窗口仍会被记录为 outside。
+
 **自测问题**：
 - `NOT_VISIBLE` 与 `NOT_TOUCHABLE` 哪个先判？为什么？（答：先 `NOT_VISIBLE`，行 478，不可见窗口连 region 都不该看。）
 - 倒序遍历 Z 序表会怎样？（答：下层全屏 Activity 抢走 Dialog 的触摸。）
@@ -156,6 +280,31 @@
 
 **边界**：C++ / dispatcher 线程。`TouchedWindow` 三个字段（`TouchedWindow.h` 行 30-32）就是「窗口 + 标志 + 指针集合」。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant TS as TouchState
+    DISP->>TS: 拷贝 mTouchStatesByDisplay 到 tempTouchState 行 2057-2059
+    alt newGesture DOWN SCROLL HOVER 行 2070-2071
+        DISP->>TS: tempTouchState reset 并填 down deviceId source displayId 行 2086
+        DISP->>DISP: findTouchedWindowAtLocked 重新命中
+    else MOVE 或 UP
+        Note over TS: 沿用 windows 中已有 TouchedWindow 行 43 不重新命中
+    end
+    alt 鼠标事件
+        DISP->>DISP: 用 xCursorPosition yCursorPosition 行 2109-2113
+    else 触摸事件
+        DISP->>DISP: 用 pointerCoords 的 AXIS_X 与 AXIS_Y 行 2114-2115
+    end
+    alt 未命中任何窗口
+        DISP->>TS: getFirstForegroundWindowHandle 兜底 行 2127
+    end
+    DISP->>TS: 校验通过后覆盖真实 mTouchStatesByDisplay
+    Note over DISP,TS: 校验失败则丢弃副本 真状态不受污染 行 2057-2059
+```
+**看图要点**：触摸焦点是 `TouchState`——先拷副本推演，只有 `newGesture` 才 reset 并重新命中，MOVE/UP 沿用已有 `TouchedWindow`；鼠标用光标坐标、触摸用 pointerCoords，未命中走已有前台窗口兜底。
+
 **自测问题**：
 - `TouchState.deviceId` 与 `displayId` 的作用？（答：拒绝其它设备、其它屏的并发手势，行 36-41。）
 - `FLAG_SPLIT` 时 `pointerIds` 有意义吗？（答：有，`TouchedWindow.h` 行 32 注释，多指可分给不同窗口。）
@@ -181,6 +330,34 @@
 5. 记录「已 publish」的 key/motion（`trackKey` 行 45、`trackMotion` 行 95）；`isNeutral`（行 31）判断账本是否为空；`synthesizeCancelationEvents`（行 272）按账本补 CANCEL。
 
 **边界**：C++ / dispatcher 线程；CANCEL 也是普通事件，最终仍经 `InputPublisher` 写 socket（见 06）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant INSS as InputState
+    participant APP as 旧焦点窗口
+    DISP->>DISP: findFocusedWindowTargetsLocked 行 1915
+    alt 有聚焦 App 无聚焦窗口
+        DISP->>DISP: 设 mNoFocusedWindowTimeoutTime 返回 PENDING 行 1944-1956
+        alt 超时
+            DISP-->>DISP: 返回 FAILED 丢弃 行 1957-1961
+        end
+    else 窗口 PAUSE_DISPATCHING
+        DISP-->>DISP: 返回 PENDING 不算 ANR 行 1977-1981
+    else 无聚焦 App 且无窗口
+        DISP-->>DISP: 返回 FAILED 行 1927-1932
+    else 正常有焦点窗口
+        DISP->>DISP: 等所有前序事件完成 行 1983-1999
+        DISP->>INSS: trackKey 行 45 与 trackMotion 行 95 记录已发布
+    end
+    DISP->>DISP: onFocusChangedLocked 处理焦点变更 行 6280-6293
+    DISP->>INSS: synthesizeCancelationEvents 行 272
+    INSS-->>DISP: 返回合成 CANCEL 事件
+    DISP->>DISP: CANCEL_NON_POINTER_EVENTS 原因 focus left window 行 6284-6286
+    DISP->>APP: 经 InputPublisher 写 socket 发送 CANCEL
+```
+**看图要点**：按键目标有焦点 App 无焦点窗口时先等并设超时，`PAUSE_DISPATCHING` 返回 PENDING 不算 ANR；焦点离开旧窗口由 `onFocusChangedLocked` 触发 `InputState` 按已发布账本合成 `CANCEL_NON_POINTER_EVENTS`。
 
 **自测问题**：
 - 没有焦点应用也没有焦点窗口时？（答：行 1927-1932 直接 `FAILED`，日志说明 drop。）

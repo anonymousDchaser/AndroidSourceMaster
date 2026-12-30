@@ -513,6 +513,101 @@ adb logcat -s ActivityManager | grep -iE "Service|ANR in"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Service 是没有界面的后台组件；会用 `startService`/`bindService`；知道 `onCreate`/`onStartCommand`/`onBind`/`onDestroy` 与 `START_STICKY` 等返回值 | 不看本文能说出「start 是启动请求、bind 是拿 Binder 连接」 | 答不出先补 1.1 与 1.2 |
+| 最近发展区（借力可学会） | `ActiveServices` 才是业务 owner、`ServiceRecord` 实体、start/bind 双引用与销毁充要条件、`onCreate` 与 `onStartCommand` 两次跨进程、三件套与 `onBind` 去重、`serviceDoneExecuting`/`publishService` 回传、20s/200s/30s 三档超时、重启队列与 `stopIfKilled` | 借助 2.1-2.12 的代码锚点与 3.1 时序图，能复述一次 start 冷启动与一次 bind 的完整往返 | 先看 1.5 阅读路线图与 2.0 的图 → 合上文档口述主链 → 只卡壳处回看对应小节与行号 |
+| 超出当前区（暂不要求） | Zygote fork 细节、`OomAdjuster` 的 adj 具体算式、Android 12+ 前台服务类型权限清单、厂商 `mAmsExt` 后台限制定制 | 知道它们属于进程启动/OOM/权限声明/厂商定制边界即可，不要求能改 | 读第 6 章边界说明；后续看 `ams/06_process`、`ams/07_memory_oom`、`ams/10_fgs_bgstart` |
+
+**先行组织者（读前 30 秒）**：把 Service 想成一辆「共享单车」：`startService` 是办「长期包车」（`startRequested`），`bindService` 是「临时借用」（`connections`）；车只有在「没人包车且没人在骑」时才会被收车入库（`bringDownServiceLocked`）。车辆台账记在调度单 `ServiceRecord` 上，调度台是 `ActiveServices`，AMS 只是总机前台（转发壳）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `ActiveServices.java:4153` 的 `bringUpServiceLocked`（进程在否分流）与 `ActiveServices.java:4353` 的 `realStartServiceLocked`（`ActiveServices.java:4367` 起超时、`ActiveServices.java:4394` `scheduleCreateService`）。
+2. `ActivityThread.java:4551` 的 `service.onCreate()` 与 `ActivityThread.java:4720-4731` 的 `onStartCommand` + `serviceDoneExecuting`：两次独立跨进程往返。
+3. `ActiveServices.java:4590` 的 `bringDownServiceLocked`（双计数归零后的统一收尾）与 `ActiveServices.java:3061` 的 `IntentBindRecord.requested` 去重。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、`ServiceRecord`、`IApplicationThread` 这些词，把「一个没有界面的后台程序怎么被启动、绑定、最后收掉」讲明白。
+
+**我的 30 秒人话版**：
+> Service 是一个没有界面的后台工人。找它干活有两种方式：一是「包月」（`startService`），跟你说一声它就常驻干活；二是「借用」（`bindService`），不仅让它干活，还要拿到它的工具接口（Binder）。只要还有人包月，或者还有人借用，它就不会下班；两种人都不在了才真正收工（`onDestroy`）。调度台（`ActiveServices`）给每个工人记一本账（`ServiceRecord`）；让工人上工要打两次电话：第一次叫它到场（`onCreate`），第二次交代这次任务（`onStartCommand`）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 怎么判断该不该让工人下班 | 2.11：`bringDownServiceLocked`（`ActiveServices.java:4590`）仅在 `startRequested == false` 且 `connections` 为空时由 `bringDownIfNeededLocked` 调用（Q1） | 不是「有人调 stop 就下班」，而是 start 与 bind 两笔账同时归零 |
+| 为什么上工要打两次电话 | `scheduleCreateService`（`ActivityThread.java:1077`）走 `handleCreateService`（`ActivityThread.java:4513`）；`scheduleServiceArgs`（`ActivityThread.java:1110`）走 `handleServiceArgs`（`ActivityThread.java:4709`） | 「创建」与「交代任务」解耦，服务可能已在运行，参数只能事后补投（2.6 注释） |
+| 工人一直不回话怎么办 | `bumpServiceExecutingLocked` 发超时消息，`serviceDoneExecutingLocked`（`ActiveServices.java:5063`）`removeMessages` 取消；前台 20s / 后台 200s（`ActiveServices.java:209/212`） | 超时不是没人管：不回话即 ANR（`ActivityManagerService.java:1714`） |
+
+**本轮过关标准**：合上文档，能用「包月 + 借用 + 双账归零」讲清 `startService` → `onCreate` → `onStartCommand`、`bindService` → `onBind` → `onServiceConnected` 以及何时销毁，并说出「为什么只 stopService 服务还在」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`startService` 后又 `bindService`，再 `stopService`，服务会销毁吗？
+   - **答**：不会立即销毁。`stopServiceLocked`（`ActiveServices.java:1220`）只清除 start 标记（`startRequested` 与已投递的 `StartItem`）；`bringDownServiceLocked` 仅在「`startRequested == false` 且 `connections` 为空」时被 `bringDownIfNeededLocked` 调用。客户端全部 `unbindService`（`ActiveServices.java:3150`）之后才会走销毁。
+   - **源码证据**：2.11 节「销毁的充要条件」；Q1；`ActiveServices.java:4590`、`ActiveServices.java:3150`。
+2. **追问**：多次 bind 同一个 Service，`onBind` 会被调用几次？
+   - **答**：同一 `Intent.FilterComparison` 只调一次。`publishServiceLocked` 中由 `IntentBindRecord.requested` 去重（`ActiveServices.java:3061`）；不同 Intent 视为不同 `IntentBindRecord`，各自 `onBind` 一次；先 unbind 再 bind 且 `onUnbind` 返回 `true` 时走 `onRebind`（`ActiveServices.java:3020` `requestServiceBindingLocked(..., true)`）。注意多次 bind 必须对应相同次数 unbind，否则 `ConnectionRecord` 残留导致服务无法销毁（2.13）。
+   - **源码证据**：2.7-2.8 节、2.13 节、Q7。
+3. **追问**：Service 的 20 秒 / 200 秒 ANR 怎么来的？30 秒又是什么？
+   - **答**：20s/200s 是执行超时——`SERVICE_TIMEOUT = 20 * 1000 * HW_TIMEOUT_MULTIPLIER`（`ActiveServices.java:209`，前台）、`SERVICE_BACKGROUND_TIMEOUT = SERVICE_TIMEOUT * 10`（`ActiveServices.java:212`，后台）；`bumpServiceExecutingLocked` 时 `sendMessageDelayed(SERVICE_TIMEOUT_MSG, ...)`，`serviceDoneExecutingLocked`（`ActiveServices.java:5063`）`removeMessages` 取消，超时即 ANR（`ActivityManagerService.java:1714`）。30 秒是 `startForegroundService` 后必须调 `startForeground` 的时限：`DEFAULT_SERVICE_START_FOREGROUND_TIMEOUT_MS = 30 * 1000`（`ActivityManagerConstants.java:232`），由 `scheduleServiceForegroundTransitionTimeoutLocked`（`ActiveServices.java:5867`）发送，超时 ANR 并停止服务（`ActiveServices.java:5805`）。
+   - **源码证据**：2.10 超时表、Q2、Q6。
+4. **追问**：`onStartCommand` 的返回值怎么决定进程被杀后的行为？
+   - **答**：`serviceDoneExecutingLocked` 按返回值设置 `ServiceRecord.stopIfKilled`：`START_STICKY`（`ActiveServices.java:4959`）`stopIfKilled = false`，被杀后重建空 Service（Intent 为 null）；`START_NOT_STICKY`（`ActiveServices.java:4966`）无在途任务时 `stopIfKilled = true`，不重建；`START_REDELIVER_INTENT`（`ActiveServices.java:4976`）保留 `StartItem`，重建后重投最后一个 Intent。
+   - **源码证据**：2.9 节、Q3、Q8。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`startForegroundService` 后 5 秒内必须 `startForeground`」→ 本版本默认 **30 秒**（2.10 重要差异、8.1），且经 `mServiceStartForegroundTimeoutMs` 可配置。
+- **反例 2**：「`stopService` 就能销毁服务」→ 不成立，必须 `startRequested` 与 `connections` 同时归零才 `bringDownServiceLocked`（2.11、8.1）；先 start 再 bind 只调 stop，服务继续运行。
+- **反例 3**：「`START_STICKY` 重建后 `onStartCommand` 还能拿到原来的 Intent」→ 错。`STICKY` 重建拿到 `null`（除非 `onTaskRemoved`），`REDELIVER_INTENT` 才重投原 Intent（Q3、8.1）。
+- **反例 4**：「`AMS` 里能搜到 `startServiceLocked`」→ 本版本在 `ActiveServices.java:683`，AMS 只剩转发壳（`ActivityManagerService.java:12729`）（1.4、Q9）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 AMS 与 `ActiveServices` 的分工边界，或还在 AMS 里找 `startServiceLocked` → 回看 1.4、2.2、Q9。
+2. 把销毁条件说成「只看 start 或只看 bind」→ 回看 2.11、Q1、8.1。
+3. 把 20s / 200s 与 30s 三档超时混为一谈 → 回看 2.10、Q2、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「双引用模型」迁移到下载服务、音乐播放服务等实际生命周期设计。
+
+**三句话压缩版**：
+1. **是什么**：Service 由 `ActiveServices` 以 `ServiceRecord` 托管，`startRequested` 与 `connections` 双引用并存，两个计数同时归零才销毁。
+2. **怎么走**：`ContextImpl.startService`（`ContextImpl.java:1862`）→ AMS 转发壳（`ActivityManagerService.java:12704/12729`）→ `startServiceLocked`（`ActiveServices.java:683`）→ `bringUpServiceLocked`（`ActiveServices.java:4153`）进程分流 → `realStartServiceLocked`（`ActiveServices.java:4353`）→ `scheduleCreateService` → `onCreate` → `serviceDoneExecuting` → `scheduleServiceArgs` → `onStartCommand`；bind 走 `bindServiceLocked`（`ActiveServices.java:2755`）→ `onBind` → `publishServiceLocked`（`ActiveServices.java:3064`）→ `onServiceConnected`。
+3. **为什么/边界**：`onCreate` 与 `onStartCommand` 是两次独立往返，因为「创建」与「参数补投」解耦；超时兜底为前台 20s / 后台 200s / 转前台 30s；崩溃进 `mRestartingServices`（`ActiveServices.java:269`）退避重试；OOM 提权与 Zygote fork 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 最左画 `AMS`（标「转发壳 + 权限校验」）→ 中间画 `ActiveServices`（标「业务 owner」）→ 中间方框 `ServiceRecord`（标「startRequested + connections + bindings」）→ 右边画 `ActivityThread`（标「客户端主线程」）→ 从中间到右边画两条箭头「scheduleCreateService（onCreate）」「scheduleServiceArgs（onStartCommand）」→ 画回传箭头「serviceDoneExecuting」与 bind 线的「publishService → onServiceConnected」→ 在 `ServiceRecord` 下方写「三件套：ConnectionRecord / AppBindRecord / IntentBindRecord（requested 去重）」→ 左下角写「销毁条件：双计数归零 → bringDownServiceLocked」→ 右下角写三档超时 20s / 200s / 30s 与重启队列 `mRestartingServices`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：做一个「下载服务」，进程被杀后希望自动续传，返回值、销毁条件和超时该怎么设计？
+- 参考思路：同——仍是 start/bind 双引用模型与 `ServiceRecord` 托管；不同——返回值选 `START_REDELIVER_INTENT`（`ActiveServices.java:4976` 保留 `StartItem`，重建后重投最后一个 Intent，第 5 步自测题）；若只想「活着」用 `START_STICKY` 则重建时 Intent 为 null，必须判空（8.1）；下载进度通常用 bind 暴露接口，记得成对 unbind，否则 `connections` 不为空服务永不销毁（2.13）。
+- **参考思路的正确性提示**：Android 12+ 前台服务还需 `foregroundServiceType` 与对应权限（第 6 章第 5 条、8.3），否则 `setForeground` 会被拒；这部分不在本文主链行号内，答题时按原文措辞说明即可。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 `ServiceRecord` 与三件套，标出 `ActiveServices.java:4153` / `4353` / `4590` 与 `ActiveServices.java:3061` 的 `IntentBindRecord.requested`。
+2. 解释「先 start 再 bind，只调 `stopService` 为什么不销毁」，并说出 `bringDownServiceLocked` 在什么条件下被谁调用。
+3. 给定「启动前台服务后 30 秒内 ANR 且服务被停止」，按 `ActivityManagerConstants.java:232` → `ActiveServices.java:5867` → `ActiveServices.java:5805` 的顺序说明，并指出 `r.fgRequired = false` 发生在 `ActiveServices.java:1857`。
+
+**回到原文补课路径**：
+- 主链（start）与他人对照：回看 1.5 阅读路线图、2.1-2.6。
+- bind 与三件套：回看 2.7-2.8、2.13、Q7。
+- 超时与重启：回看 2.10、2.12、Q2、Q6、Q8。
+- 返回值与销毁：回看 2.9、2.11、Q1、Q3、第 6 章 6.1 对照表。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
 
 ---

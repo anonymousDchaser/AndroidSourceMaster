@@ -29,6 +29,44 @@
 | 输入 ATRACE | 同上 | 1682 / 3262-3265 |
 | 帧时间线 | `.../surfaceflinger/FrameTimeline/FrameTimeline.cpp` | 19 / 661 / 665 / 684 / 748 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant Dispatcher as InputDispatcher
+    participant Tracker as LatencyTracker
+    participant Timeline as InputEventTimeline
+    participant Aggregator as LatencyAggregator
+    participant Sketch as KLL 草图
+    participant Statsd as statsd
+    participant Frame as FrameTimeline
+    participant Obs as Perfetto 与 dump 出口
+    Dispatcher ->> Tracker: 4112 trackListener 用最新 eventTime 近似 now
+    Tracker ->> Timeline: 按 inputEventId 建或取 InputEventTimeline
+    Dispatcher ->> Tracker: 5776 trackFinishedEvent 写 delivery consume finish
+    Dispatcher ->> Tracker: 3590 trackGraphicsLatency 写 graphics 时间线
+    Timeline -->> Tracker: cpp 31-32 isComplete 要求两组时间线都到齐
+    Tracker ->> Tracker: 148 reportAndPruneMatureRecords 取 mEventTimes 最老事件
+    alt 最老事件年龄超过 5000ms 乘倍率
+        Tracker ->> Aggregator: 上报成熟事件并删除记录
+    else 最老不成熟
+        Tracker ->> Tracker: 163 直接 return 后面的更不成熟
+    end
+    Aggregator ->> Aggregator: 139-158 算七段 排除重叠的 consumeToFinish
+    Aggregator ->> Sketch: 每个槽位写入 KLL 草图 单位 ns2hus 百微秒 102 inv_eps 100
+    alt 达到 20000 样本上限
+        Aggregator ->> Aggregator: 130-132 return 不再采样
+    end
+    Aggregator ->> Statsd: 169 pullData 序列化 14 个草图并 Reset
+    alt endToEnd 超过 200ms 且距上次上报满 60s
+        Aggregator ->> Statsd: 243-252 上报 SLOW_INPUT_EVENT_REPORTED
+    end
+    Dispatcher ->> Obs: 5478-5479 拼入 tracker 与 aggregator 的 dump 输出
+    Frame ->> Obs: 665 FrameTimelineDataSource 写 Perfetto 的 frame_timeline_event 684
+    Dispatcher ->> Obs: 1682 与 3262-3265 ATRACE 输出输入 slice
+    Frame ->> Obs: 625 tracePredictions 661 traceActuals 748 Token 预测处 ATRACE_CALL
+```
+**看图要点**：采集三个入口把时间线写入 `InputEventTimeline`，事件成熟后由 `LatencyAggregator` 算七段并写入 KLL 草图；慢事件与草图分别经 statsd 上报，`dumpsys input` 只给计数。
+
 ---
 
 ## Stage 1：两级时间线——一个事件可以有多条连接时间线
@@ -48,6 +86,30 @@
 2. dispatch 时间线 = `deliveryTime` / `consumeTime` / `finishTime`；graphics 时间线 = `GPU_COMPLETED_TIME` / `PRESENT_TIME`。dispatch 由 `trackFinishedEvent` 写，graphics 由 `trackGraphicsLatency` 写。
 3. `.cpp` 行 31-32 `return mHasDispatchTimeline && mHasGraphicsTimeline`，两组都到齐才完整。`.cpp` 行 37 / 48：重复设置返回 false，调用方会删掉整条连接时间线（判为应用数据不可靠）。
 4. `.h` 行 76-80：`isDown`（是否 ACTION_DOWN）、`eventTime`、`readTime`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Timeline as InputEventTimeline
+    participant Map as connectionTimelines
+    participant Conn as ConnectionTimeline
+    participant Disp as trackFinishedEvent
+    participant Gfx as trackGraphicsLatency
+    Timeline ->> Map: 88 按 IBinder 为 key 的 unordered_map 保存多条连接时间线
+    Note over Map: 一个事件发给多个窗口 每个接收方一条 ConnectionTimeline
+    Map ->> Conn: 按 token 建 ConnectionTimeline
+    Disp ->> Conn: 写 dispatch 时间线 deliveryTime consumeTime finishTime
+    Gfx ->> Conn: 写 graphics 时间线 GPU_COMPLETED_TIME 与 PRESENT_TIME
+    Conn ->> Conn: cpp 31-32 isComplete 要求两组时间线都到齐
+    alt 重复设置同一组时间线
+        Conn -->> Conn: cpp 37 与 48 返回 false 调用方删掉整条连接
+    else 数据正常
+        Conn -->> Timeline: mHasDispatchTimeline 与 mHasGraphicsTimeline 均为真
+    end
+    Timeline ->> Timeline: 76-80 事件级字段 isDown eventTime readTime
+    Note over Timeline: 只回 finish 没回图形时间线则 isComplete 为 false 统计时跳过
+```
+**看图要点**：一个事件按连接拆成多条 `ConnectionTimeline`，dispatch 与 graphics 两组都到齐才算完整，重复写入判为不可靠并删整条。
 
 **自测问题**：
 - 一个事件发给两个窗口，会产生几条 `ConnectionTimeline`？（答：两条，按 token 区分。）
@@ -75,6 +137,37 @@
 3. `trackFinishedEvent`（行 85）写 delivery/consume/finish；`trackGraphicsLatency`（行 116）写 graphics 数组。重复设置分别由行 107 / 134 的 `set*` 返回 false，随后删除整条连接。
 4. `mEventTimes` 是按 eventTime 排序的 `multimap`，行 150 取 `begin()` 就是最老事件；最老的不成熟（行 151 为 false）就说明后面的更不成熟，直接 return（行 163）。
 5. 注释（行 143-147）坦白这是效率近似：`trackListener` 紧跟事件发生，用新事件的 eventTime 代替 `now()` 可省一次系统调用。它是近似值，不是精确的当前时刻。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Disp as InputDispatcher
+    participant Tracker as LatencyTracker
+    participant Map as mEventTimes
+    participant Timeline as InputEventTimeline
+    participant Agg as LatencyAggregator
+    Disp ->> Tracker: 4112 trackListener 传入新事件 eventTime
+    alt inputEventId 已存在
+        Tracker ->> Map: 73-79 erase 旧记录并 eraseByValue 两条都丢
+        Tracker -->> Disp: return
+    else 新 id
+        Tracker ->> Map: 记录 eventTime 到按 eventTime 排序的 multimap
+    end
+    Disp ->> Tracker: 5776 trackFinishedEvent 或 3590 trackGraphicsLatency
+    Tracker ->> Timeline: 85 写 dispatch 时间线 116 写 graphics 时间线
+    alt 重复设置返回 false 107 或 134
+        Tracker ->> Timeline: 删除整条连接时间线
+    end
+    Tracker ->> Tracker: 148 reportAndPruneMatureRecords
+    Tracker ->> Map: 150 取 begin 最老事件
+    alt 最老事件 age 超过 ANR_TIMEOUT 39-41
+        Tracker ->> Agg: 上报并删除该事件 151 与 158
+    else 最老事件未成熟
+        Tracker ->> Tracker: 151 为 false 直接 return 163
+    end
+    Note over Tracker: 143-147 用新事件 eventTime 当 now 只是效率近似
+```
+**看图要点**：三个采集入口分别写 dispatch 与 graphics 时间线；重复 id 宁丢两条；裁剪只看 `mEventTimes.begin` 的最老事件，最老不成熟就整体返回。
 
 **自测问题**：
 - 成熟阈值是否乘倍率？（答：是，`5000 × HwTimeoutMultiplier()`。）
@@ -114,6 +207,29 @@
 | `CONSUME_TO_GPU_COMPLETE` | 应用读取 → GPU 完成 | ✓ |
 | `GPU_COMPLETE_TO_PRESENT` | GPU 完成 → 呈现 | ✓ |
 | `END_TO_END` | 事件发生 → 呈现 | 等于前五段之和 |
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Agg as LatencyAggregator.cpp
+    participant Formula as 七段公式
+    participant Add as 加性链
+    participant Side as 旁支 consumeToFinish
+    Agg ->> Formula: 139 eventToRead 等于 readTime 减 eventTime
+    Agg ->> Formula: 147 readToDeliver 等于 deliveryTime 减 readTime
+    Agg ->> Formula: 148-149 deliverToConsume 等于 consumeTime 减 deliveryTime
+    Agg ->> Formula: 150-151 consumeToFinish 等于 finishTime 减 consumeTime
+    Agg ->> Formula: 152-156 consumeToGpuComplete 等于 gpuCompletedTime 减 consumeTime
+    Agg ->> Formula: 157 gpuCompleteToPresent 等于 presentTime 减 gpuCompletedTime
+    Agg ->> Formula: 158 endToEnd 等于 presentTime 减 eventTime
+    Note over Formula: consumeToFinish 与 consumeToGpuComplete 同从 consumeTime 起算 重叠不可相加
+    Formula ->> Add: eventToRead 加 readToDeliver 加 deliverToConsume 加 consumeToGpuComplete 加 gpuCompleteToPresent 等于 endToEnd
+    Formula ->> Side: consumeToFinish 不进加性链 只是旁支
+    Agg ->> Agg: 144-146 先查 isComplete 不完整则跳过
+    Note over Agg: Input.h 303-311 GraphicsTimeline 只有 GPU_COMPLETED_TIME 0 与 PRESENT_TIME 1 两项
+    Formula ->> Formula: 七段全加会多算 consumeToFinish 比 endToEnd 大
+```
+**看图要点**：七段都从相邻时间点相减，`consumeToFinish` 与 `consumeToGpuComplete` 起点相同、重叠，加性链只含五段。
 
 **自测问题**：
 - 把七段全加起来会得到什么？（答：比 `endToEnd` 多算了 `consumeToFinish`，不是真实端到端。）
@@ -167,6 +283,31 @@ presentTime      = 1016.0
 
 **第六步：对齐 trace**：在 Perfetto 里把输入 slice（`dispatchMotionLocked`，`InputDispatcher.cpp` 行 1682；`startDispatchCycleLocked`，行 3262-3265）与帧 slice（`FrameTimeline`，`FrameTimeline.cpp` 行 661/665）放在同一时间轴，逐段量差值，就能验证上面的手算。真实 trace 里如果 `consumeToGpuComplete` 特别大，问题在应用渲染；如果 `gpuCompleteToPresent` 大，问题在合成/上屏（详见 `sf/06_performance`）。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Trace as Perfetto trace
+    participant Points as 7 个时间点
+    participant Calc as 七段计算
+    participant Sketch as ns2hus 换算
+    participant Align as 帧时间线对齐
+    Trace ->> Points: 取 eventTime 1000.0 readTime 1002.0 deliveryTime 1003.0
+    Trace ->> Points: 取 consumeTime 1004.0 finishTime 1006.0 gpuCompletedTime 1010.0 presentTime 1016.0
+    Points ->> Calc: 按 InputDispatcher.cpp 4112 与 3273 与 5776 核对采集点
+    Calc ->> Calc: eventToRead 1002 减 1000 得 2.0ms
+    Calc ->> Calc: readToDeliver 1003 减 1002 得 1.0ms
+    Calc ->> Calc: deliverToConsume 1004 减 1003 得 1.0ms
+    Calc ->> Calc: consumeToFinish 1006 减 1004 得 2.0ms 旁支
+    Calc ->> Calc: consumeToGpuComplete 1010 减 1004 得 6.0ms
+    Calc ->> Calc: gpuCompleteToPresent 1016 减 1010 得 6.0ms
+    Calc ->> Calc: endToEnd 1016 减 1000 得 16.0ms
+    Calc ->> Calc: 校验 2 加 1 加 1 加 6 加 6 等于 16 加旁支得 18 说明加错
+    Calc ->> Sketch: 2ms 转 2000000ns 再转 20 hus 行 33-35
+    Calc ->> Align: 用 dispatchMotionLocked 1682 与 startDispatchCycleLocked 3262-3265 对齐帧时间线 661
+    Align -->> Trace: 逐段量差值验证手算 consumeToGpuComplete 大看应用渲染 gpuCompleteToPresent 大看合成上屏
+```
+**看图要点**：先从 trace 取 7 个时间点，再按公式逐段相减并用五段加性链校验，最后换算成 hus 并与输入 slice、帧时间线时间轴对照。
+
 **自测问题**：
 - 示例里哪一段最大？它对应哪个环节？（答：`consumeToGpuComplete` 与 `gpuCompleteToPresent` 各 6ms，前者应用渲染、后者合成呈现。）
 - 如果 trace 里只有 `deliveryTime` 和 `presentTime`，能算出完整的七段吗？（答：不能，至少缺 read/consume/finish，无法拆分。）
@@ -192,6 +333,35 @@ presentTime      = 1016.0
 5. `pullData`（行 169）序列化后对每个草图 `Reset()`（约行 199-202），并把 `mNumSketchEventsProcessed` 清零（行 204），即「拉取即清空」。
 
 > **限频演算**：三个慢事件 endToEnd 分别 250/300/210ms，间隔 10s、5s。第一个上报并把 `mLastSlowEventTime=readTime`；第二个、第三个都因间隔 <60s 被跳过，只累加 `mNumSkippedSlowEvents`。最终 statsd 只看到一条上报，携带「跳过 2 次」。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Agg as LatencyAggregator.cpp
+    participant Sketch as 14 个 KLL 草图
+    participant Statsd as statsd
+    participant Flag as input_native_boot flag
+    Agg ->> Sketch: 28-36 与 102 DOWN 与 MOVE 各 7 槽位 共 14 个 inv_eps 100
+    Agg ->> Agg: 130-132 达到 MAX_EVENTS_FOR_STATISTICS 20000 直接 return
+    Agg ->> Agg: 208 processSlowEvent 用 presentTime 减 eventTime 得 endToEndLatency 219-221
+    alt endToEnd 超过阈值 200ms
+        Agg ->> Agg: 226-227 检查距上次上报是否满 60s
+        alt 间隔不足 60s
+            Agg ->> Agg: 228 只累加 mNumSkippedSlowEvents
+        else 间隔已满
+            Agg ->> Statsd: 243-252 上报 SLOW_INPUT_EVENT_REPORTED
+            Agg ->> Agg: 255 mLastSlowEventTime 设为 timeline.readTime
+        end
+    else 未超阈值
+        Agg ->> Agg: 跳过慢事件分支
+    end
+    Agg ->> Flag: 46-75 可由 server configurable flag 覆盖默认值 57 与 59
+    Statsd ->> Agg: 169 pullData 拉取草图
+    Agg ->> Sketch: 199-202 对每个草图 Reset 并在 204 清零 mNumSketchEventsProcessed
+    Agg -->> Statsd: 返回 INPUT_EVENT_LATENCY_SKETCH 14 个草图
+    Note over Agg: 226 elapsed 用 timeline.eventTime 减 mLastSlowEventTime 而后者取 readTime 基准不同
+```
+**看图要点**：默认 200ms 阈值加 60s 间隔限频，被跳过的次数累积在 `mNumSkippedSlowEvents`；`pullData` 拉取即清空草图，`mLastSlowEventTime` 与 elapsed 的基准不同。
 
 **自测问题**：
 - 草图里存的值单位是什么？（答：百微秒 hus。）
@@ -225,6 +395,35 @@ presentTime      = 1016.0
 | statsd pull | `LatencyAggregator.cpp` 行 99-100 / 169 | `INPUT_EVENT_LATENCY_SKETCH`（14 草图） |
 | statsd push | `LatencyAggregator.cpp` 行 243-252 | `SLOW_INPUT_EVENT_REPORTED`（>200ms） |
 | systrace/Perfetto | `InputDispatcher.cpp` 1682/3262-3265；`FrameTimeline.cpp` 665/748 | 输入 slice + 帧时间线 |
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Disp as InputDispatcher.cpp
+    participant Filter as shouldReportFinishedEvent
+    participant Tracker as LatencyTracker
+    participant Agg as LatencyAggregator.cpp
+    participant Dump as dumpsys input
+    participant Frame as FrameTimeline.cpp
+    participant Perfetto as Perfetto
+    Disp ->> Filter: 394-405 先过 shouldReportMetricsForConnection
+    alt connection.monitor 或 connection.responsive 为假
+        Filter -->> Disp: 排除 不计入统计
+    else 连接合格
+        Filter ->> Filter: 407-441 排除 transmuted 与 INVALID_INPUT_EVENT_ID 与 isSynthesized 418 与 CANCEL 与 HOVER_EXIT
+        Filter ->> Tracker: 437 连接检查通过后交给采集
+    end
+    Disp ->> Dump: 5478-5479 拼入 mLatencyTracker.dump 与 mLatencyAggregator.dump
+    Dump ->> Tracker: 168 输出两个容器大小
+    Dump ->> Agg: 259 输出每个草图计数大小与慢事件计数
+    Note over Tracker: LatencyTracker.cpp 没有 ATRACE 调用 出口只有 dump 与 statsd
+    Disp ->> Perfetto: 1682 ATRACE_CALL 与 3262-3265 ATRACE_NAME 输出输入 slice
+    Frame ->> Perfetto: 19 ATRACE_TAG_GRAPHICS 625 tracePredictions 661 traceActuals 665 写 frame_timeline_event 684
+    Frame ->> Frame: 748 Token 预测处 ATRACE_CALL
+    Agg ->> Perfetto: 99-100 与 169 statsd pull 输出 14 草图也可反序列化
+    Note over Dump: dumpsys input 看不到 P99 分位数 只有计数与大小 分位数要拉 statsd 草图
+```
+**看图要点**：monitor、不响应连接、注入与 CANCEL 等事件被过滤掉；可观测性分三路——`dumpsys input` 看计数、statsd 拉草图算分位数、Perfetto 看输入 slice 与帧时间线。
 
 **自测问题**：
 - 注入事件的延迟为什么统计不到？（答：`isSynthesized()` 被行 418 排除。）

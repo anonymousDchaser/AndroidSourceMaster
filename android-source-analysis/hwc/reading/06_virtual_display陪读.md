@@ -23,6 +23,42 @@
 | `advanceFrame` | 同上 | 222 |
 | `queueBuffer` | 同上 | 559 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant FB as FramebufferSurface
+    participant VD as VirtualDisplaySurface
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant CON as Consumer
+    SF->>CE: 创建 display 合成输出
+    CE->>FB: 主屏使用 FramebufferSurface 作为 client target FramebufferSurface.h 行48
+    CE->>VD: 虚拟屏使用 VirtualDisplaySurface VirtualDisplaySurface.h 行81
+    Note over FB,VD: 都实现 beginFrame prepareFrame advanceFrame onFrameCommitted 统一契约
+    HWC->>C2D: validate 反馈哪些层走 GPU
+    alt 主屏存在 CLIENT 层
+        SF->>FB: beginFrame 行110
+        FB->>FB: prepareFrame 行114 判断是否需要 client target
+        FB->>FB: advanceFrame 行118 把 buffer 交给 HWC client target
+        FB->>HWC: 提交 client target
+    end
+    alt 虚拟屏启用 HAL 虚拟显示
+        SF->>VD: beginFrame 行160 prepareFrame 行174 决定走 HWC 或 GPU
+        VD->>VD: advanceFrame 行222 提交
+        VD->>C2D: 经 HWC 路径出图
+    else 虚拟屏走 GPU 路径
+        SF->>VD: GPU 合成后 queueBuffer 行559
+        VD->>CON: 送给录屏编码器或远端 consumer
+    end
+    HWC->>C2D: present
+    SF->>FB: onFrameCommitted 行202 回收与通知
+    Note over SF,HWC: getMaxVirtualDisplayCount 决定能开几个 HAL 虚拟屏
+    SF->>VD: destroyVirtualDisplay 先停合成再释放 surface 最后回收 buffer
+```
+**看图要点**：FramebufferSurface 是主屏 client target，VirtualDisplaySurface 是虚拟屏输出且可能同时有 HWC 与 GPU 两条生产路径；两者共享 beginFrame/prepareFrame/advanceFrame/onFrameCommitted 契约。
+
 ---
 
 ## Stage 1：DisplaySurface 是「输出到哪」的抽象
@@ -35,6 +71,26 @@
 1. FramebufferSurface 对应「主屏/物理屏的 client target」：SF 把 GPU 合成结果写到它的 BufferQueue，再交给 HWC。
 2. VirtualDisplaySurface 对应虚拟屏：SF 的合成结果要送到远端/录屏 consumer，可能同时有 HWC 与 GPU 两条生产路径。
 3. 两者都实现 `beginFrame/prepareFrame/advanceFrame/onFrameCommitted`，这是 CompositionEngine 对 DisplaySurface 的统一契约。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant FB as FramebufferSurface
+    participant VD as VirtualDisplaySurface
+    SF->>CE: 准备输出目标
+    CE->>FB: 选择 FramebufferSurface 对应主屏 client target 行48
+    CE->>VD: 选择 VirtualDisplaySurface 对应虚拟屏 行81
+    Note over FB: SF 把 GPU 合成结果写到其 BufferQueue 再交给 HWC
+    Note over VD: 合成结果送远端或录屏 可能同时有 HWC 与 GPU 两条生产路径
+    CE->>FB: beginFrame prepareFrame advanceFrame onFrameCommitted
+    FB-->>CE: 按统一契约输出
+    CE->>VD: beginFrame prepareFrame advanceFrame onFrameCommitted
+    VD-->>CE: 按统一契约输出
+    Note over FB,VD: 两者都实现 CompositionEngine 对 DisplaySurface 的统一契约
+```
+**看图要点**：`FramebufferSurface` 负责主屏 client target，`VirtualDisplaySurface` 负责虚拟屏输出，二者都实现 `beginFrame/prepareFrame/advanceFrame/onFrameCommitted` 统一契约。
 
 **自测问题**：为什么主屏也需要「client target」？（提示：HWC 不能合成的层要先 GPU 合成。）
 
@@ -51,6 +107,30 @@
 2. `beginFrame`（110）准备一帧；`prepareFrame`（114）根据 composition type 决定是否需要 client target；`advanceFrame`（118）把 buffer 交给 HWC 的 client target。
 3. `onFrameCommitted`（202）在 present 后回收/通知，保证 buffer 循环。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant FB as FramebufferSurface
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    SF->>FB: 构造 FramebufferSurface 行53 建 BufferQueue 设默认尺寸与格式
+    FB->>FB: 作为 ConsumerBase 的消费者
+    SF->>FB: beginFrame 行110 准备一帧
+    FB->>FB: prepareFrame 行114 根据 composition type 决定是否需要 client target
+    alt 需要 client target
+        FB->>FB: queue buffer 到自身 BufferQueue
+        FB->>C2D: advanceFrame 行118 把 buffer 交给 HWC client target
+    else 不需要 client target
+        Note over FB: 本帧不 queue client target 分支按 composition type 走
+    end
+    HWC->>C2D: present
+    C2D-->>HWC: present 完成
+    HWC->>FB: onFrameCommitted 行202 回收与通知
+    Note over FB: onFrameCommitted 保证 buffer 循环
+```
+**看图要点**：构造时建 BufferQueue 并作为 ConsumerBase 消费者；`beginFrame` 准备、`prepareFrame` 判是否要 client target、`advanceFrame` 交给 HWC，`onFrameCommitted` 回收保证 buffer 循环。
+
 **自测问题**：如果 `prepareFrame` 返回「不需要 client target」，这一帧的 `advanceFrame` 还会 queue 吗？（提示：看 composition type 分支。）
 
 ---
@@ -65,6 +145,35 @@
 1. 虚拟屏可能由 HWC 直接合成（HAL virtual display），也可能由 GPU 合成；VirtualDisplaySurface 要在两条路径间协调。
 2. `beginFrame`（160）/`prepareFrame`（174）决定本帧走 HWC 还是 GPU；`advanceFrame`（222）提交。
 3. `queueBuffer`（559）把结果送给虚拟屏的 consumer（录屏编码器/远端），可能同时处理 HWC 与 GPU 的 buffer。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant VD as VirtualDisplaySurface
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant GPU as GPU合成器
+    participant CON as Consumer
+    SF->>VD: beginFrame 行160
+    VD->>VD: prepareFrame 行174 决定本帧走 HWC 还是 GPU
+    alt HAL 虚拟屏且 HWC 可直接合成
+        VD->>C2D: advanceFrame 行222 提交
+        C2D->>HWC: HAL 直接合成出图
+        HWC-->>VD: 返回 HWC 路径 buffer
+    else GPU 合成路径
+        SF->>GPU: GPU 合成帧
+        GPU-->>VD: 返回 GPU 路径 buffer
+    end
+    VD->>VD: queueBuffer 行559
+    alt 同时存在 HWC 与 GPU 两路 buffer
+        VD->>CON: 写多个 consumer
+    else 单路结果
+        VD->>CON: 送给虚拟屏 consumer 录屏编码器或远端
+    end
+    Note over SF,VD: 由 display 能力与 composition type 决定走哪条路径
+```
+**看图要点**：`beginFrame` 与 `prepareFrame` 决定本帧走 HWC 还是 GPU，`advanceFrame` 提交，`queueBuffer` 把结果送给虚拟屏 consumer，可能同时处理两路 buffer。
 
 **自测问题**：虚拟屏同时有 HWC 和 GPU 两条路径时，谁决定走哪条？（提示：display 能力 + composition type。）
 
@@ -81,6 +190,34 @@
 2. 创建时建 DisplayDevice/Output/VirtualDisplaySurface；销毁时先停合成、再释放 surface、最后回收 buffer。
 3. 录屏/投屏的 consumer 断开时，VirtualDisplaySurface 要能安全退出，避免 queue 到已释放的 consumer。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant CE as CompositionEngine
+    participant VD as VirtualDisplaySurface
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant CON as Consumer
+    SF->>SF: createVirtualDisplay 分配 VirtualDisplayId
+    alt HAL 虚拟屏仍有配额 满足 getMaxVirtualDisplayCount
+        SF->>HWC: 向 HAL 生成器取 id
+        HWC->>C2D: 创建 HAL 虚拟屏
+    else HAL 虚拟屏数量用尽
+        SF->>SF: 落到 GPU 生成器 两条生成器独立
+    end
+    SF->>CE: 创建 display 对应 CompositionEngine 对象
+    CE->>SF: 建 DisplayDevice 与 Output
+    CE->>VD: 创建 VirtualDisplaySurface
+    SF->>SF: 启动合成
+    Note over SF,CON: consumer 断开时 VirtualDisplaySurface 要安全退出 避免 queue 到已释放 consumer
+    SF->>SF: destroyVirtualDisplay
+    SF->>VD: 先停合成
+    SF->>VD: 释放 surface
+    VD->>CON: 最后回收 buffer
+```
+**看图要点**：SF 分配 `VirtualDisplayId`，HAL 配额看 `getMaxVirtualDisplayCount`，用尽后仍可走独立 GPU 生成器；销毁顺序是停合成 → 释放 surface → 回收 buffer。
+
 **自测问题**：HAL 虚拟屏数量用尽后还能开 GPU 虚拟屏吗？（提示：两条生成器独立。）
 
 ---
@@ -95,6 +232,29 @@
 1. `dumpsys SurfaceFlinger` 会列出 virtual display 及其 layer；关注 `VirtualDisplay`、`composition type`、`HWC` 字段。
 2. `dumpsys display` 看 DisplayManager 侧的虚拟屏信息（类型/owner/状态）。
 3. 结合 HWC 日志与 `dumpsys SurfaceFlinger --latency` 判断是否走 GPU 回退。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant DSF as dumpsys SurfaceFlinger
+    participant DD as dumpsys display
+    participant LOG as HWC 日志
+    ADB->>DSF: dumpsys SurfaceFlinger
+    DSF-->>ADB: 列出 virtual display 及其 layer
+    ADB->>DSF: 查看 VirtualDisplay composition type HWC 字段
+    DSF-->>ADB: 返回虚拟屏 id 尺寸与 composition 路径
+    ADB->>DD: dumpsys display
+    DD-->>ADB: 返回 DisplayManager 侧虚拟屏类型 owner 状态
+    alt 怀疑走 GPU 回退
+        ADB->>LOG: 查 HWC 日志
+        ADB->>DSF: dumpsys SurfaceFlinger --latency
+        LOG-->>ADB: 返回 HWC 侧虚拟屏输出记录
+        DSF-->>ADB: 返回帧延迟数据
+    end
+    Note over ADB: 掉帧先看 composition type 是否回退 虚拟屏输出由 VirtualDisplaySurface.h 行81 承载
+```
+**看图要点**：dumpsys SurfaceFlinger 看虚拟屏 id、尺寸与 composition 路径，dumpsys display 看 DisplayManager 侧信息，再用 HWC 日志与 `--latency` 判断是否 GPU 回退。
 
 **自测问题**：虚拟屏掉帧时，先看 SF 还是 HWC？（提示：先看 composition type 是否回退。）
 

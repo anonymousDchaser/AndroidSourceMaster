@@ -28,6 +28,39 @@
 | BufferQueue 出队 | 同上 | 454 |
 | BufferQueue 入队 | 同上 | 882 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant IR as ImageReader
+    participant BQ as BufferQueue
+    participant OS as Camera3OutputStream
+    participant CS as Camera3Stream
+    participant RT as RequestThread
+    participant HAL as CameraHAL
+    App->>IR: newInstance 行137 或 248 或 267
+    IR->>IR: nativeInit 行296 创建 BufferQueue 与 Surface
+    IR-->>App: getSurface 行470 返回生产端 Surface
+    App->>App: setOnImageAvailableListener 行683 注册回调
+    RT->>CS: 请求下发后 getBuffer 行650
+    CS->>OS: getBufferLocked 行259
+    OS->>BQ: requestBuffer 行94 与 dequeueBuffer 行454
+    BQ-->>OS: 返回空闲槽与 acquire_fence
+    OS-->>RT: 返回 camera_stream_buffer_t
+    RT->>HAL: 下发请求
+    HAL->>OS: 写帧完成并回填 release_fence
+    OS->>BQ: queueBufferToConsumer 行341 入队 行882
+    BQ-->>App: onImageAvailable 触发
+    App->>IR: acquireLatestImage 行506 或 acquireNextImage 行618
+    App->>IR: Image.close 行1146 归还 buffer
+    IR->>BQ: 槽位重新可用
+    HAL->>CS: returnBuffer 行740
+    CS->>OS: returnBufferLocked 行347 与 returnBufferCheckedLocked 行439
+    Note over App,HAL: 槽位耗尽即形成背压 生产者 dequeueBuffer 阻塞或丢帧
+```
+
+**看图要点**：全景从 `ImageReader` 创建与 `getSurface` 行 470 开始，串起 Camera 服务向 `BufferQueue` 取槽、HAL 写帧、`queueBufferToConsumer` 推送、App 取帧与 `Image.close` 回收，以及 HAL `returnBuffer` 的回收路径；`maxImages` 是 App 侧持有上限，fence 分别约束生产者与消费者。
+
 ---
 
 ## Stage 1：ImageReader 是什么
@@ -43,6 +76,26 @@
 3. `getSurface`（行 470）返回生产端 `Surface`，传给 `CameraDevice.createCaptureSession` 作为输出。
 4. `acquireLatestImage`（行 506）取最新帧并丢弃更旧的；`acquireNextImage`（行 618）按序取。
 5. `setOnImageAvailableListener`（行 683）注册回调；回调触发只代表有帧可取，不代表已经取走。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant IR as ImageReader
+    participant BQ as BufferQueue
+    participant Sess as CameraCaptureSession
+    App->>IR: newInstance 行137 248 267
+    IR->>BQ: nativeInit 行296 创建 BufferQueue
+    IR-->>Sess: getSurface 行470 传出生产端 Surface
+    Note over IR,App: ImageReader 是消费者 maxImages 限制 App 持有 Image 上限
+    App->>IR: setOnImageAvailableListener 行683
+    BQ-->>IR: 有帧可取
+    IR-->>App: 回调只表示有帧可取 不代表已取走
+    App->>IR: acquireLatestImage 行506 丢弃旧帧
+    App->>IR: acquireNextImage 行618 按序取帧
+```
+
+**看图要点**：`ImageReader` 是消费者，`nativeInit` 行 296 创建底层 `BufferQueue` 与 `Surface`，`getSurface` 行 470 返回的生产端交给 `CameraCaptureSession`，回调只代表有帧可取。
 
 **自测问题**：
 - `maxImages` 设为 1 与 4 的行为差异是什么？
@@ -64,6 +117,29 @@
 4. `Image.getPlanes()` 返回的 `ByteBuffer` 只在 `close` 前有效；close 后访问是未定义行为。
 5. `ImageReader.close`（行 761）会关闭底层 reader，之后 `getSurface` 返回的 `Surface` 不能再用于新会话。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant IR as ImageReader
+    participant BQ as BufferQueue
+    participant Img as SurfaceImage
+    App->>IR: acquireLatestImage 行506
+    IR->>IR: 先 acquireNextImage 并关闭更旧的帧
+    IR-->>App: 返回最新 Image
+    App->>Img: Image.getPlanes 读取数据
+    App->>Img: Image.close 行1146
+    Img->>BQ: 归还 buffer 并释放 MediaImage
+    BQ-->>IR: 空出可用槽位
+    alt App 持有 Image 不 close
+        IR-->>App: 可用槽位减少 达到 maxImages 后 dequeueBuffer 阻塞或丢帧
+    end
+    App->>IR: ImageReader.close 行761 关闭 reader
+    Note over IR,BQ: close 后 getSurface 的 Surface 不能再用于新会话
+```
+
+**看图要点**：`acquireLatestImage` 会关闭更旧的帧只保留最新，`Image.close` 行 1146 才把 buffer 归还 `BufferQueue`，不 close 会耗尽 `maxImages`；`ImageReader.close` 行 761 后 Surface 不可复用。
+
 **自测问题**：
 - 为什么「取帧回调里做耗时处理」会导致预览卡顿？
 - `acquireLatestImage` 与 `Image.close` 的配对关系是什么？
@@ -83,6 +159,29 @@
 3. `acquire_fence` 表示「HAL 可以开始写」；HAL 写完后设置 `release_fence`，表示「消费者可以读」。
 4. `queueBufferToConsumer`（行 341）把 buffer 推回 `BufferQueue`；App 侧 `ImageReader` 的 `onImageAvailable` 此时才可能触发。
 5. HAL 归还 buffer 走 `Camera3Stream::returnBuffer`（行 740）→ `Camera3OutputStream::returnBufferLocked`（行 347）→ `returnBufferCheckedLocked`（行 439），其中会校验 fence 与 buffer 状态。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant HAL as CameraHAL
+    participant CS as Camera3Stream
+    participant OS as Camera3OutputStream
+    participant BQ as BufferQueue
+    HAL->>CS: getBuffer 行650
+    CS->>OS: getBufferLocked 行259
+    OS->>BQ: ANativeWindow 的 dequeueBuffer 取空闲槽
+    BQ-->>OS: 返回槽位
+    OS-->>HAL: 填好 camera_stream_buffer_t.buffer 与 acquire_fence
+    HAL->>OS: 写完设置 release_fence
+    OS->>BQ: queueBufferToConsumer 行341 推回 BufferQueue
+    BQ-->>OS: App 侧 ImageReader 的 onImageAvailable 此时才可能触发
+    HAL->>CS: returnBuffer 行740
+    CS->>OS: returnBufferLocked 行347 与 returnBufferCheckedLocked 行439
+    OS->>OS: 校验 fence 与 buffer 状态
+    Note over CS,BQ: acquire_fence 给 HAL 可写 release_fence 给消费者可读
+```
+
+**看图要点**：Camera 侧 `Camera3Stream.getBuffer` 行 650 经 `Camera3OutputStream.getBufferLocked` 行 259 从 `BufferQueue` 取槽并填 `acquire_fence`，`queueBufferToConsumer` 行 341 推给消费者，HAL 归还走 `returnBuffer` 行 740 到 `returnBufferCheckedLocked` 行 439 校验。
 
 **自测问题**：
 - 如果 HAL 不设置 `release_fence`，消费者会看到什么？
@@ -104,6 +203,26 @@
 4. 生产者与消费者的速度差会通过槽位耗尽形成背压：生产者 `dequeueBuffer` 阻塞，或消费者丢帧。
 5. Camera 输出流是生产者，`ImageReader` 是消费者；`Surface` 是两者之间的句柄。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant OS as Camera3OutputStream
+    participant BQ as BufferQueue
+    participant IR as ImageReader
+    OS->>BQ: requestBuffer 行94 取 GraphicBuffer 句柄
+    OS->>BQ: dequeueBuffer 行454 申请可写槽位
+    BQ-->>OS: 返回槽位 若槽位耗尽则阻塞
+    OS->>BQ: queueBuffer 行882 入队并携带 Fence
+    BQ->>IR: acquireBuffer 时等待该 Fence
+    IR-->>BQ: 消费者取走后槽位释放
+    alt 生产者快于消费者
+        BQ-->>OS: dequeueBuffer 阻塞或消费者丢帧形成背压
+    end
+    Note over OS,IR: 槽位数受 mMaxBufferCount maxDequeuedBufferCount maxImages 共同约束
+```
+
+**看图要点**：`requestBuffer` 行 94 取句柄而 `dequeueBuffer` 行 454 才是申请可写槽位，`queueBuffer` 行 882 携带 Fence 入队由消费者 `acquireBuffer` 等待，槽位耗尽即形成背压。
+
 **自测问题**：
 - 三缓冲一定比双缓冲好吗？在相机预览场景呢？
 - 为什么「申请 buffer」和「出队 buffer」要分两步？
@@ -123,6 +242,29 @@
 3. `JPEG` 是压缩后的完整帧，通常用单独的 `ImageReader` 或 `MediaRecorder` 输出，不参与预览流。
 4. 零拷贝的前提是「生产者与消费者使用同一 `GraphicBuffer` 与兼容的 usage」；一旦 CPU 读像素，就必然有一次映射/拷贝。
 5. 选格式的顺序：先看消费者是谁（显示/编码/算法），再决定 PRIVATE / YUV / JPEG。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant IR as ImageReader
+    participant Gfx as GPU或显示或编码器
+    participant CPU as CPU算法
+    participant File as 拍照输出
+    App->>IR: newInstance 指定 format 与 usage 行137 248 267
+    alt PRIVATE 格式
+        IR->>Gfx: 同一 GraphicBuffer 零拷贝消费
+        Gfx-->>App: 不经过 CPU 不能直接读像素
+    else YUV_420_888 格式
+        IR->>CPU: getPlanes 返回 Y U V 三个 plane
+        CPU-->>App: CPU 读像素 存在映射或拷贝
+    else JPEG 格式
+        IR->>File: 单独的 ImageReader 或 MediaRecorder 输出
+    end
+    Note over App,IR: 零拷贝前提是生产者与消费者共用 GraphicBuffer 且 usage 兼容
+```
+
+**看图要点**：格式选择取决于消费者：`PRIVATE` 给 GPU 或显示或编码器零拷贝消费，`YUV_420_888` 给 CPU 读三个 plane，`JPEG` 走单独拍照输出。
 
 **自测问题**：
 - 为什么录像用 `PRIVATE` 比 `YUV_420_888` 省 CPU？

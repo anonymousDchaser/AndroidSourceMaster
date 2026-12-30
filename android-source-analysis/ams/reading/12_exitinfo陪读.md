@@ -8,6 +8,40 @@
 > **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先认写入口与读入口 → 走死亡事件的多源交叉校验 → 看新增/合并与 pid 复用防御 → 看 KillHandler 线程模型 → 看落盘、回载与常量表。
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant PL as ProcessList
+    participant AET as AppExitInfoTracker
+    participant KH as KillHandler
+    participant ZS as ZygoteSource
+    participant LS as LmkdSource
+    participant AMS as ActivityManagerService
+    PL->>AET: scheduleNoteProcessDied 行 5093
+    PL->>AET: scheduleNoteAppKill 行 5111 或行 5131
+    AET->>KH: MSG_PROC_DIED 4103 或 MSG_APP_KILL 4104
+    KH->>AET: handleNoteProcessDiedLocked 行 1629
+    AET->>LS: remove pid realUid 行 381-384
+    AET->>ZS: remove pid realUid 行 381-384
+    alt lmkd 命中 行 391-393
+        AET->>AET: updateExistingExitInfoRecordLocked REASON_LOW_MEMORY
+    else zygote 命中 行 394-395
+        AET->>AET: 传退出 status
+    else 都没有
+        AET->>AET: scheduleLogToStatsdLocked 行 397
+    end
+    AET->>AET: addExitInfoLocked 行 425
+    AET->>AET: isFresh 校验 行 455
+    AET->>AET: schedulePersistProcessExitInfo 30 分钟 行 757
+    AET->>AET: AtomicFile 写 proto 行 722
+    AMS->>AET: getHistoricalProcessExitReasons 行 9256
+    AET-->>AMS: getExitInfo 行 526
+    AMS->>AMS: collectTombstones 补 native tombstone 行 9287
+```
+
+**看图要点**：写入口是 ProcessList 的死亡与主动杀，经 KillHandler 异步落到 `AppExitInfoTracker` 做多源交叉校验与合并，内存 `mData` 定时落盘，读入口是 AMS 的 `getHistoricalProcessExitReasons`。
+
 ---
 
 ## Stage 1：闭环两端——谁写、谁读
@@ -28,6 +62,36 @@
 3. 查询入口：AMS `getHistoricalProcessExitReasons`（行 9256）；行 9258 拒绝 isolated caller；行 9261-9262 拒绝 `USER_ALL` / `USER_CURRENT`；行 9276 对指定包做 `enforceDumpPermissionForPackage`；行 9279 / 9285 转 `getExitInfo`，行 9281 / 9287 再 `collectTombstones` 补 native tombstone。
 4. 门闩：`mAppExitInfoLoaded`（行 175）；`scheduleNoteProcessDied` 行 288、`scheduleNoteAppKill` 行 297 在加载完成前直接 return——开机回载期间的死亡事件不记录，避免被空数据覆盖。
 5. 内存容器 `mData`（行 164，ProcessMap），落盘文件 `mProcExitInfoFile`（行 200，由行 121 `procexitstore` + 行 124 `procexitinfo` 拼出，行 266 构造）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant PL as ProcessList
+    participant AET as AppExitInfoTracker
+    participant AMS as ActivityManagerService
+    PL->>PL: noteProcessDiedLocked 行 5081
+    PL->>AET: scheduleNoteProcessDied 行 5093
+    PL->>AET: scheduleNoteAppKill 行 5111 或行 5131
+    alt mAppExitInfoLoaded 为 false
+        AET-->>PL: 直接 return 行 288 行 297
+    else 已加载完成
+        AET->>AET: 写入 mData ProcessMap 行 164
+    end
+    AMS->>AET: getHistoricalProcessExitReasons 行 9256
+    alt isolated caller
+        AMS-->>AMS: 拒绝 行 9258
+    end
+    alt userId 为 USER_ALL 或 USER_CURRENT
+        AMS-->>AMS: 拒绝 行 9261-9262
+    end
+    AMS->>AET: getExitInfo 行 9279
+    AET-->>AMS: 返回 ParceledListSlice 行 9290
+    AMS->>AMS: collectTombstones 补 native tombstone 行 9287
+    Note over AET: 落盘文件由 procexitstore 与 procexitinfo 拼接 行 121 行 124
+```
+
+**看图要点**：写入口与读入口分别落在 `ProcessList` 和 AMS；`mAppExitInfoLoaded` 门闩让开机回载前的死亡事件直接丢弃，查询入口会拒绝 isolated caller 与伪 userId。
 
 **自测问题**：
 - Q1-1：应用查询退出历史的 Binder 入口在哪？（AMS 行 9256）
@@ -53,6 +117,36 @@
 4. 外部源数据通过监听器投递：lmkd 回调在行 339-346 发 `MSG_LMKD_PROC_KILLED`，zygote 子进程退出在行 351 发 `MSG_CHILD_PROC_DIED`。
 5. `remove` 是消费语义：同一 pid 的补充信息只取一次，避免后续 pid 复用时误用旧状态。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant LS as LmkdSource
+    participant ZS as ZygoteSource
+    participant KH as KillHandler
+    participant AET as AppExitInfoTracker
+    LS->>KH: lmkd 回调发 MSG_LMKD_PROC_KILLED 行 339-346
+    ZS->>KH: 子进程退出发 MSG_CHILD_PROC_DIED 行 351
+    AET->>KH: MSG_PROC_DIED 行 1610
+    KH->>AET: handleNoteProcessDiedLocked 行 370
+    AET->>AET: 按包名 uid pid 找已有记录 行 377-378
+    AET->>ZS: remove pid realUid 行 381-384
+    AET->>LS: remove pid realUid 行 381-384
+    AET->>AET: 清理 isolated uid 映射 行 385
+    alt lmkd 命中
+        AET->>AET: updateExistingExitInfoRecordLocked REASON_LOW_MEMORY 行 391-393
+    else zygote 命中
+        AET->>AET: 传退出 status 行 394-395
+    else 都没有
+        AET->>AET: scheduleLogToStatsdLocked info false 行 397
+    end
+    KH->>AET: handleNoteAppKillLocked 行 1637
+    AET->>AET: 覆盖 reason subReason status timestamp description 行 414-420
+    AET->>AET: 立即上报 statsd 行 421
+```
+
+**看图要点**：死亡事件同时消费 zygote 与 lmkd 两个外部源，lmkd 优先；AMS 主动杀的 `handleNoteAppKillLocked` 更权威，直接覆盖已有记录并立即上报。
+
 **自测问题**：
 - Q2-1：lmkd 和 zygote 都有数据时听谁的？（lmkd 优先，行 391-393）
 - Q2-2：AMS 主动杀进程为什么可以覆盖已有记录？（主动原因更精确，行 414-420）
@@ -77,6 +171,39 @@
 4. reason 参数（如低内存）在行 475-480 直接覆盖，且 `REASON_LOW_MEMORY` 会立即上报 statsd。
 5. 常量表：`REASON_UNKNOWN=0`（行 65）、`REASON_EXIT_SELF=1`（74）、`REASON_SIGNALED=2`（81）、`REASON_LOW_MEMORY=3`（98）、`REASON_CRASH=4`（103）、`REASON_CRASH_NATIVE=5`（108）、`REASON_ANR=6`（113）、`REASON_FREEZER=14`（162）；`SUBREASON_TOO_MANY_CACHED=2`（188）、`SUBREASON_FREEZER_BINDER_IOCTL=19`（351）、`SUBREASON_FREEZER_BINDER_TRANSACTION=20`（361）、`SUBREASON_FORCE_STOP=21`（371）。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Caller as 调用方
+    participant AET as AppExitInfoTracker
+    participant CT as AppExitInfoContainer
+    Caller->>AET: addExitInfoLocked 行 425
+    alt 加载未完成
+        AET-->>Caller: 跳过 行 426-428
+    end
+    AET->>AET: 复制 raw 行 431
+    AET->>AET: isolated uid 映射回真实 uid 行 434-439
+    AET->>CT: 逐个 addExitInfoInnerLocked 行 440-442
+    AET->>AET: schedulePersistProcessExitInfo false 行 444
+    Caller->>AET: updateExistingExitInfoRecordLocked 行 453
+    alt info 为 null 或非 isFresh timestamp 行 455
+        AET-->>Caller: 直接不更新
+    end
+    alt WIFEXITED 行 461-464
+        AET->>AET: REASON_EXIT_SELF 加 WEXITSTATUS
+    else WIFSIGNALED 行 465-473
+        AET->>AET: 原 reason UNKNOWN 则 REASON_SIGNALED 加 WTERMSIG
+        AET->>AET: 原 reason 为 REASON_CRASH_NATIVE 则只补 status
+    end
+    alt reason 参数为 REASON_LOW_MEMORY 行 475-480
+        AET->>AET: 覆盖 reason 并立即上报 statsd
+    end
+    Note over AET: REASON_FREEZER 14 与 SUBREASON_FREEZER_BINDER_TRANSACTION 20 行 162 行 361
+```
+
+**看图要点**：新增走 `addExitInfoLocked` 并做 isolated uid 回映射；合并前必须过 `isFresh` 门禁，否则 pid 复用会把旧事件写进新记录。
+
 **自测问题**：
 - Q3-1：`isFresh` 不通过时会发生什么？（直接不更新，行 455-457）
 - Q3-2：冻结期间收到同步事务被杀，开发者应看到哪对常量？（`REASON_FREEZER=14` + `SUBREASON_FREEZER_BINDER_TRANSACTION=20`）
@@ -99,6 +226,33 @@
 2. `handleMessage`：行 1621-1623 lmkd 事件喂 `mAppExitInfoSourceLmkd.onProcDied`；行 1625-1627 zygote 事件喂 `mAppExitInfoSourceZygote.onProcDied`；行 1629 `MSG_PROC_DIED` → `handleNoteProcessDiedLocked`；行 1637 `MSG_APP_KILL` → `handleNoteAppKillLocked`；行 1645 `MSG_STATSD_LOG` → `performLogToStatsdLocked`。
 3. 死亡处理涉及外部源查询、proto 落盘与 statsd 上报，放后台线程避免阻塞 system_server 主线程。
 4. `scheduleLogToStatsdLocked`（行 866）按 `APP_EXIT_INFO_STATSD_LOG_DEBOUNCE` 去抖（行 875），`immediate=true` 时先移除已有消息（行 871）；落盘间隔 `APP_EXIT_INFO_PERSIST_INTERVAL = 30 分钟`（行 104）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant AET as AppExitInfoTracker
+    participant KH as KillHandler
+    participant LS as LmkdSource
+    participant ZS as ZygoteSource
+    AET->>KH: MSG_LMKD_PROC_KILLED 4101 行 1608
+    AET->>KH: MSG_CHILD_PROC_DIED 4102 行 1609
+    AET->>KH: MSG_PROC_DIED 4103 行 1610
+    AET->>KH: MSG_APP_KILL 4104 行 1611
+    AET->>KH: MSG_STATSD_LOG 4105 行 1612
+    KH->>LS: onProcDied 行 1621-1623
+    KH->>ZS: onProcDied 行 1625-1627
+    KH->>AET: handleNoteProcessDiedLocked 行 1629
+    KH->>AET: handleNoteAppKillLocked 行 1637
+    KH->>AET: performLogToStatsdLocked 行 1645
+    alt scheduleLogToStatsdLocked immediate 为 true
+        AET->>KH: 先移除已有消息 行 871
+    end
+    AET->>KH: 按 APP_EXIT_INFO_STATSD_LOG_DEBOUNCE 去抖 行 875
+    Note over AET: 落盘间隔 APP_EXIT_INFO_PERSIST_INTERVAL 30 分钟 行 104
+```
+
+**看图要点**：五类消息在 `KillHandler` 分派，死亡处理放后台线程避免阻塞主线程；statsd 上报有去抖，落盘间隔 30 分钟。
 
 **自测问题**：
 - Q4-1：`MSG_CHILD_PROC_DIED` 喂给哪个源？（`mAppExitInfoSourceZygote`，行 1626）
@@ -123,6 +277,37 @@
 3. `getExitInfo`（行 526）：指定包名走快路径行 534-537（`mData.get(packageName, filterUid)` → `getExitInfoLocked`）；未指定包名走慢路径行 538-561，遍历所有包、按时间戳倒序排序（行 552-553）、按 `maxNum` 截断（行 555-560）。
 4. 每包保留条数由 container 裁剪（方法级描述，见 `AppExitInfoTracker` 内 `AppExitInfoContainer`），默认上限对应 `config_app_exit_info_history_list_size=16`（配置资源，按方法名/资源名检索即可）。
 5. 调试入口：`adb shell dumpsys activity exit-info <包名>` 对应 AMS 行 9920 的 dump 分发。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant AET as AppExitInfoTracker
+    participant AF as AtomicFile
+    participant IO as IoThread
+    participant Caller as 调用方
+    participant AMS as ActivityManagerService
+    AET->>AET: loadExistingProcessExitInfo 行 651
+    alt 文件不可读
+        AET->>AET: mAppExitInfoLoaded.set true 返回 行 652
+    else 文件可读
+        AET->>AF: 读 proto 行 659
+        AET->>AET: 标记加载完成 行 689
+    end
+    AET->>IO: postDelayed 行 764-765
+    IO->>AET: persistProcessExitInfo 行 721
+    AET->>AF: 写 mData 为 proto 行 722
+    Caller->>AET: getExitInfo 行 526
+    alt 指定包名 行 534-537
+        AET->>AET: mData.get 后 getExitInfoLocked 快路径
+    else 未指定包名 行 538-561
+        AET->>AET: 遍历所有包按时间戳倒序 行 552-553
+        AET->>AET: 按 maxNum 截断 行 555-560
+    end
+    AMS->>AET: dumpsys activity exit-info 行 9920
+```
+
+**看图要点**：回载与写盘都走 `AtomicFile`，写盘经 `IoThread` 延迟调度；查询按是否指定包名分快慢两条路径，慢路径按时间戳倒序后按 `maxNum` 截断。
 
 **自测问题**：
 - Q5-1：未指定包名查询时结果按什么排序？（时间戳倒序，行 552-553）

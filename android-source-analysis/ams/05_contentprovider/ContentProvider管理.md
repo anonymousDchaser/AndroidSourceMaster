@@ -596,6 +596,106 @@ adb shell dumpsys activity providers | grep -i "launching\|published"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | ContentProvider / ContentResolver 的基本用法；authority；`query`/`insert`/`update`/`delete`；知道它是四大组件之一、用于跨进程共享数据 | 不看本文能说出「调用方用 authority 找 Provider，AMS 负责把它和进程对上号」 | 答不出先补 1.1 与 1.2 |
+| 最近发展区（借力可学会） | `ContentProviderHelper` 是业务 owner（AMS 只剩转发壳）、`ProviderMap` 两级索引与多用户分桶、`getContentProviderImpl` 三条出口、`mLaunchingProviders` 去重、Provider `onCreate` 早于 `Application.onCreate`、客户端挂起 + AMS 反向唤醒、stable/unstable 双计数、10s/20s 两级超时、双层延迟释放 | 借助 2.1-2.9 的代码锚点与 3.1 时序图，能复述一次冷启动 `query` 从解析到唤醒的完整往返 | 先看第 1 章摘要与 2.0 的图 → 合上文档口述主链 → 只卡壳处回看对应小节与行号 |
+| 超出当前区（暂不要求） | Binder 序列化与 `CursorWindow` 共享内存细节、`UriGrantsManagerService` 授权规则细节、PKMS `resolveContentProvider` 内部、Clone Profile 重定向细节、SDK Sandbox 限制 | 知道它们属于 Binder/权限/PKMS/多用户边界即可，不要求能改 | 读第 6 章与 7.3 第 3 段；后续看 `ams/09_multiuser` 与权限专题 |
+
+**先行组织者（读前 30 秒）**：把 ContentProvider 想成「某个房间里唯一的资料员」：调用方手里只有房间名（authority），前台（`ContentProviderHelper`）查登记簿（`ProviderMap`）看资料员在不在、在哪个房间；在就直接开单借阅（`incProviderCountLocked`）；不在就贴「正在请人」的告示（`mLaunchingProviders`）、派人去请（`startProcessLocked`）。普通读者留下联系方式先走（客户端 `key.mLock.wait`），外部访客（`caller == null`）在前台干等；资料员报到（`publishContentProviders`）后前台按名单逐一回电（`notifyContentProviderPublishStatus`）。借阅分「押证件」（stable，资料员出事读者也被牵连）与「过路借」（unstable，只通知一声）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `ContentProviderHelper.java` 行 158 的 `getContentProviderImpl` 与三条出口：已发布（行 230-314）、需拉起（行 316-529）、`canRunHere`（行 233-245 与行 415-421）。
+2. `ActivityThread.java` 行 7079-7096（`getContentProvider` + 行 7090 `key.mLock.wait`）与 AMS 反向 `notifyContentProviderPublishStatus`（行 1924-1934）。
+3. `ContentProviderHelper.java` 行 1706 的 `removeDyingProviderLocked`：行 1751 判 `conn.stableCount() > 0` 连坐杀、行 1763-1765 仅对 unstable 回调 `unstableProviderDied`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、`ProviderMap`、`ContentProviderRecord` 这些词，把「一个 App 怎么拿到另一个 App 里的数据通道」讲明白。
+
+**我的 30 秒人话版**：
+> 每个 Provider 是某个房间里唯一的资料员，门外只挂一个房间名（authority）。调用方报出房间名，前台（`ContentProviderHelper`）先查登记簿：资料员在，就直接开单借阅；不在，就贴一张「正在请人」的告示、派人去请（拉起进程）。等着用的普通读者先留下联系方式回去干别的，等资料员到了前台再按名单回电；只有外部访客（比如 adb 的 `content` 命令）会在前台坐着干等。资料员入职前要先报到——而且报到发生在 App 自己的 `onCreate` 之前；借阅还分两种：押证件的（stable，资料员离职你也要跟着走）和过路的（unstable，只通知你一声）。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么普通读者不用在前台干等 | 2.6：`caller != null` 分支（`ContentProviderHelper.java` 行 535-565）只发 `WAIT_FOR_CONTENT_PROVIDER_TIMEOUT_MSG`（行 554-557）后行 564 立刻返回空 holder；客户端 `key.mLock.wait`（`ActivityThread.java` 行 7090） | 等待已挪回客户端，AMS 不阻塞 Binder 线程；只有 `caller == null` 才在 `cpr.wait`（行 573-605），且已退出 `synchronized (mService)`（行 566） |
+| 为什么同一个资料员不会被请两次 | `mLaunchingProviders`（`ContentProviderHelper.java` 行 100）去重：行 431-437 线性查表，命中就不再拉进程；`publishContentProviders` 行 688-690 再移出 | 进程已拉起但未发布时挂在同一份等待记录上，这是单实例的关键保障（1.4 点 3） |
+| 为什么资料员报到比 App 的 onCreate 还早 | `ActivityThread.handleBindApplication`（行 6522）：行 6792 `makeApplicationInner` → 行 6816 `installContentProviders` → 行 6831 `callApplicationOnCreate`；`onCreate` 由 `ContentProvider.attachInfo` 行 2451 同步触发 | 顺序固定为「`attachBaseContext` 之后、`Application.onCreate` 之前」，所以 Provider `onCreate` 不能耗时（Q1） |
+
+**本轮过关标准**：合上文档，能用「登记簿 + 请人 + 留联系方式/干等 + 回电」讲清一次冷启动 `query` 的解析、等待与唤醒，并说出 10 秒 publish 超时与 20 秒 ready 超时后果不同。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：普通 App 等 Provider 发布时阻塞在哪？AMS 的 Binder 线程会被占住吗？
+   - **答**：不会。`caller != null` 时 AMS 只发 `WAIT_FOR_CONTENT_PROVIDER_TIMEOUT_MSG`（行 554-557）并在行 564 立刻返回 `provider` 为 null 的 holder；客户端 `acquireProvider` 在行 7083-7093 识别后 `key.mLock.wait(READY_TIMEOUT)`（行 7090）阻塞调用方自己的线程。唤醒由 `publishContentProviders` 行 713 `onProviderPublishStatusLocked(true)` → `ContentProviderRecord.java` 行 217 `thread.notifyContentProviderPublishStatus` → `ActivityThread.java` 行 1930-1931 `notifyAll` 完成。唯一还在 AMS 里 `cpr.wait()` 的是 `caller == null` 外部调用者（行 573-605），且必须先退出 `synchronized (mService)`（行 566）。
+   - **源码证据**：2.6 节、2.7 节、Q6；`ContentProviderHelper.java` 行 535-565、行 1924-1934；`ActivityThread.java` 行 7090。
+2. **追问**：多线程 / 多进程同时首次访问同一 Provider，如何保证只建一个实例？
+   - **答**：三层去重。进程内：`acquireProvider` 行 7076-7078 取全局唯一 `ProviderKey`（`mGetProviderKeys` 行 510）后 `synchronized (key)` 串行化；AMS 内：分支判定在 `synchronized (mService)`（行 166）里，`mLaunchingProviders`（行 100）+ 行 431-437 线性查找保证同一 `cpr` 不被拉两次；发布阶段：`installProvider` 行 7551 `synchronized (mProviderMap)` + 行 7557-7563「lost the race, using existing local provider」兜底。
+   - **源码证据**：2.5 节、2.7 节、Q3。
+3. **追问**：stable 和 unstable 有什么区别？Provider 进程死了调用方会怎样？
+   - **答**：`ContentProviderConnection.java` 行 48/50 各持一个计数。`removeDyingProviderLocked`（行 1706）里：`conn.stableCount() > 0` 且非 persistent 时 `killLocked("depends on provider ...", REASON_DEPENDENCY_DIED)`（行 1751-1755），客户端被连坐杀；否则行 1763-1765 只调 `unstableProviderDied`。`ContentResolver.query` 标准写法先 `acquireUnstableProvider`（行 1203），捕获 `DeadObjectException` 后 `unstableProviderDied` + 降级 stable 重试（行 1225-1226，见 Q4）。
+   - **源码证据**：2.9 节、Q4、Q10、8.4。
+4. **追问**：publish 超时 10 秒与 ready 超时 20 秒，后果有什么不同？
+   - **答**：两者都在 `ContentResolver.java` 行 786-795，均乘 `Build.HW_TIMEOUT_MULTIPLIER`。`CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS` 默认 10s，由 `attachApplicationLocked` 埋下（AMS 行 4885-4890），到点 `processContentProviderPublishTimedOutLocked`（`ContentProviderHelper.java` 行 1159-1161）调 `removeProcessLocked(..., REASON_INITIALIZATION_FAILURE, ..., "timeout publishing content providers")` **直接移除进程**；`CONTENT_PROVIDER_READY_TIMEOUT_MILLIS` 默认 20s（PUBLISH + 10s），到期只触发 `onProviderPublishStatusLocked(false)`，`acquireProvider` 返回 null，进程还在。重试上限 `MAX_RETRY_COUNT = 3`（`ContentProviderRecord.java` 行 43），行 1709 超限后 `always = true` 放弃。
+   - **源码证据**：1.4 点 6、2.9 节、Q7、8.1 第 3 条。
+5. **追问**：Provider 的 `onCreate` 和 `Application.onCreate` 谁先执行？
+   - **答**：Provider 先，且晚于 `attachBaseContext`。`handleBindApplication`（行 6522）顺序固定：行 6792 `makeApplicationInner` → 行 6816 `installContentProviders` → 行 6831 `callApplicationOnCreate`；Provider `onCreate` 由 `ContentProvider.attachInfo`（`ContentProvider.java` 行 2451）同步触发。这也是「Provider `onCreate` 不能耗时」的原因（10s publish 超时）。
+   - **源码证据**：1.4 点 4、2.7 节、Q1。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「调用方 Binder 线程在 AMS 里 `cpr.wait()` 挂住」→ 本基线只对 `caller == null` 的外部调用者成立（行 573-605），普通 App 由客户端 `key.mLock.wait`（行 7090）等待（版本形态提示第 2 条、2.6、Q6）。
+- **反例 2**：「Provider 进程死了，调用方一定被连坐杀」→ 不一定。只有持 stable 引用且非 persistent（行 1751-1755 排除 `isPersistent()` 与 `MY_PID`，见 Q10）才 `killLocked(REASON_DEPENDENCY_DIED)`；unstable 只收 `unstableProviderDied`（行 1763-1765）。
+- **反例 3**：「两个超时都是等不到就杀进程」→ 错。10s publish 超时移除进程（行 1159-1161），20s ready 超时只让 `acquireProvider` 返回 null（Q7、8.1 第 3 条）。
+- **反例 4**：「跨用户访问一定走到 user 0」→ 错。只有 `isSingleton(...)` 且 `isValidSingletonCall(...)`（行 192-195）同时成立才回退 `USER_SYSTEM`，否则行 208-209 置 `cpr = null` 重查（8.1 第 1 条、Q8）。
+- **反例 5**：「`releaseProvider` 立刻回收」→ 不会。客户端延迟 1s（`ActivityThread.java` 行 7315 / `CONTENT_PROVIDER_RETAIN_TIME` 行 288），AMS 再延迟 5s（`ContentProviderHelper.java` 行 1427-1432）（Q9、8.4）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 还在 AMS 里找 `getContentProviderImpl`，或说不出 `ContentProviderHelper` 与 AMS 的「壳-核」关系 → 回看版本形态提示、2.4、7.3 第 1 段。
+2. 讲不清两条唤醒通道（行 712 `dst.notifyAll` / 行 713 `onProviderPublishStatusLocked`）与两种等待（`caller` 分支）→ 回看 2.6、2.7、Q6。
+3. 把 stable/unstable 说成「强弱计数」却讲不出死亡后果差异 → 回看 2.9、Q4、Q10、8.4。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「单实例 + 等待发布 + 依赖死亡传播」迁移到实际排障场景。
+
+**三句话压缩版**：
+1. **是什么**：ContentProvider 是 AMS（实际业务在 `ContentProviderHelper`）按 authority 索引、以 `ContentProviderRecord` 托管的跨进程单例，用 stable/unstable 双引用计数表达依赖强度。
+2. **怎么走**：`ContentResolver.query` 行 1203 → `ActivityThread.acquireProvider` 行 7062 → 本地缓存 `acquireExistingProvider` 行 7207 未命中才 `getContentProvider` 行 7079 → `getContentProviderImpl` 行 158 三分支（已发布 行 230 / 需拉起 行 316 / `canRunHere` 行 233）→ `resolveContentProvider` 行 319 → `mLaunchingProviders` 去重 行 431-437 → `startProcessLocked` 行 492 → 入表 行 509 → 埋超时 行 554 → 客户端 `key.mLock.wait` 行 7090 → 新进程 `handleBindApplication` 行 6522 → `installContentProviders` 行 6816 → `onCreate`（`ContentProvider.java` 行 2451）→ `publishContentProviders` 行 7054 → AMS 行 689-713 唤醒 → 计数持有。
+3. **为什么/边界**：三条分支因为等待策略与超时不同；`mLaunchingProviders` 保证进程只起一次；等待挪回客户端避免占死 AMS 锁（行 535-565 对行 566-605）；两级超时 10s 杀进程 / 20s 返回 null；双层延迟 1s + 5s 抑制进程抖启停；Binder 序列化、URI 授权、PKMS 内部、Clone Profile 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画 `getContentProviderImpl`（158）的三叉树：左叉「已发布 230」，中叉「需拉起 316」，右叉「`canRunHere` 233」；树下写 `ProviderMap` 四张表（56-63）与等待列表 `mLaunchingProviders`（100）；中叉往右画 `startProcessLocked`（492）→ `ActivityThread.handleBindApplication`（6522，内部 6792 → 6816 → 6831）→ `publishContentProviders`（7054）；中间画一条向左的唤醒箭头「`notifyContentProviderPublishStatus` 1924」，一条向右的等待箭头「客户端 `key.mLock.wait` 7090」；上方标两个超时「publish 10s / ready 20s」，下方标「1s + 5s 双层延迟」与「stable → 1751 连坐 / unstable → 1765 回调」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：线上出现「App 访问某个系统 Provider 后，对方进程被杀，App 也一起挂了」，怎么用本专题框架排查？
+- 参考思路：同——调用链仍是 `acquireProvider` → `ContentProviderConnection` → `removeDyingProviderLocked`；不同——`ContentResolver.query` 标准写法先 unstable（行 1203）、`DeadObjectException` 后才降级 stable（行 1225-1226 见 Q4），只有降级后持 stable 才会在行 1751-1755 被 `killLocked(REASON_DEPENDENCY_DIED)`；persistent 进程与 `MY_PID` 被排除（行 1753），所以能挂的只有普通 App。排查用 `adb shell dumpsys activity providers` 看连接计数，日志里搜 "depends on provider"（行 1756 文案，见第 5 章阶段四第 3 条）。
+- **参考思路的正确性提示**：行 1225-1226 的行号引自 Q4 原文；`dumpsys activity providers` 的实现见 8.2（`ContentProviderHelper.java` 行 1844）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 `getContentProviderImpl` 三条分支并标出 `ContentProviderHelper.java` 行 158 / 230 / 316 与 `ProviderMap` 行 56-63。
+2. 解释「普通 App 等 Provider 发布时不占 AMS Binder 线程」，写出两条唤醒通道（行 712 / 713）并标出客户端 `key.mLock.wait` 行 7090 与 AMS 行 1924-1934。
+3. 给定「Provider 进程冷启动即闪退」，按 `ContentResolver.java` 行 786 → AMS 行 4886 → `ContentProviderHelper.java` 行 1159 说明它与 Provider `onCreate`（`ContentProvider.java` 行 2451）耗时过长的因果关系。
+
+**回到原文补课路径**：
+- 数据结构与通道：回看 1.4 七个设计点、第 5 章阶段一四结构。
+- 冷启动主链：回看第 5 章阶段二 1-9 步、3.1 时序图。
+- 等待与唤醒：回看 2.6-2.7、Q6。
+- 引用计数与释放：回看 2.8、Q9、8.4。
+- 死亡清理与多用户：回看 2.9、Q4、Q7、Q8、Q10、8.1。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
 
 ---

@@ -467,6 +467,101 @@ adb logcat -b all | grep -i avc
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把 bring-up 的「七件事」从「读过」推进到「讲得出」：先用 ZPD 找到自己卡在哪一区，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛同事追问与反例、第 3 轮压缩成三句话并迁移到下一颗新芯片。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 HAL 是什么、会用 `adb`/`lshal`、理解「能力声明」这个词 | 不看本文能说出「HAL 是框架与硬件之间的契约」 | 答不出先补 1.1 全景表 |
+| 最近发展区（借力可学会） | Provider 注册、Device/Session 契约、静态 metadata、流组合、vendor tag、manifest/init/sepolicy、CTS/VTS/ITS | 借助 2.1-2.8 的 `ICameraDeviceSession.hal` 行 167 / 行 245 与 `CameraCharacteristics.java:3202`，能口述「发现 → 打开 → 配流 → 出图 → 认证」五段 | 先看 2.1/2.2 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | sensor/ISP 寄存器、MIPI、时钟、电源、厂商 metadata XML 生成细节 | 知道它们属于厂商 HAL 内部即可，不要求能改 | 读第 6 章边界说明；后续再看厂商私有代码 |
+
+**先行组织者（读前 30 秒）**：把一颗新 sensor 想成「新员工入职」——先去 VINTF 报到（`manifest_cameraprovider.xml`），再去前台领工牌（`service.cpp:130` 注册 provider），接着签劳动合同（`ICameraDevice`/`ICameraDeviceSession` 契约），再交能力清单（metadata 与流组合），最后过体检（CTS/VTS/ITS）。
+
+**本专题 3 个代码锚点（记住这 3 处，bring-up 主线就散不了）**：
+1. `CameraProviderManager::initialize`（`CameraProviderManager.cpp:153`）先枚举 HIDL（`:162`）再 AIDL（`:167`）：决定框架能不能「发现」相机。
+2. `ICameraDeviceSession.hal` 行 167 的 `configureStreams` 与行 245 的 `processCaptureRequest`：决定能不能「开流」和「收请求」。
+3. `ICameraProvider.hal` 行 99 的 `getVendorTags` 与 `VendorTagDescriptor.cpp` 行 41 / 行 220：私有能力的唯一合法入口。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 HIDL、metadata、sepolicy 这些词，把「一颗新摄像头怎么被系统认出来并用起来」讲明白。
+
+**我的 30 秒人话版**：
+> 一颗新摄像头要能被手机用起来，不是把驱动写通就行，而是四件事：先到系统的人事处报到，让系统知道「有这颗摄像头」；再按约定好的流程被打开、按需要分配画面；然后如实填一张能力清单——能拍多大、能同时给几种画面、支不支持特殊格式；最后还要通过体检，证明清单和实际表现一致。清单写高了或写漏了，App 要么看不到它，要么一开就失败。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「报到」为什么 manifest 写了还不够 | `manifest_cameraprovider.xml` 行 2-18 声明 HIDL 2.6 `internal/1`，而 `service.cpp:130` 注册的是 `internal/0`；以 `lshal \| grep camera` 为准 | manifest 只负责「声明」，服务注册负责「真的在」，两者 instance 名必须一致（2.1 节） |
+| 「能力清单」写在哪、怎么被 App 看到 | `camera_metadata_tags.h` 行 298 / 470 / 908 / 1212；`INFO_SUPPORTED_HARDWARE_LEVEL`（`CameraCharacteristics.java:4661`） | 清单是 HAL 返回的静态 metadata，App 先查它再决定能开哪些流（2.3 节） |
+| 「同时给几种画面」谁说了算 | `SCALER_MANDATORY_STREAM_COMBINATIONS`（`:3202`）、并发 `:3225`、use case `:3622` | 流组合是硬约束，声明错了 `createCaptureSession` 阶段直接失败（2.4 节） |
+
+**本轮过关标准**：合上文档，能用「报到 + 签合同 + 能力清单 + 体检」讲清 bring-up 的七件事，并说出「为什么能力声明比写 open 更关键」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：manifest 都写了，为什么 `getCameraIdList` 还是为空？
+   - **答**：manifest 只是 VINTF 声明；服务还要被 hwservicemanager 注册到、进程要被 `camerahalserver.rc` 拉起、sepolicy 要放行，`CameraProviderManager::initialize` 才能枚举到。
+   - **源码证据**：`CameraProviderManager.cpp:153`（HIDL `:162` / AIDL `:167`）、`service.cpp:130` 与 `manifest_cameraprovider.xml` 行 2-18 的 instance 对照；排查用 `lshal | grep camera` 与 `dumpsys media.camera`。
+2. **追问**：能 open 成功，为什么配流还是失败？
+   - **答**：open 只验证了设备存在；`configureStreams` 要协商格式、usage、尺寸与 `HalStream.maxBuffers`，多流还受流组合约束，任一不满足就配流失败。
+   - **源码证据**：`ICameraDeviceSession.hal` 行 167 与行 245；`CameraCharacteristics.java:3202/3225/3622`（2.4 节、Q6）。
+3. **追问**：私有能力为什么不能直接塞进 `ANDROID_*` 公开 tag？
+   - **答**：会与 AOSP 已有 tag 的 id/type 冲突，且一旦发布改类型会破坏兼容；私有能力必须走 vendor tag。
+   - **源码证据**：`ICameraProvider.hal` 行 99 的 `getVendorTags` 与 `VendorTagDescriptor.cpp` 行 41 / 行 220（2.5 节）。
+4. **追问**：为什么验收顺序是 VTS → CTS → ITS，而不是反过来？
+   - **答**：VTS 验 HAL 契约（buffer/fence/metadata），CTS 验 API 行为与能力声明，ITS 验图像质量；先契约再 API 再画质，定位层次最清楚。
+   - **源码证据**：`test/vts-testcase/hal/camera`、`cts/tests/camera`、`cts/apps/CameraITS` 三处测试路径（2.8 节）。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「manifest 写了服务就会起来」→ 错。还要 `camerahalserver.rc` 拉起与 sepolicy 放行，缺一个就 `avc denied` 或进程不在（Q7、8.4 节）。
+- **反例 2**：「HAL 能 open 就算 bring-up 完成」→ 错。还要配流、出图、过认证（8.4 节）。
+- **反例 3**：「按芯片规格书把能力声明到最高档」→ 错。`INFO_SUPPORTED_HARDWARE_LEVEL` 声明过高、实际不支持 manual sensor 会被 CTS 打回（2.3 节）。
+- **反例 4**：「把厂商 metadata XML 当 AOSP 契约」→ 错。AOSP 运行时契约仍是 `camera_metadata_tags.h` + HAL 返回 metadata（8.1 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「注册、配流、出图」，说不出 `CameraProviderManager.cpp:153` 与 `service.cpp:130` 的 instance 问题 → 回看 2.1。
+2. 把「能力声明」和「实际实现」混为一谈，说不出 `SCALER_MANDATORY_STREAM_COMBINATIONS` 的作用 → 回看 2.3、2.4。
+3. 说不出 `getVendorTags` 与 `VendorTagDescriptor` 的边界，或忘了 sepolicy → 回看 2.5、2.7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 bring-up，并能把同一套五段检查迁移到新 sensor、新 ISP 或外挂摄像头。
+
+**三句话压缩版**：
+1. **是什么**：Camera HAL bring-up 是把一颗新硬件的硬件能力翻译成框架能发现、能打开、能配流、能认证的一整套契约，落到 Provider 注册、Device/Session、静态 metadata、流组合、vendor tag、manifest/init/sepolicy、CTS/VTS/ITS 七件事。
+2. **怎么走**：`CameraProviderManager.cpp:153` 枚举 Provider → `open` 行 175 拿 session → `configureStreams` 行 167 协商流 → `processCaptureRequest` 行 245 收请求 → `processCaptureResult` 回帧 → 最后按 VTS → CTS → ITS 验收。
+3. **为什么/边界**：能力声明必须与实际稳定能力一致，宁低勿虚报；sensor/ISP 内部与厂商 XML 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条竖线分左右：左边「硬件 Sensor/ISP」，右边「CameraService/Camera2」。中间画四个方框：`manifest/init/sepolicy` → `Provider` → `ICameraDeviceSession`（标 `configureStreams` 行 167、`processCaptureRequest` 行 245）→ `metadata + 流组合`。底部再画一层「CTS / VTS / ITS」，并从 `Vendor Tag` 拉一条虚线接 `getVendorTags` 行 99。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：换成接入一颗新 ISP 或新外挂摄像头，这套框架哪几段不变、哪几段换？
+- 参考思路：不变的是「发现 → 打开 → 配流 → 出图 → 认证」五段与检查命令（`lshal`、`dumpsys media.camera`）；换的是 sensor/ISP 对接落点（2.6 节）与 metadata 的具体取值。仍按 `camera_metadata_tags.h` 与 `SCALER_MANDATORY_*` 声明，不按规格书虚报。
+- **参考思路的正确性提示**：本文行号均来自 Android 13 / TP1A 基线，新平台请按对应源码复核。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「发现 → 打开 → 配流 → 出图 → 认证」五段，并给每段配一个检查命令。
+2. 解释 manifest 的 instance 与 `service.cpp:130` 不一致时如何定位，为什么不能只信 manifest。
+3. 给定「HAL 能 open 但 `createCaptureSession` 失败」，用 `ICameraDeviceSession.hal` 行 167 与流组合说明排查顺序。
+
+**回到原文补课路径**：
+- 服务发现：回看 2.1、Q2、Q7。
+- 契约与配流：回看 2.2、Q6、2.4。
+- metadata / vendor tag：回看 2.3、2.5。
+- 验收与边界：回看 2.8、第 6 章；故障排查见 `20_troubleshooting`，权限见 `18_camera_security`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

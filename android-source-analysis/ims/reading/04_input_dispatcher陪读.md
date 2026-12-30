@@ -38,6 +38,48 @@
 | 5000ms 常量 | `frameworks/native/libs/input/android/os/IInputConstants.aidl` | 26 |
 | 倍率函数 | `源码根目录\system\libbase\include\android-base\properties.h` | 100-102 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant SRC as 事件源 reader 下游
+    participant DISP as InputDispatcher
+    participant CONN as Connection
+    participant APP as App 进程
+    participant SF as SurfaceFlinger
+    participant JNI as NativeInputManager
+    participant IMS as InputManagerService
+    participant ANC as AnrController
+    SRC->>DISP: enqueueInboundEventLocked 入 mInboundQueue 行 1006 1008
+    SF->>DISP: onWindowInfosChanged 行 6364
+    DISP->>DISP: setInputWindowsLocked 行 6382 并 wake 行 6386
+    DISP->>DISP: dispatchOnce 行 630 命令优先 行 638-640
+    DISP->>DISP: dispatchOnceInnerLocked 取 mPendingEvent 行 800-801
+    alt motion 事件
+        DISP->>DISP: dispatchMotionLocked 行 1680 按 source 分叉
+    else key 事件
+        DISP->>DISP: dispatchKeyLocked 行 1518
+    end
+    DISP->>DISP: 丢弃判定 POLICY DISABLED APP_SWITCH STALE BLOCKED 行 816-890
+    DISP->>DISP: findFocusedWindowTargetsLocked 或 findTouchedWindowTargetsLocked 行 1915 2036
+    DISP->>DISP: dispatchEventLocked 遍历目标 行 1799 1813-1817
+    DISP->>CONN: prepareDispatchCycleLocked 入 outboundQueue 行 2933 3170
+    DISP->>CONN: startDispatchCycleLocked 发布 行 3260
+    CONN->>APP: publishKeyEvent 写 socket 行 3287
+    CONN->>CONN: 移出 outbound 入 waitQueue 行 3430-3434
+    DISP->>DISP: mAnrTracker insert timeoutTime 行 3436
+    APP-->>CONN: Finished 回执 行 3574
+    CONN->>DISP: finishDispatchCycleLocked 行 3583
+    DISP->>DISP: mAnrTracker erase 行 5803
+    alt 超时未 ACK
+        DISP->>DISP: processAnrsLocked 取 firstTimeout 行 715 726 729
+        DISP->>JNI: sendWindowUnresponsiveCommandLocked 行 5990 走 policy 回调
+        JNI->>IMS: notifyWindowUnresponsive 行 831 到 IMS 行 2929
+        IMS->>ANC: 经 InputManagerCallback 行 103
+        ANC->>ANC: inputDispatchingTimedOut 行 127
+    end
+```
+**看图要点**：全局串起三条线——窗口信息经 SurfaceFlinger 进入、事件经入队/丢弃/选目标/发布 cycle 走三级队列、ACK 超时则从 native 一路通知到 Java `AnrController`；核心是 `mInboundQueue`、`outboundQueue`、`waitQueue` 与 `mAnrTracker` 的配合。
+
 ---
 
 ## Stage 1：构造——Looper、窗口信息源、厂商定制块
@@ -57,6 +99,27 @@
 3. 参数名是 `allowNonCallbacks`（`utils/Looper.h` 行 234）：`false` 表示**注册 fd 必须带回调**，不允许「无回调的裸 fd」；dispatcher 只用它做 `pollOnce` 与唤醒，不拿它管事件 fd。
 4. 行 589-590 `DispatcherWindowListener` 注册到 `SurfaceComposerClient`——**窗口信息（焦点/触摸区域）来自 SurfaceFlinger 汇总**，dispatcher 不自己维护窗口栈。
 5. 厂商定制。`dlopen` 加载 `PowerHal_TouchBoost`，属本基线增强，首次阅读整段跳过不影响主链。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant FACT as InputDispatcherFactory
+    participant DISP as InputDispatcher
+    participant LOOP as Looper
+    participant SF as SurfaceComposerClient
+    participant IMS as InputManagerService
+    participant JNI as NativeInputManager
+    FACT->>DISP: new InputDispatcher 构造 行 545-600
+    DISP->>DISP: 默认超时 5000ms 乘 ro.hw_timeout_multiplier 行 86-88
+    DISP->>DISP: mDispatchEnabled 初始置 false 行 558
+    DISP->>LOOP: new Looper false 必须带回调 行 568
+    DISP->>SF: addWindowInfosListener 注册监听器 行 589-590
+    DISP->>DISP: 厂商定制 dlopen PowerHal_TouchBoost 行 572-584
+    IMS->>JNI: setInputDispatchMode 行 1759-1760
+    JNI->>DISP: setInputDispatchMode 写 mDispatchEnabled 行 1003-1004
+    Note over DISP: 构造不起线程 start 在 行 614-617
+```
+**看图要点**：构造只初始化超时、Looper、窗口信息监听与厂商块，`mDispatchEnabled` 默认 false 要等运行期 `setInputDispatchMode` 从 Java 下发才打开。
 
 **自测问题**：
 - `STALE_EVENT_TIMEOUT` 为什么是「10 秒 × 倍率」而不是固定 10 秒？（答：行 95，车厂会整体放大超时容限。）
@@ -82,6 +145,29 @@
 4. 锁外。行 658 释放锁后才 `pollOnce`（663），缩短持锁时间，避免 App 回 ACK 写 socket 时被阻塞。
 5. 给测试/诊断用：表示当前既无命令也无事件，进入无限等待。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant LOOP as Looper
+    DISP->>DISP: dispatchOnce 行 630 持锁 行 633
+    DISP->>DISP: mDispatcherIsAlive notify_all 行 634
+    alt haveCommandsLocked 为 false
+        DISP->>DISP: dispatchOnceInnerLocked 派发一颗事件
+    else 有命令待执行
+        DISP->>DISP: 跳过派发 行 638-640
+    end
+    DISP->>DISP: runCommandsLockedInterruptable 行 644-645
+    alt 刚执行过命令
+        DISP->>DISP: nextWakeupTime 置 LONG_LONG_MIN 行 638-640
+    end
+    DISP->>DISP: processAnrsLocked 取最近 ANR 到期点 行 650 651
+    DISP->>DISP: mDispatcherEnteredIdle notify_all 行 656
+    DISP->>DISP: 释放锁 行 658
+    DISP->>LOOP: pollOnce 锁外执行 行 663
+```
+**看图要点**：`dispatchOnce` 一轮严格按「命令优先 → 派发 → 命令 → ANR 扫描取最小超时 → 锁外 `pollOnce`」排序，ANR 不需要独立线程，超时直接并入 poll 的等待时长。
+
 **自测问题**：
 - 如果 `processAnrsLocked()` 返回 `LONG_LONG_MIN`，下一轮会怎样？（答：立即唤醒，马上处理 ANR。）
 - `mDispatcherIsAlive.notify_all()`（634）与 reader 的同类调用是什么关系？（答：两套并列的 native 存活心跳，`InputManager::monitor` 分别询问。）
@@ -105,6 +191,29 @@
 3. 五个来源：`POLICY`（无 `PASS_TO_USER`，816-817）、`DISABLED`（819）、`APP_SWITCH`（883/900/916）、`STALE`（886-887/902-903/921-922）、`BLOCKED`（890/906）。另有 `NO_POINTER_CAPTURE` 等特定分支（1429）。
 4. 行 941-943：`currentTime - entry.eventTime >= mStaleEventTimeout`，用的是**事件自身的时间戳**，不是入队时间。
 5. 行 1013-1015：`LOG_ALWAYS_FATAL_IF((entry.policyFlags & POLICY_FLAG_TRUSTED) == 0)`——KEY 事件必须来自真实设备。行 1028 在 app switch 键抬起时 `mAppSwitchDueTime = eventTime + APP_SWITCH_TIMEOUT`（500ms，行 93）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    DISP->>DISP: dispatchOnceInnerLocked 行 746
+    alt mInboundQueue 为空
+        DISP->>DISP: 尝试合成按键重复 行 783-792
+    else 队列非空
+        DISP->>DISP: 从 mInboundQueue 取队首并 pop 赋给 mPendingEvent 行 800-801
+    end
+    DISP->>DISP: 丢弃判定 POLICY 无 PASS_TO_USER 行 816-817
+    DISP->>DISP: 丢弃判定 DISABLED 行 819
+    DISP->>DISP: 丢弃判定 APP_SWITCH 行 883
+    DISP->>DISP: 丢弃判定 STALE 比较 eventTime 行 941-943
+    DISP->>DISP: 丢弃判定 BLOCKED 行 890
+    alt 未被丢弃
+        DISP->>DISP: KEY 事件断言 TRUSTED 行 1013-1015
+        DISP->>DISP: app switch 键抬起设 mAppSwitchDueTime 行 1028
+    end
+    DISP-->>DISP: 返回 done 值
+```
+**看图要点**：`mPendingEvent` 是当前正在处理的那一颗事件而不是队列，入队后先过五类丢弃判定（POLICY/DISABLED/APP_SWITCH/STALE/BLOCKED），STALE 比较的是事件自身 `eventTime`。
 
 **自测问题**：
 - STALE 与 ANR 的区别？（答：STALE 在派发前按事件时间丢弃；ANR 在派发后等 ACK 超时。）
@@ -130,6 +239,31 @@
 4. `PAUSE_DISPATCHING`（2186-2189）、连接不响应 `hasResponsiveConnectionLocked`（2193-2197）、遮挡导致的不信任触摸（2203-2204）。
 5. 防止恶意/异常窗口盖住别人偷事件：`computeTouchOcclusionInfoLocked` 算出遮挡关系，`isTouchTrustedLocked` 判定是否可信，不可信则跳过该窗口。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    DISP->>DISP: dispatchMotionLocked 行 1680
+    alt isPointerEvent 为真
+        DISP->>DISP: findTouchedWindowTargetsLocked 行 1707-1709
+        DISP->>DISP: 跳过 PAUSE_DISPATCHING 与不可信触摸 行 2186-2204
+    else 非 POINTER
+        DISP->>DISP: findFocusedWindowTargetsLocked 行 1712-1713
+        alt 有聚焦 App 无聚焦窗口
+            DISP->>DISP: 设 mNoFocusedWindowTimeoutTime 返回 PENDING 行 1944-1956
+        else 窗口出现
+            DISP->>DISP: resetNoFocusedWindowTimeoutLocked 行 1969
+        end
+    end
+    alt 结果为 PENDING
+        DISP-->>DISP: return false 保留 mPendingEvent 行 1715
+    else TARGET_MISMATCH
+        DISP-->>DISP: return true 丢弃事件 行 1720
+    end
+    Note over DISP: 既无聚焦 App 也无聚焦窗口直接 FAILED 行 1927-1931
+```
+**看图要点**：`dispatchMotionLocked` 按 source 二选一——POINTER 走触摸命中测试、按键走焦点窗口；无焦点窗口时等并记超时，`PENDING` 保留事件而 `TARGET_MISMATCH` 丢弃。
+
 **自测问题**：
 - 既没有聚焦 App 也没有聚焦窗口时怎么办？（答：1927-1931 直接 `FAILED`，日志说明 drop。）
 - 为什么触摸查找要处理「窗口连接不响应」？（提示：卡死的 App 不应继续吞掉触摸，2193-2197。）
@@ -153,6 +287,33 @@
 3. 行 3273 `deliveryTime = currentTime`，3274-3275 `timeoutTime = currentTime + getDispatchingTimeoutLocked(connection)`。**是**，waitQueue 之后就是按这个时刻判超时。
 4. 行 3430-3432 从 outbound 删除，3434 `waitQueue.push_back`，3436-3437 只有 `connection->responsive` 才 `mAnrTracker.insert(timeoutTime, token)`。
 5. App 回 `Finished`（3574/3580）→ `finishDispatchCycleLocked`（3583）→ post 命令（3497-3500）→ `doDispatchCycleFinishedCommand`（5761）里 5803 `mAnrTracker.erase(...)`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant CONN as Connection
+    participant APP as App 进程
+    DISP->>DISP: dispatchEventLocked 遍历 inputTargets 行 1813-1817
+    loop 每个目标 Connection
+        DISP->>CONN: prepareDispatchCycleLocked 行 2933
+        CONN->>CONN: outboundQueue push_back 行 3170 记录 wasEmpty 行 3006
+        alt 原 outboundQueue 为空
+            DISP->>CONN: startDispatchCycleLocked 行 3023-3024
+        end
+        CONN->>CONN: deliveryTime 行 3273 与 timeoutTime 行 3274-3275
+        CONN->>APP: publish 事件到 socket 行 3287 3333
+        CONN->>CONN: outbound 移除并 waitQueue push_back 行 3430-3434
+        alt connection responsive
+            CONN-->>DISP: mAnrTracker insert timeoutTime 行 3436-3437
+        end
+    end
+    APP->>CONN: sendFinishedSignal 回执 行 3574 3580
+    CONN->>DISP: finishDispatchCycleLocked 行 3583
+    DISP->>DISP: post 命令 行 3497-3500 并执行 行 5761
+    DISP->>DISP: mAnrTracker erase 行 5803
+```
+**看图要点**：一个事件按目标 `Connection` 逐个走 `outboundQueue → 发布 → waitQueue`，`timeoutTime` 在发布前算出并只在 connection responsive 时登记 `mAnrTracker`，ACK 回来后在 `doDispatchCycleFinishedCommand` 里 erase。
 
 **自测问题**：
 - `getDispatchingTimeoutLocked` 优先用谁的 timeout？（答：monitor 连接用 `mMonitorDispatchingTimeout`（557/736），窗口用窗口自身的 timeout，否则默认值。）
@@ -199,6 +360,33 @@ adb shell dumpsys input | sed -n '/Input Dispatcher State/,$p'               # �
 adb shell dumpsys input | grep -i "not responding"                           # reason 来自 5870
 adb shell dumpsys input | grep -iE "FocusedWindow|FocusedApplication"        # 对照 Stage 4
 ```
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DISP as InputDispatcher
+    participant JNI as NativeInputManager
+    participant IMS as InputManagerService
+    participant IMC as InputManagerCallback
+    participant ANC as AnrController
+    DISP->>DISP: processAnrsLocked 行 698 检查无焦点窗口与连接超时 行 702-729
+    DISP->>DISP: firstTimeout 行 715 置 responsive false 行 726
+    DISP->>DISP: onAnrLocked 行 729
+    alt waitQueue 为空
+        DISP->>DISP: 已恢复不报 ANR 行 5855
+    else waitQueue 非空
+        DISP->>DISP: 拼 reason 字符串 行 5870-5874
+        DISP->>DISP: processConnectionUnresponsiveLocked 行 5973
+        DISP->>JNI: sendWindowUnresponsiveCommandLocked 行 5990 走 policy
+        JNI->>IMS: notifyWindowUnresponsive 行 831 到 IMS 行 2929
+        IMS->>IMC: mWindowManagerCallbacks notifyWindowUnresponsive 行 2931
+        IMC->>ANC: notifyWindowUnresponsive 行 103-105
+        ANC->>ANC: inputDispatchingTimedOut 行 127
+        Note over ANC: 超时 5000ms 乘 ro.hw_timeout_multiplier 行 86-88
+    end
+    Note over DISP,ANC: 动手验证 getprop ro.hw_timeout_multiplier 与 dumpsys input 查 Last ANR state
+```
+**看图要点**：native 一段是 `processAnrsLocked → onAnrLocked → processConnectionUnresponsiveLocked → sendWindowUnresponsiveCommandLocked` 走 policy，Java 一段经 JNI、IMS、`InputManagerCallback` 再到 WMS 的 `AnrController` 翻译 token 并调 `inputDispatchingTimedOut`。
 
 **自测问题**：
 - `waitQueue` 很长但没有超过 `timeoutTime`，会报 ANR 吗？（答：不会；只有最早的超时点到期才触发，715。）

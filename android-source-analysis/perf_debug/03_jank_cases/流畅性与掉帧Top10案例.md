@@ -452,3 +452,98 @@ Android 14/15/16 的 ARR/FrameTargeter、HWC composer3、16KB 等变化见 `sf/1
 - 工具命令与 WinScope 用法：`perf_debug/02_tools`。
 - 显示异常案例：`perf_debug/04_display_cases`。
 - 名词解释：`perf_debug/05_glossary`。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节不新增案例，而是把「看过 10 个案例」变成「能独立判责」：先用最近发展区（ZPD）定位缺的脚手架，再做费曼三轮——第 1 轮讲给门外汉、第 2 轮讲给同事扛追问、第 3 轮讲给面试官并迁移到新场景。每轮都要能落到「源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 屏幕按 VSync 刷新；App 画、SF 合、HWC 送屏；掉帧就是某拍没赶上 | 不看本文能说出「一帧从生产到上屏要过哪几段」 | 答不出先补 1.1 与 `sf/02_display_pipeline` |
+| 最近发展区（借力可学会） | `Choreographer#doFrame` 的固定回调顺序、SF `commit`/`composite`/`sample`、BufferQueue 四步与背压、HWC `validateDisplay`/`presentDisplay`、FrameTimeline 的 jank 类型、`Transition` 打断状态机、三工具取证顺序、指标口径 | 借 2.1-2.8 的源码锚点与第 3 章时间轴，能对任意一帧标出五段耗时并判断责任层 | 先看 2.1/2.2 → 合上文档口述「一帧五段」→ 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | GPU 驱动内部、面板时序、厂商 HWC 实现、具体 SoC 的热与功耗策略 | 知道它们是观测点之外的边界即可 | 读第 6 章边界说明；后续看 `hwc/` 与 `sf/10_version_diff` |
+
+**先行组织者（读前 30 秒）**：把一帧想成一条流水线：App 主线程按 `Choreographer#doFrame` 的节拍依次跑输入、动画、遍历、提交；画好的帧经 `queueBuffer` 交给 SF；SF 在 VSync 到达时先 `commit` 再 `composite`；HWC 用 `validateDisplay` 决定谁来合、`presentDisplay` 送出。任何一段超过 `expected present time`，FrameTimeline 就把它记成一次 jank。
+
+**本专题 3 个源码锚点（记住这 3 处，判责就有依据）**：
+1. `Choreographer.java:752-833` 的 `doFrame`：按 `CALLBACK_INPUT` → `CALLBACK_ANIMATION` → `CALLBACK_TRAVERSAL` → `CALLBACK_COMMIT` 顺序回调；`:290` 的 `mFrameIntervalNanos` 是帧预算。
+2. `Scheduler/MessageQueue.cpp:51-61`：`commit`（行 56）→ `composite`（行 60）→ `sample`（行 61），这是 SF 每拍的主循环。
+3. `HWC2.cpp:543` / `:417`：`validateDisplay` 决定 device/client 合成，`presentDisplay` 提交并返回 present fence。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `BufferQueue`、`FrameTimeline`、`fence` 这些词，把「为什么会掉帧、怎么知道是谁慢」讲明白。
+
+**我的 30 秒人话版**：
+> 屏幕每 16.6 毫秒就要换一张图（60Hz）。一张图要先由 App 画好、交给系统仓库暂存、再由合成器拼成整屏、最后送进屏幕。这几步是一条流水线，哪一步慢过了节拍，屏幕就只好把上一张再显示一次，看起来就是卡一下。判断谁慢，要看同一拍里每一段用了多久：App 画图那段长了就是 App 的锅，拼合那段长了就是合成器的锅，送屏那段长了就是显示链路的锅。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| App 一拍里到底按什么顺序干活 | `Choreographer.java:752-833` 的 `doFrame` 依次回调 `CALLBACK_INPUT`、`CALLBACK_ANIMATION`、`CALLBACK_TRAVERSAL`、`CALLBACK_COMMIT` | 任何一段超时都会挤压后面的阶段，先看 `doFrame` 内部切片 |
+| 仓库为什么会卡住 App | `BufferQueueProducer.cpp:454/882` 的 `dequeueBuffer`/`queueBuffer` 与 `BufferQueueConsumer.cpp:78/442` 的 `acquireBuffer`/`releaseBuffer`（2.3 节） | 槽位有限，消费者不 release，生产者就卡在 `dequeueBuffer` |
+| 怎么区分 App 慢、合成慢还是显示慢 | `FrameTimeline/FrameTimeline.cpp` 记录每帧的 token 与 jank type：`AppDeadlineMissed`/`SurfaceFlingerDeadlineMissed`/`DisplayDeadlineMissed`（2.5 节） | 先看 jank 类型，再回到对应的线程切片 |
+
+**本轮过关标准**：合上文档，能用「流水线五段」讲清 App → 仓库 → 合成 → 送屏，并说出「为什么 SF 重复合成不一定是 SF 的错」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：只看 `doFrame` 超过 16.6ms，就能说是 App 的锅吗？
+   - **答**：不一定。`doFrame` 包含 input/animation/traversal/commit，要展开看内部是哪段长；如果长在 `onBind`/布局/IO 才是 App 主线程，如果短但 RenderThread `DrawFrame` 长，则查 GPU/绘制。
+   - **源码证据**：`Choreographer.java:752-833`（2.1 节）、Q1、8.1 节易错点 2。
+2. **追问**：SF 的 `composite` 在 `SurfaceFlinger.cpp:2630`，`MessageQueue.cpp:57-61` 的行循环怎么配合？本基线里 `SurfaceFlinger.cpp:2362` 能当帧循环入口吗？
+   - **答**：不能。`MessageQueue::Handler::handleMessage` 先在行 56 调 `commit`，行 60 调 `composite`，行 61 调 `sample`；`SurfaceFlinger.cpp:2362` 是 MTK 的 `MSYNC` 钩子，不是 AOSP 帧循环入口，不要在这里下结论。
+   - **源码证据**：`Scheduler/MessageQueue.cpp:51-61`、`SurfaceFlinger.cpp:2630`、`:3226`、2.2 节「本基线校正」。
+3. **追问**：怎么证明是 HWC 回退 client 合成导致的掉帧？
+   - **答**：`dumpsys SurfaceFlinger` 看 composition type（DEVICE/CLIENT）与 `--timestats` 的 GPU 时间；Perfetto 看 `GPU completion`/`RenderEngine`/`composite`；WinScope 看 Layer 的数量、格式、缩放、secure。根因是 plane 不足、格式不支持、缩放超限或 secure/DRM。
+   - **源码证据**：`HWC2.cpp:543` 的 `validateDisplay`、`HWC2.cpp:417` 的 `presentDisplay`、`HWComposer.cpp:516` 的 `presentAndGetReleaseFences`、2.4 节、Q6。
+4. **追问**：三缓冲/背压为什么会出现「越滑越卡」？
+   - **答**：生产者过快或消费者 `release` 慢，槽位耗尽后 `dequeueBuffer` 阻塞，App 主线程被卡在取槽上；要用 `dumpsys SurfaceFlinger` 看槽位、Perfetto 看 `dequeueBuffer` 等待与 `acquireBuffer`/`releaseBuffer`。
+   - **源码证据**：`BufferQueueProducer.cpp:454/882`、`BufferQueueConsumer.cpp:78/442`、2.3 节、Q8。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「掉帧就是 SF 的锅」→ 错。先用 FrameTimeline 分 App/SF/Display；App 没 queue 新帧时 SF 只能重复合成旧帧（8.1、8.5）。
+- **反例 2**：「三缓冲一定更流畅」→ 错。三缓冲增加延迟，背压时也会卡（8.5 节面试陷阱、Q8）。
+- **反例 3**：「同样 16ms 的帧耗时，早到和晚到一样」→ 错。要对照 `expected present time` 看是否赶在 deadline 前（8.1 节易错点 3）。
+- **反例 4**：「在动画播放中看层级就能判断层级错乱」→ 错。动画期间层级会临时变化，应在动画结束后再看（8.1 节易错点 4）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `doFrame` 到 `present` 的五段（`doFrame`、`DrawFrame`、`queueBuffer`、`composite`、`presentDisplay`）→ 回看第 3 章读法、2.1-2.5。
+2. 把 `FrameTimeline` 的四种 jank type 与责任层对应错 → 回看 2.5、2.8。
+3. 复测时换了场景或口径还说「好了」→ 回看 8.4 指标口径表与第 1.3 节第 5 步。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一判责框架迁移到「转场卡顿」或「冷启动首帧慢」等新场景。
+
+**三句话压缩版**：
+1. **是什么**：流畅性就是每一帧在 `expected present time` 前完成「App 生产 → `queueBuffer` → SF `commit`/`composite` → HWC `presentDisplay`」；任何一拍超时即 jank。
+2. **怎么走**：VSync 到来 → `Choreographer#doFrame`（`Choreographer.java:752-833`）→ `DrawFrame` → `queueBuffer` → SF 在 `MessageQueue.cpp:56/60` 先 `commit` 后 `composite` → HWC `validateDisplay`/`presentDisplay` → 面板；`FrameTimeline` 用 token 把各段对齐并判 jank type。
+3. **为什么/边界**：责任层由 jank type 与最长 slice 决定；GPU 驱动、面板时序、厂商 HWC 属观测边界；修复必须同口径复测（8.4 指标口径）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 从左到右画五个方框：`App main`（内含 `doFrame` 的 INPUT/ANIMATION/TRAVERSAL/COMMIT 分段）→ `BufferQueue`（画 `dequeue 454`/`queue 882` 与 `acquire 78`/`release 442`）→ `SF`（`MessageQueue` 的 `commit 56` → `composite 60` → `sample 61`）→ `HWC`（`validateDisplay 543` → `presentDisplay 417`）→ `Panel`；在整条线上方画一条 VSync 节拍线，在任一超时处画红色竖线标出对应 jank type。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：快速返回时转场动画被打断、卡顿，如何沿用同一判责框架？
+- 参考思路：同——仍按「App 生产 / BufferQueue / SF / HWC / 系统资源」分层，用 WinScope 看 Transition 状态（`mState`）、Perfetto 看 `Transition` slice 与 App 主线程、dumpsys 看窗口可见性与 `dumpsys activity transitions`；不同——这里多了一层「旧动画是否 `abort`、新动画是否等 `onTransactionReady`」的判定，见 2.6 节 `Transition.java:481/619/641`。
+- **参考思路的正确性提示**：`TransitionController.java:90` 的 `mPlayingTransitions` 与 `Transition.java:184` 的 `mState` 是本文引用的锚点；具体 merge/finish 行为以目标版本源码为准（8.3 节版本差异）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「一帧五段」时间轴并标出 `doFrame`、`DrawFrame`、`composite`、`presentDisplay` 对应的源码位置与关键行。
+2. 解释 `AppDeadlineMissed`/`SurfaceFlingerDeadlineMissed`/`DisplayDeadlineMissed` 各自的第一嫌疑与下一步取命令，并说出一种容易误判的情况。
+3. 给定「列表滑动掉帧」，按第 1.3 节五步写出取证顺序与「同口径复测」要固定的指标（jank 率、P90 帧耗时、dropped frames）。
+
+**回到原文补课路径**：
+- 一帧时间轴与核心代码：回看 2.1-2.5、第 3 章读法。
+- 打断与 Transition：回看 2.6、Q3。
+- 三工具取证：回看 2.7、第 5 章与 `perf_debug/02_tools`。
+- 案例与口径：回看第 4 章 Q1-Q10、8.4 指标口径表、8.5 面试陷阱。

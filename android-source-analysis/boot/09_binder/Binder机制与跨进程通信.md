@@ -451,6 +451,97 @@ Binder 线程池与 Java `Looper` 是两套线程模型：Binder 线程处理 IP
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 Binder 的四层结构再复述一遍，而是把「知道有 transact」变成「能讲清代理 / 驱动 / 本地对象、一次拷贝与失败模式」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到 ANR / DEAD_OBJECT 排障。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程间通信的基本概念；客户端 / 服务端模型；函数调用与序列化的直觉 | 不看本文能说出「跨进程为什么不能直接传指针」 | 答不出先补 `boot/03_servicemanager` 的名字服务 |
+| 最近发展区（借力可学会） | `ProcessState` 初始化与 `mmap`、`BINDER_VM_SIZE` 与默认 15 线程、`transact` 发送路径、`BBinder::onTransact` 分派、`Parcel` 的 `writeStrongBinder`/`writeFileDescriptor`、`servicemanager` 三个方法、`linkToDeath`、oneway、AIDL/HIDL 与三套名字服务、失败模式表 | 借助 1.4 图与 2.1-2.9 锚点，能复述「一次调用在用户态与内核之间怎么走」 | 先看 1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 内核 `binder.c` 的 `binder_ioctl`、`binder_transaction`、红黑树、`binder_node` 实现 | 知道本基线未带内核源码、只需讲机制即可 | 读 1.5 节与第 6 章边界说明；后续看 `boot/03_servicemanager` |
+
+**先行组织者（读前 30 秒）**：把 Binder 想成「带身份与对象引用的快递系统」——寄件人（客户端）手里只有收件人的编号（handle），把要办的事写成一张标准清单（Parcel）交给快递（内核）；快递按编号找到收件人进程里的柜台（`BBinder`），柜台按清单上的业务编号（code）分派给具体办事员，办完把回执寄回。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `frameworks/native/libs/binder/ProcessState.cpp` 行 47 的 `BINDER_VM_SIZE`、行 48 的 `DEFAULT_MAX_BINDER_THREADS 15`、行 503 的 `mmap`。
+2. `frameworks/native/libs/binder/BpBinder.cpp` 行 275 的 `transact`、`IPCThreadState.cpp` 行 706 的 `transact`、`Binder.cpp` 行 595 的 `BBinder::onTransact`。
+3. `frameworks/native/libs/binder/Parcel.cpp` 行 1203 `writeStrongBinder`、行 1240 `writeFileDescriptor`、行 1903 `readStrongBinder`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Parcel、handle、mmap 这些词，讲清「两个程序怎么像调本地函数一样互相调用」。
+
+**我的 30 秒人话版**：
+> 两个程序不能直接调对方的函数，因为各自有各自的内存。于是系统规定：每个程序先把一块公共收件区准备好；调用方把「要找谁、要办哪件事、带什么参数」打包成一份清单，交给内核里的快递；快递照着编号找到对方，对方从自己的收件区读出清单，按清单上的编号分派给对应处理函数，再把结果打包寄回。找「谁是谁」的电话簿只在第一次查地址时用，后面办事不经过它。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么说「一次拷贝」 | `ProcessState.cpp:47/503` 的 `mmap`、`Parcel` 的紧凑序列化（2.1、2.4 节、Q1） | 数据从发送方用户态拷进内核一次，接收方直接读映射区，省掉 socket 的多次拷贝；但大对象仍受事务上限 |
+| 服务端怎么知道要执行哪个方法 | 看 `BBinder::onTransact`（`Binder.cpp:595`）与 code 分派（2.3 节） | 跨进程不能传函数指针，接口内用稳定的整数 `code` 区分方法 |
+| 服务进程死了客户端会怎样 | `BpBinder::linkToDeath`（`:326`）与 `sendObituary`（`:400`）、`DEAD_OBJECT`（2.6 节、Q6） | 内核发 `BR_DEAD_BINDER`，客户端回调 `binderDied`；旧代理失效，必须重新 `getService` |
+
+**本轮过关标准**：合上文档，能用「编号 + 清单 + 收件区 + 回执」讲清一次 transact，并说出「servicemanager 只在什么时候参与」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么 Binder 比 socket/pipe 快？快在哪、边界在哪？
+   - **答**：`ProcessState` 用 `mmap` 把内核缓冲区映射到接收进程（`ProcessState.cpp:503`），数据只需一次拷贝；`Parcel` 紧凑序列化减少解析开销。但快是相对的：`BINDER_VM_SIZE` 是进程级接收映射大小，不是单次事务上限，大对象受内核 buffer 限制，应改用 `SharedMemory`/fd。
+   - **源码证据**：2.1 节、Q1、Q2；`ProcessState.cpp:47/503`。
+2. **追问**：业务调用时 servicemanager 参与吗？它到底做什么？
+   - **答**：只在 `addService` / `getService` / `listServices` 时参与（`ServiceManager.cpp:232/295/349`）；业务调用由客户端直接经 `/dev/binder` 到服务端，不经过 servicemanager；服务端重启后旧代理失效，客户端要重新 `getService` 并重新 `linkToDeath`。
+   - **源码证据**：1.4 节评述、2.5 节、Q4；`ServiceManager.cpp:232/295/349`、`main.cpp:129/134`。
+3. **追问**：`linkToDeath` 有什么边界？注册成功就代表服务活着吗？
+   - **答**：不是。`linkToDeath` 必须在拿到代理后、使用前注册；服务端已经死亡时注册会立刻收到死亡通知；死亡回调运行在 Binder 线程，不能做重活；回调后旧代理一直报 `DEAD_OBJECT`，需要重新获取。
+   - **源码证据**：2.6 节、Q6；`BpBinder.cpp:326/400`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Binder 是另一种 socket」→ 错。它是对象引用 + 事务模型，不是字节流（8.1 节）。
+- **反例 2**：「servicemanager 转发业务数据」→ 错。它只做名字到 handle 的映射（8.1 节、Q4）。
+- **反例 3**：「oneway 一定不丢」→ 错。线程池满或进程死亡时 oneway 也会排队、丢失或延迟（8.4 节、Q8）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `BpBinder`（代理，持有 handle）与 `BBinder`（本地对象，`onTransact`）的分工 → 回看 2.3、Q3。
+2. 把 `BINDER_VM_SIZE` 当成单次事务上限 → 回看 2.1、Q2。
+3. 拿到 `TransactionTooLargeException` 只会加内存 → 回看 2.9 表、Q2、Q5 的 fd 传递。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 Binder，并能把同一框架迁移到「主线程同步 Binder 调用导致 ANR」的排查。
+
+**三句话压缩版**：
+1. **是什么**：Binder 是内核驱动 + 用户态库 + servicemanager 名字服务 + AIDL/HIDL 契约组成的跨进程对象系统。
+2. **怎么走**：客户端拿 `IBinder` 代理 → `Parcel` 写参数（`Parcel.cpp:1203/1240`）→ `BpBinder::transact`（275）→ `IPCThreadState::transact`（706）发 `BC_TRANSACTION` → 内核按 handle 找目标 → 服务端 `BBinder::onTransact`（`Binder.cpp:595`）按 code 分派 → 回执走 `BR_REPLY`；注册走 `ServiceManager.cpp:232/295/349`。
+3. **为什么/边界**：一次拷贝 + 对象/fd 传递换来高效与身份携带；默认 15 线程、大对象受事务上限、oneway 不可靠；内核 binder.c 实现属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画客户端方框（写「IBinder 代理 / BpBinder handle」），中间画内核方框（写「binder 驱动：一次拷贝、handle 翻译、死亡通知」），右边画服务端方框（写「Binder 线程池 / BBinder::onTransact 595」）；三条横向箭头：`BC_TRANSACTION`、`BR_TRANSACTION`、`BR_REPLY`；在左下方画一个电话簿小框 `servicemanager`，只连 `addService 295` 与 `getService 232` 两条虚线；在客户端侧画 `linkToDeath 326 → sendObituary 400` 一条弧线。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一个 App 在主线程同步调用某个系统服务后频繁 ANR，怎么用 Binder 模型定位？
+- 参考思路：同步 `transact` 会等 `BR_REPLY`；若服务端 Binder 线程池（默认 15，`ProcessState.cpp:48`）被慢请求占满，新请求就排队；调用发生在主线程且超过输入/服务超时就会 ANR。排查看 `dumpsys binder`、`/sys/kernel/debug/binder`、`/data/anr/traces.txt`、`logcat` 的 `binder` 关键字、`dumpsys activity` 主线程栈；服务端慢业务要改 oneway 或丢到工作线程。另注意 Binder 线程与 Java `Looper` 是两套线程模型，回调要切回目标线程。
+- **参考思路的正确性提示**：判据与命令来自 Q7、2.9 节、8.2 节与 8.6 节。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出一次 transact 的用户态 / 内核路径，并标出至少 5 个行号。
+2. 解释 `BINDER_VM_SIZE`、默认 15 线程、`linkToDeath` 分别解决什么问题、各自边界是什么。
+3. 给定「调用返回 `DEAD_OBJECT`」，按 `service list`、`linkToDeath`、服务端 crash 日志、重连的步骤写出排查与修复。
+
+**回到原文补课路径**：
+- 四层结构与初始化：回看 1.4 图、2.1-2.3。
+- Parcel 与名字服务：回看 2.4、2.5、2.8。
+- 死亡通知、oneway 与失败模式：回看 2.6、2.7、2.9、Q6、Q8。
+- 调试与边界：回看 8.2、8.6；名字服务见 `boot/03_servicemanager`，消息循环见 `boot/10_handler`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

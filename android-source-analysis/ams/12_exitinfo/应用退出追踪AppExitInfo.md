@@ -535,6 +535,106 @@ adb logcat -s ActivityManager | grep -iE "exit|kill|died"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节把「知道有个退出原因接口」推进到「讲得出多源交叉校验、内存加落盘双份、原因码体系」：先用 ZPD 定位缺口，再用费曼三轮逐层压实；每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+| --- | --- | --- | --- |
+| 已会区（独立完成） | 知道 Android 11+ 能查进程退出原因、应用能拿到 `ApplicationExitInfo`；知道进程被杀有很多种原因 | 不看本文能说出「为什么这个记录不能让 App 自己上报」 | 答不出先回 1.2 的要点 1 |
+| 最近发展区（借力可学会） | `scheduleNoteProcessDied` / `scheduleNoteAppKill` 两个入口、`handleNoteProcessDiedLocked` 的 zygote/lmkd 双源合并、`isFresh` 防 pid 复用、`REASON_*` / `SUBREASON_*` 体系、内存 `mData` + proto 落盘 + 开机回载、每包 16 条上限、`KillHandler` 异步线程 | 借助 2.1-2.4 的锚点，能复述一次进程死亡的记录路径 | 先读 2.1-2.4 → 合上口述 → 卡壳处只回看对应行 |
+| 超出当前区（暂不要求） | zygote / lmkd 经 socket 与系统属性上报的内部实现、`NativeTombstoneManager` 读 `/data/tombstones`、statsd 上报通路 | 知道它们是外部源与旁路，本文只讲 AMS 侧消费即可 | 读第 6 章边界说明；`collectTombstones`（AMS 行 9280/9286）只当锚点 |
+
+**先行组织者（读前 30 秒）**：把 AppExitInfo 想成「退房登记簿」——房客（进程）走时，前台（AMS）先记一笔原始信息，再去问门卫（zygote）和保安（lmkd）有没有补充；汇总后写进登记簿（内存 `mData`），定时拍照存档（proto 落盘）；下次开门先把存档读回来（`loadExistingProcessExitInfo`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `ProcessList.java` 行 5081 的 `noteProcessDiedLocked` 与行 5093 的 `scheduleNoteProcessDied` 调用；`AppExitInfoTracker.java` 行 283 是 `scheduleNoteProcessDied` 的定义。
+2. `AppExitInfoTracker.java` 行 370 的 `handleNoteProcessDiedLocked` 与行 381-384 从 `mAppExitInfoSourceZygote` / `mAppExitInfoSourceLmkd` 取值。
+3. `AppExitInfoTracker.java` 行 121-124 的 `procexitstore/procexitinfo` 与行 651 的 `loadExistingProcessExitInfo`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借退房登记簿的比喻起步）**：不用 proto、statsd 这些词，把「系统怎么知道 App 是怎么没的、为什么重启还能查到」讲明白。
+
+**我的 30 秒人话版**：
+> 进程不管怎么没的，系统都会记一条「退出原因」：正常退出、被信号杀、崩溃、内存不足被杀……这条记录不是 App 自己报的，是系统在进程死时记的，还会去问 zygote 和 lmkd 补充信息。记录先放内存，隔一段时间写进文件，重启后还能读回来；每个应用只留最近十几条。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+| --- | --- | --- |
+| 为什么 App 自己正常退出也有记录 | `scheduleNoteProcessDied` 行 283 在死亡时记录；`handleNoteProcessDiedLocked` 行 370 合并；`updateExistingExitInfoRecordLocked` 行 452，行 461-463 的 `WIFEXITED` 设 `REASON_EXIT_SELF` | 记录由系统在进程死亡时产生，不依赖 App 上报 |
+| 低内存被杀怎么知道 | `mAppExitInfoSourceLmkd`（行 217）与 `handleNoteProcessDiedLocked` 行 392-393 设 `REASON_LOW_MEMORY`；`ProcessList.java:352` 的 `LMK_SUBSCRIBE` 订阅 | lmkd 把 kill 事件喂给 Tracker，死亡时被 `remove` 取出合并 |
+| 重启后为什么还在 | `persistProcessExitInfo` 行 721 用 `AtomicFile`（行 722）写 `procexitstore/procexitinfo`（行 121-124）；`schedulePersistProcessExitInfo` 行 757 默认 30 分钟（行 104）；开机 `loadExistingProcessExitInfo` 行 651 | proto 落盘，重启后 `loadExistingProcessExitInfo` 回载，行 689 标记加载完成 |
+| 为什么要单独线程 | `KillHandler` 行 1607-1655；消息 `MSG_LMKD_PROC_KILLED=4101`、`MSG_CHILD_PROC_DIED=4102`、`MSG_PROC_DIED=4103`、`MSG_APP_KILL=4104`（行 1608-1611） | 死亡处理涉及查询与落盘 IO，不能阻塞 AMS 主线程 |
+| 每个应用保留多少条 | `config_app_exit_info_history_list_size` 默认 16（`config.xml` 行 4968；Tracker 行 158/269）；慢路径 `getExitInfo` 行 526、行 538-561 按时间倒序取 | 每包保留最近 16 条，超出裁剪 |
+
+**本轮过关标准**：合上文档，能说出记录由谁产生、两个外部源分别是什么、为什么能跨重启保留、为什么用独立线程。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 5 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：怎么避免 pid 复用把两个进程的记录混在一起？
+   - **答**：`updateExistingExitInfoRecordLocked`（行 452）一开头用 `isFresh(info.getTimestamp())`（行 455）判断记录是否还新鲜，不新鲜直接 return；查询时 `getExitInfoLocked`（行 377-378）按包名与 pid 定位，慢路径再按时间戳排序。
+   - **源码证据**：`AppExitInfoTracker.java` 行 452、行 455、行 377-378、行 538-561；2.3 节。
+2. **追问**：zygote 和 lmkd 同时有信息时以谁为准？
+   - **答**：`if (lmkd != null)` 优先把原因设为 `REASON_LOW_MEMORY`（行 392-393），`else if (zygote != null)` 才用 zygote 的 status（行 395），两者都无则 `scheduleLogToStatsdLocked(info, false)`（行 397）。
+   - **源码证据**：`AppExitInfoTracker.java` 行 370、行 381-384、行 391-398；2.2 节。
+3. **追问**：`REASON_*` 和 `SUBREASON_*` 是什么关系？各举一例。
+   - **答**：`REASON_*` 是主因（0-14）：`REASON_CRASH=4`、`REASON_LOW_MEMORY=3`、`REASON_ANR=6`、`REASON_FREEZER=14`；`SUBREASON_*` 是细化（0-26，厂商自定义从 1000 起）：`SUBREASON_TOO_MANY_CACHED=2`、`SUBREASON_KILL_UID=11`、`SUBREASON_FREEZER_BINDER_TRANSACTION=20`、`SUBREASON_KILL_BACKGROUND=24`，定义在 `ApplicationExitInfo.java` 行 65-417。
+   - **源码证据**：`ApplicationExitInfo.java` 行 65-417；Q3。
+4. **追问**：应用怎么查询？能查别人的吗？native 崩溃的 tombstone 怎么关联？
+   - **答**：`ActivityManager.getHistoricalProcessExitReasons`（AMS 行 9255）返回 `List<ApplicationExitInfo>`，查他人需 `DUMP` 权限；`collectTombstones`（AMS 行 9280/9286）把 native tombstone 关联到记录；应用可用 `setProcessStateSummary`（AMS 行 9293 → Tracker 行 1031）写入状态摘要，死亡时归属到记录。
+   - **源码证据**：`ActivityManagerService.java` 行 9255、行 9280、行 9286、行 9293；`AppExitInfoTracker.java` 行 1031；Q4、第 6 章。
+5. **追问**：冻结冲突杀的进程怎么在 AppExitInfo 里体现？
+   - **答**：冻结冲突由 `unfreezeAppInternalLSP` 行 1090 杀进程，原因码 `REASON_FREEZER`(14) + `SUBREASON_FREEZER_BINDER_TRANSACTION`(20)，经 `scheduleNoteAppKill`（行 295）记录；开发者查 `REASON_FREEZER` 即可判断是冻结相关而不是普通 native crash。`SUBREASON_FREEZER_BINDER_IOCTL`(19) 与 `_TRANSACTION`(20) 由 `unfreezeProcess` 判定区分。
+   - **源码证据**：`AppExitInfoTracker.java` 行 295；`ApplicationExitInfo.java` 行 65-417；Q10。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「只有崩溃才记录」→ 错，正常退出 `REASON_EXIT_SELF`（行 462）、被信号杀 `REASON_SIGNALED`（行 467）、低内存 `REASON_LOW_MEMORY`、冻结冲突 `REASON_FREEZER` 都会记录（8.1）。
+- **反例 2**：「记录是 App 自己写的」→ 错，由系统统一产生（AMS/zygote/lmkd 交叉校验），App 只读（8.1）。
+- **反例 3**：「查不到就是没退出」→ 可能是历史被裁剪，每包默认只留 16 条（8.1）。
+- **反例 4**：「重启后记录就没了」→ 错，proto 落盘在 `procexitstore/procexitinfo`（行 121-124），重启回载（8.1）。
+- **反例 5**：「后台被杀就一定是 `REASON_LOW_MEMORY`」→ 后台被杀多为 `REASON_OTHER` 加 `SUBREASON_TOO_MANY_CACHED`(2) / `KILL_UID`(11) / `KILL_BACKGROUND`(24)（Q9 追问）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不清 zygote 与 lmkd 分别贡献什么信息 → 回看 2.2 与 Q2、Q8。
+2. 说不出落盘时机（30 分钟，行 104）与落盘文件（`procexitstore`，行 121-124）→ 回看 2.4 与 Q5。
+3. 把 `REASON_*` 与 `SUBREASON_*` 混成一层 → 回看 Q3 与 `ApplicationExitInfo.java` 行 65-417。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 AppExitInfo，并能把「入口 → 多源合并 → 持久化 → 查询」迁移到其他退出/崩溃追踪场景。
+
+**三句话压缩版**：
+1. **是什么**：AppExitInfo 是系统在进程死亡/被杀时统一生成、跨重启持久化的结构化退出记录，查询入口是 `getHistoricalProcessExitReasons`（AMS 行 9255）。
+2. **怎么走**：`ProcessList.noteProcessDiedLocked` 行 5081 → `scheduleNoteProcessDied` 行 5093 调 `AppExitInfoTracker` 行 283 发 `MSG_PROC_DIED=4103` → `KillHandler` → `handleNoteProcessDiedLocked` 行 370 合并 zygote/lmkd → `addExitInfoLocked` 行 425 写 `mData`（行 164）→ `schedulePersistProcessExitInfo` 行 757 定时落 proto 到 `procexitstore/procexitinfo`（行 121-124）；主动杀走 `scheduleNoteAppKill` 行 295 发 `MSG_APP_KILL=4104`。
+3. **为什么/边界**：App 自己来不及上报；单一来源会误判，所以要双源合并；落盘 IO 不能阻塞 AMS，所以用独立 `KillHandler`；每包限 16 条控存储；zygote/lmkd 内部采集、`NativeTombstoneManager`、statsd 属边界外（第 6 章）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画两个入口：进程死亡 `noteProcessDiedLocked` 行 5081、主动杀 `scheduleNoteAppKill` 行 295 → 中间 `KillHandler`（`MSG_PROC_DIED=4103` / `MSG_APP_KILL=4104`）→ 旁边两个外部源方框 zygote（`mAppExitInfoSourceZygote`）与 lmkd（`mAppExitInfoSourceLmkd`）→ 汇入 `handleNoteProcessDiedLocked` 行 370 → 内存 `mData` → 向右画虚线「30 分钟」到 `procexitstore/procexitinfo` → 再画一条回载箭头 `loadExistingProcessExitInfo` 行 651。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：后台进程频繁消失，App 查到 `REASON_OTHER` 加 `SUBREASON_TOO_MANY_CACHED`，接下来怎么定位？
+- 参考思路：先确认不是 `REASON_LOW_MEMORY`（否则是 lmkd，行 392-393）；`SUBREASON_TOO_MANY_CACHED`(2) 说明是缓存进程过多被回收，结合 `ams/07_memory_oom` 的 minfree 与 `ams/10_fgs_bgstart` 的后台限制查；若带 `REASON_FREEZER` 去 `ams/11_freezer_phantom`。命令用 `adb shell dumpsys activity exit-info <包名>`（8.2）看时间与原因码，注意历史可能已被裁剪到 16 条。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档写出 `MSG_PROC_DIED=4103`、`MSG_APP_KILL=4104` 与两个外部源字段，并说明各自作用。
+2. 说明 `handleNoteProcessDiedLocked` 的分支顺序（lmkd / zygote / 都无）与 `isFresh` 的作用。
+3. 给定「重启后想查上次闪退原因」，说出开机回载路径（`loadExistingProcessExitInfo` 行 651）与文件位置（`procexitstore/procexitinfo`，行 121-124）。
+
+**回到原文补课路径**：
+- 入口与双源合并：回看 2.1-2.3 与 Q2、Q8。
+- 持久化与回载：回看 2.4 与 Q5。
+- 原因码与查询 API：回看 Q3、Q4、Q9、Q10。
+- 命令与易错点：回看 8.1-8.4。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [AMS 版本演进](../15_version_diff/AMS版本演进与Android14-16差异.md)。
 
 ---

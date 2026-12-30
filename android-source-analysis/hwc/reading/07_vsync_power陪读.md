@@ -22,6 +22,43 @@
 | `commit` / `composite` | 同上 | 56 / 60 |
 | `initScheduler` | `SurfaceFlinger.cpp` | 3619 / 4067 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant HAL as Composer HAL
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant ET as EventThread
+    participant SF as SurfaceFlinger
+    participant VSC as VsyncConfiguration
+    participant MQ as MessageQueue
+    participant DD as DisplayDevice
+    SF->>VSC: 构造 VsyncConfiguration 行61
+    VSC->>VSC: getCurrentConfigs 行79 行81 按刷新率生成相位配置
+    Note over VSC: 本基线 App 与 SF 各 1ms VsyncConfiguration.cpp 行119-121
+    SF->>ET: 分发 App 与 SF 两条连接
+    HAL->>C2D: 物理屏 VSync 节拍
+    C2D->>HWC: VSync 上报
+    HWC->>ET: 按相位分发 VSync
+    ET->>SF: SF VSync 回调
+    ET->>SF: App VSync 回调 相位错开 1ms
+    SF->>MQ: 触发 MessageQueue handleMessage 行51
+    MQ->>SF: compositor.commit 行56 应用事务
+    SF->>SF: compositor.composite 行60
+    SF->>HWC: 状态切换时 setVsyncEnabled 行372 不每帧设
+    HWC->>C2D: Display setVsyncEnabled 行532
+    C2D->>HAL: 下发 ENABLE 或 DISABLE
+    SF->>DD: 息屏 DOZE 时 DisplayDevice setPowerMode 行175
+    DD->>HWC: 下发电源模式
+    HWC->>C2D: setPowerMode 行555
+    C2D->>HAL: Display setPowerMode 行498 ON DOZE DOZE_SUSPEND OFF
+    alt 切到 OFF 或 DOZE
+        SF->>HWC: 停 VSync 与合成 避免空转
+    end
+    Note over SF,HWC: initScheduler 必须在 display 建好后调用 行3619 行4067
+```
+**看图要点**：物理屏 VSync 由 HWC 提供，`VsyncConfiguration` 按刷新率生成相位后经 EventThread 分发给 App 与 SF；VSync 开关只在状态切换时设置，电源模式从 DisplayDevice 经 HWComposer 落到 HWC。
+
 ---
 
 ## Stage 1：VSync 从哪里来
@@ -34,6 +71,32 @@
 1. 物理屏的 VSync 由 HWC 提供；SF 通过 EventThread 分发给 App/SF 两条连接。
 2. `VsyncConfiguration`（61）按当前刷新率生成相位配置；本基线默认 App/SF 各 1ms（`VsyncConfiguration.cpp:119-121`，专题已校正）。
 3. 刷新率变化时重新计算 config，再通知 EventThread 更新相位；`initScheduler` 必须在 display 建好后调用。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant VSC as VsyncConfiguration
+    participant ET as EventThread
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant HAL as Composer HAL
+    SF->>VSC: 构造 VsyncConfiguration 行61
+    VSC->>VSC: getCurrentConfigs 行79 行81 按当前刷新率生成相位
+    Note over VSC: 本基线默认 App 与 SF 各 1ms VsyncConfiguration.cpp 行119-121
+    SF->>ET: 初始化 EventThread 分发 App 与 SF 两条连接 initScheduler 行3619 行4067
+    HAL->>C2D: 物理屏 VSync 由 HWC 提供
+    C2D->>HWC: 上报 VSync
+    HWC->>ET: 按配置相位分发
+    ET->>SF: SF VSync
+    ET-->>SF: App VSync 错开 1ms
+    alt 刷新率变化
+        SF->>VSC: 重新计算 config 更新相位
+        VSC->>ET: 通知 EventThread 更新相位
+    end
+    Note over SF: initScheduler 必须在 display 建好之后调用 否则拿到空配置
+```
+**看图要点**：VSync 相位由 `VsyncConfiguration` 按刷新率生成，物理节拍来自 HWC、经 EventThread 分发给 App 与 SF 两条连接，刷新率变化要重算 config 并通知 EventThread。
 
 **自测问题**：为什么 App 与 SF 的 VSync 要错开 1ms？（提示：避免同一时刻抢 CPU/GPU。）
 
@@ -50,6 +113,30 @@
 2. 不是每帧设置：只在状态切换（开始/停止合成、doze）时设，避免无谓跨进程。
 3. 关掉 VSync 后，SF 可能依赖定时器/软件 VSync 继续；具体取决于 Scheduler 模式。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant SCH as Scheduler
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant HAL as Composer HAL
+    participant ET as EventThread
+    SF->>SCH: 需要时触发 VSync 状态切换
+    SCH->>HWC: setVsyncEnabled 行372
+    HWC->>C2D: Display setVsyncEnabled 行532
+    C2D->>HAL: 下发 ENABLE 或 DISABLE
+    Note over SF,HWC: 不是每帧设置 只在开始停止合成或 doze 状态切换时设
+    alt ENABLE
+        HAL->>ET: VSync 节拍到 EventThread 分发 App 与 SF
+    else DISABLE
+        SF->>SF: 依赖定时器或软件 VSync 继续 取决于 Scheduler 模式
+        ET-->>SF: 软件 VSync 或定时器兜底回调
+    end
+    Note over SF: VSync 一直 DISABLE 时 Choreographer 是否回调取决于兜底机制
+```
+**看图要点**：`setVsyncEnabled` 只在状态切换时调用，经 `HWComposer` 落到 `HWC2::Display::setVsyncEnabled`；DISABLE 后由软件 VSync 或定时器兜底，取决于 Scheduler 模式。
+
 **自测问题**：如果 VSync 一直 DISABLE，App 的 Choreographer 还会收到回调吗？（提示：软件 VSync/定时器兜底。）
 
 ---
@@ -64,6 +151,30 @@
 1. 常见模式：ON、DOZE、DOZE_SUSPEND、OFF；HAL 可能只支持部分，SF 要按能力降级。
 2. DOZE 仍可能低频刷新（AOD），OFF 完全停；切 OFF 前要停 VSync/合成，避免空转。
 3. `DisplayDevice::setPowerMode`（175）是 SF 侧入口，最终落到 `HWC2::Display::setPowerMode`（498）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SF as SurfaceFlinger
+    participant DD as DisplayDevice
+    participant HWC as HWComposer
+    participant C2D as Hwc2 Display
+    participant HAL as Composer HAL
+    SF->>DD: setPowerMode 行175 SF 侧入口
+    DD->>HWC: 下发电源模式
+    HWC->>C2D: Display setPowerMode 行498
+    C2D->>HAL: setPowerMode 行555
+    alt ON 或 DOZE 或 DOZE_SUSPEND
+        HAL-->>C2D: 按能力接受 低频刷新可能继续用于 AOD
+    else OFF
+        HAL-->>C2D: 完全停止
+        SF->>HWC: 切 OFF 前停 VSync 与合成 避免空转
+        HWC->>C2D: setVsyncEnabled DISABLE 行532
+    end
+    Note over SF,HAL: 常见模式 ON DOZE DOZE_SUSPEND OFF HAL 可能只支持部分 SF 按能力降级
+    Note over SF: DOZE_SUSPEND 与 DOZE 差别在是否允许 GPU 与 HWC 唤醒
+```
+**看图要点**：电源模式从 `DisplayDevice::setPowerMode` 经 `HWComposer` 落到 `HWC2::Display::setPowerMode`；DOZE 可能低频刷新 AOD，OFF 完全停并先停 VSync 与合成。
 
 **自测问题**：DOZE_SUSPEND 与 DOZE 的差别对合成有什么影响？（提示：是否允许 GPU/HWC 唤醒。）
 
@@ -80,6 +191,32 @@
 2. 如果 composite 超过一个 VSync 周期，会丢帧；Scheduler 可能调整相位/跳过。
 3. commit 必须在 composite 前，否则新事务本帧不可见。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant HAL as Composer HAL
+    participant C2D as Hwc2 Display
+    participant HWC as HWComposer
+    participant ET as EventThread
+    participant MQ as MessageQueue
+    participant SF as SurfaceFlinger
+    HAL->>C2D: VSync
+    C2D->>HWC: 上报
+    HWC->>ET: 分发
+    ET->>MQ: 触发 handleMessage 行51
+    MQ->>SF: compositor.commit 行56 应用事务
+    MQ->>SF: compositor.composite 行60 合成
+    SF->>HWC: validate 与 present
+    alt composite 超过一个 VSync 周期
+        Note over MQ,SF: 丢帧 Scheduler 可能调整相位或跳过
+        SF->>SF: release fence 延迟 生产者背压
+    else composite 在一个周期内完成
+        C2D-->>ET: 等待下一个 VSync
+    end
+    Note over MQ,SF: commit 必须在 composite 之前 否则新事务本帧不可见
+```
+**看图要点**：`handleMessage` 由 VSync 触发，先 `commit` 再 `composite`；composite 超过一个周期会丢帧并带来 release fence 延迟与生产者背压。
+
 **自测问题**：一帧 composite 超时，buffer 会怎样？（提示：release fence 延迟，生产者背压。）
 
 ---
@@ -94,6 +231,28 @@
 1. `dumpsys SurfaceFlinger` 打印 display 刷新率、VSync 配置、EventThread 状态。
 2. perfetto 的 `vsync`/`scheduler` trace 点能看 App/SF 两条 VSync 与相位；结合 `commit/composite` 看掉帧。
 3. 对比 `--latency` 的 P90/P99，判断是 VSync 相位问题还是合成超时。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant DSF as dumpsys SurfaceFlinger
+    participant PERF as perfetto
+    participant LAT as SurfaceFlinger latency
+    ADB->>DSF: dumpsys SurfaceFlinger
+    DSF-->>ADB: 打印 display 刷新率 VSync 配置 EventThread 状态
+    ADB->>PERF: perfetto 采集 vsync 与 scheduler trace 点
+    PERF-->>ADB: 返回 App 与 SF 两条 VSync 相位与 commit composite 时间轴
+    alt 怀疑 VSync 相位问题
+        ADB->>ADB: 对比同一条 VSync 上 App 与 SF callback 谁先
+    else 怀疑合成超时
+        ADB->>LAT: dumpsys SurfaceFlinger --latency
+        LAT-->>ADB: 返回 P90 与 P99 延迟
+    end
+    Note over ADB,PERF: 相位参照 VsyncConfiguration getCurrentConfigs 行79 与默认 1ms 行119-121
+    Note over ADB: 综合判断是 VSync 相位问题还是合成超时
+```
+**看图要点**：dumpsys 看刷新率、VSync 配置与 EventThread 状态，perfetto 看 App 与 SF 两条 VSync 相位及 commit/composite，再用 `--latency` 的 P90/P99 区分相位问题与合成超时。
 
 **自测问题**：perfetto 里同一条 VSync 上 App 与 SF 的 callback 谁先？（提示：相位配置。）
 

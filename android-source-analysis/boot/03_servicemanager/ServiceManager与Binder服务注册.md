@@ -453,6 +453,97 @@ adb shell dumpsys -l
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 ServiceManager 的接口再抄一遍，而是把「知道它是服务注册表」变成「能讲清三套域、单线程循环与失败模式」：先用 ZPD 找到缺失的脚手架，再用费曼三轮——第 1 轮讲给门外汉，第 2 轮扛同事追问，第 3 轮讲给面试官并迁移到「服务找不到」的排障场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 服务端 / 客户端的基本概念；进程之间需要「按名字找对方」；Binder 是 Android 的 IPC | 不看本文能说出「为什么客户端不直接硬编码 PID」 | 答不出先补 `boot/01_overview` 的 servicemanager 阶段 |
+| 最近发展区（借力可学会） | 三套 manager、`becomeContextManager` 的 0 号节点、`addService/getService/listServices`、单线程 looper、Access 鉴权、lazy service、死亡通知、HIDL 与 AIDL 的注册路径 | 借助 2.1-2.8 锚点，能复述「启动 → 自注册 → 查服务 → 权限/死亡」的全链路 | 先看 1.4 图 → 合上文档口述 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | binder 驱动内部（红黑树、节点引用计数）、厂商私有 manager 与私有服务 | 知道它们属于内核与厂商边界即可，不要求能改 | 读第 6 章边界说明；后续看 `boot/09_binder` |
+
+**先行组织者（读前 30 秒）**：把 ServiceManager 想成「前台电话簿」——它不替任何人干活，只记「名字 → 分机号」；来登记的人（服务）报名字和分机，来查号的人（客户端）拿到分机后自己拨，后续通话完全不经过前台。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `frameworks/native/cmds/servicemanager/main.cpp` 行 124 `ProcessState::initWithDriver(driver)`、行 134 `ps->becomeContextManager()`、行 141-142 的 `looper->pollAll(-1)`。
+2. `frameworks/native/cmds/servicemanager/ServiceManager.cpp` 行 232 `getService`、行 295 `addService`、行 349 `listServices`。
+3. 三套 rc 的域划分：`servicemanager.rc`（`/dev/binder`，`class core animation`）、`vndservicemanager.rc`（`/dev/vndbinder`）、`hwservicemanager.rc` 行 1-12（`/dev/hwbinder`，`class animation`）。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、handle、SELinux 这些词，讲清「为什么服务要先登记、客户端怎么找到它」。
+
+**我的 30 秒人话版**：
+> 系统里有一本电话簿，专门记「服务名字 → 怎么联系它」。所有系统服务上班第一件事就是去电话簿登记自己的名字；App 或别的服务想找它时，不自己猜地址，而是查电话簿拿到联系方式。电话簿本身也是一个服务，它先把自己登记成「manager」，再告诉内核「以后查号都找我」。查完号后的实际业务通话，是双方直接进行的，电话簿不参与。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 电话簿自己怎么「上岗」 | `main.cpp` 行 122 取驱动、行 124 `ProcessState::initWithDriver`、行 129 注册 `"manager"`、行 134 `becomeContextManager()`（2.1 节） | 它打开 binder 驱动、先登记自己，再成为 0 号节点，之后所有 `addService/getService` 都由它解析 |
+| 为什么有的服务在 `service list` 里找不到 | HAL 服务注册在 `hwservicemanager`，要用 `lshal` 看；AIDL/native 才在 `service list`（2.3、2.4、8.1 节） | 三套电话簿对应三套域：`/dev/binder`、`/dev/vndbinder`、`/dev/hwbinder` |
+| 查号返回空就一定是服务没起吗 | `Access::canFind/canAdd`（`Access.cpp` 行 100-117）、`LazyServiceRegistrar`（`LazyServiceRegistrar.cpp` 行 318-348）（2.5、2.6 节） | 不一定：可能是权限拒绝，也可能是 lazy 服务等待首次查找触发启动 |
+
+**本轮过关标准**：合上文档，能用「三本电话簿 + 前台自注册 + 查完自己拨」讲清 ServiceManager 的定位，并说出「为什么服务进程活着却可能查不到」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲错的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么要有三套 ServiceManager，而不是一套管全部服务？
+   - **答**：system、vendor、HAL 是三个独立名字空间，各自打开不同的 binder 驱动；合并会让 vendor 服务污染 system 名字空间、破坏域隔离与权限；三套实例都是 `critical`，退出会按各自的 `onrestart class_restart` 重启对应 class。
+   - **源码证据**：1.1 表、1.2 节第 4 条、1.4 节评述；`servicemanager.rc`、`vndservicemanager.rc`、`hwservicemanager.rc:1-12`。
+2. **追问**：servicemanager 是单线程，请求多了会不会成为瓶颈？
+   - **答**：它执行 `setThreadPoolMaxThreadCount(0)` 并跑单线程 looper，所有名字表请求串行处理；名字表操作简单、请求量不大，真正的并发在客户端与服务端；统一线程避免多线程竞争名字表。
+   - **源码证据**：2.1 节、Q9；`main.cpp:125`、`main.cpp:141-142`。
+3. **追问**：服务进程死了，ServiceManager 怎么知道？客户端会怎样？
+   - **答**：binder 驱动在进程死亡时清理节点并通知 manager，manager 移除映射；客户端持有的代理会收到 `DEAD_OBJECT`，需要注册 `DeathRecipient` 做重连。
+   - **源码证据**：2.2 节、Q8、8.6 表；`ServiceManager.cpp:232/295/349`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「ServiceManager 是 system_server 的一部分」→ 错。它是独立进程（8.1 节、1.1 节）。
+- **反例 2**：「所有服务都注册在一个 manager 里」→ 错。system、vendor、HAL 三套实例各自维护名字表（8.1 节、1.1 表）。
+- **反例 3**：「`getService` 返回 null 就是服务没起」→ 错。还可能是权限拒绝（`Access`）或 lazy 服务尚未被首次查找触发（8.1 节、Q5）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出三套 manager 分别对应哪个驱动与命令（`service list` 对 `lshal`）→ 回看 1.1 表、2.3、2.4。
+2. 解释不了 `becomeContextManager` 的作用 → 回看 2.1、Q2。
+3. 把「进程活着」等同于「服务可查」→ 回看 2.6、Q5、8.6 表。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 ServiceManager，并能把同一框架迁移到「服务明明起了却拿不到」的排障场景。
+
+**三句话压缩版**：
+1. **是什么**：ServiceManager 是 Binder 的名字服务，只维护「服务名 → Binder 句柄」，自己注册为 `"manager"` 并成为 0 号节点。
+2. **怎么走**：`main.cpp:124` 初始化驱动 → 行 129 自注册 → 行 134 `becomeContextManager` → 行 141 进入 looper；服务端 `addService`（`ServiceManager.cpp:295`）、客户端 `getService`（`:232`）、调试方 `listServices`（`:349`）。
+3. **为什么/边界**：三套域隔离权限与名字空间；lazy service 首次查找才启动；binder 驱动内部实现与厂商私有 manager 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画三列并排的电话簿：左列 `servicemanager /dev/binder`、中列 `vndservicemanager /dev/vndbinder`、右列 `hwservicemanager /dev/hwbinder`；每列顶部写对应的调用方（App 与 system_server / vendor 进程 / HIDL HAL）；在左列上方标 `"manager"` 与 `becomeContextManager (main.cpp:134)`；在中间画三条箭头 `addService 295`、`getService 232`、`listServices 349`，并注明「业务数据不经过它」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一个新加的系统服务，进程已经起来，但客户端调用 `getService` 返回 null，按什么顺序排查？
+- 参考思路：先确认它注册在哪套 manager（`service list` 还是 `lshal`），再看服务日志里 `addService` 是否成功、是否重复注册失败；再查 `Access` 权限与 `avc denied`；再确认客户端打开的是正确的 binder 驱动；若服务是 lazy 的，等首次查找触发启动；服务若曾崩溃，客户端会拿到 `DEAD_OBJECT`，要检查 `DeathRecipient` 重连。
+- **参考思路的正确性提示**：排查顺序与判据来自 8.6 一站式排障表、Q5、Q10 与 2.6 节。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出三套 manager 与驱动、命令的对应关系，并说明各自重启策略。
+2. 解释 `main.cpp` 行 124 / 129 / 134 / 141 每一步在做什么，以及为什么线程池设为 0。
+3. 给定「`service list` 里没有 activity」，列出从 manager 状态、服务注册、权限到驱动的排查顺序。
+
+**回到原文补课路径**：
+- 启动与上下文管理：回看 2.1、Q2。
+- 名字表与三套域：回看 2.2-2.4、1.1 表、Q3。
+- lazy、权限与死亡通知：回看 2.5、2.6、Q5、Q7、Q8。
+- 排障：回看 8.6、8.7；Binder 机制见 `boot/09_binder`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Boot 版本演进](../11_version_diff/Boot版本演进与Android14-16差异.md)。
 
 ---

@@ -429,6 +429,98 @@ adb logcat -s SurfaceFlinger | grep -iE "vsync|refresh"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把 VSync 的定义再复述一遍，而是把「知道有个节拍器」变成「能讲清时钟怎么来、怎么分两路、怎么和掉帧挂钩」。先用 ZPD 找到自己缺哪段脚手架，再用费曼三轮：第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到高刷、可变帧率等场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 显示器按固定频率刷新；没有同步会撕裂；App 在主线程里刷新界面 | 不看本文能说出「为什么画完立刻上屏会撕裂」 | 答不出先补 1.2 第 1 条与 1.1 |
+| 最近发展区（借力可学会） | 硬件 vsync 经 DispSync 修正为软件 vsync、EventThread 分发 App/SF 两路、相位偏移、Choreographer 的 doFrame 三类回调与按需订阅、帧预算 16.6ms、三缓冲吸收波动、FrameTimeline 分段统计、setVsyncEnabled 省电 | 借助 1.4 架构图与 3.1/3.2 时序图，能说明一拍内 App 与 SF 各做什么、相位偏移为何不多等一帧 | 先看 1.4 → 合上文档画「时钟 → 两路消费者」图 → 只卡壳处回看 2.x |
+| 超出当前区（暂不要求） | DispSync 的 PID 漂移修正算法、EventThread 内部投递实现、HWC 硬件 vsync 时序、LTPO 面板可变刷新率协同 | 知道它们属 Scheduler / HAL / 显示面板边界即可 | 读第 6 章边界说明；需要时看 `sf/02_display_pipeline`、`sf/05_composition` |
+
+**先行组织者（读前 30 秒）**：把 VSync 想成「全厂共用的整点报时钟」——挂钟本身走时会抖，于是有个校时员（DispSync）把硬件信号校成规整的整点铃声；广播员（EventThread）把铃声分两路播出去，给 App 那一路稍早、给 SF 那一路稍晚（相位偏移），让 App 刚把活干完，SF 就正好开始总装；谁有活才预约听铃，没活就不打扰（按需订阅 / setVsyncEnabled 省电）。
+
+**本专题 3 个代码锚点（记住这 3 处，节拍主链就散不了）**：
+1. App 侧入口：`Choreographer.java` 行 163 的 `MSG_DO_FRAME`、行 187/286 的 `FrameDisplayEventReceiver`、行 236/243/266 的 INPUT/ANIMATION/TRAVERSAL、行 999 的 `scheduleVsyncLocked`。
+2. 时钟与分发：`Scheduler/DispSyncSource.cpp` 修正漂移，`Scheduler/EventThread.cpp` 分发两路；本基线相位默认 App/SF 各 1ms（`Scheduler/VsyncConfiguration.cpp` 行 119-121），`MTK_SF_CTSONGSI_FIX` 下 HWC 最短工作时长默认 23ms（行 139-143）。
+3. SF 侧消费：`SurfaceFlinger.cpp` 行 2709/2718 的 refresh（开头校正：厂商钩子，真正入口在 `Scheduler/MessageQueue.cpp` 行 51-61）、行 2630 的 `composite`、行 2248 的 `setVsyncEnabled`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借架构图起步）**：不用 DispSync、EventThread、Fence 这些词，把「手机画面为什么看着不撕、卡顿又是怎么定义的」讲明白。
+
+**我的 30 秒人话版**：
+> 屏幕不是想换画面就换，它有自己的节拍，大概每秒 60 次（高刷屏 90 或 120 次），每次节拍到来前才换一张完整的图。手机里画界面的程序和拼画面的程序都跟着这个节拍走：画界面的先收到铃声，按「先处理触摸、再推动画、最后重新排版绘制」的顺序把这一拍要变的内容画好；拼画面的稍晚收到铃声，把这一拍攒下的变化拼成整屏交出去。铃声由系统统一校准后分两路播，所以两边步调一致。如果某一拍里画界面超时了，这张图就赶不上这一拍，用户看到的就是顿一下——这就是掉帧。画面没变化时，系统会干脆不听铃声，省电。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「铃声校准后分两路」具体指什么 | 1.4 架构图：硬件 vsync → DispSync 软件 vsync → EventThread 分发 App/SF 两连接；相位偏移在 1.4 知识点评述与 Q4 | 两路来自同一时钟源但相位不同：App 那路先到、SF 那路后到，衔接好就不多等一帧 |
+| 「超时」怎么算 | `Choreographer.java` 行 290 的 `mFrameIntervalNanos = 1000000000 / getRefreshRate()`（2.2 节） | 60Hz 一拍 16.6ms，90Hz 11.1ms，120Hz 8.3ms；任何环节超这个预算就赶不上 |
+| 画面没变化时怎么省电 | `setVsyncEnabled`（`SurfaceFlinger.cpp` 行 2248）、关闭路径行 4114；App 侧 `scheduleVsyncLocked` 行 999 按需订阅（2.1/2.3 节） | 两边都是「有活干才预约铃声」：App 不 request 就收不到 VSync，SF 无变化就关 VSync |
+
+**本轮过关标准**：合上文档，能用「校时员 + 广播员 + 两路铃声 + 预约听铃」讲清 VSync 从哪来、分给谁、为什么省电，并说出 60Hz 下的一拍预算是多少。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出本专题最容易讲混的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：App 和 SF 各订阅一路 VSync，为什么不会平白多等一帧？
+   - **答**：两路来自同一 EventThread 时钟源，但带相位偏移：App 侧 VSync 先到触发绘制，SF 侧后到触发合成，时间差刚好让 App 画完的 buffer 赶上 SF 的合成窗口。偏移设不好，App 画完就要等 SF 下一个周期，多出一帧延迟。
+   - **源码证据**：1.4 节知识点评述、Q4、开头校正的相位默认 App/SF 各 1ms（`VsyncConfiguration.cpp` 行 119-121）。
+2. **追问**：`setVsyncEnabled` 和 Choreographer 的按需订阅，是不是同一回事？
+   - **答**：机制不同但思路相同。SF 侧用 `setVsyncEnabled`（行 2248）统一开关节拍，无图层变化时关闭（行 4114）；App 侧在 `scheduleVsyncLocked`（`Choreographer.java` 行 999）里主动请求下一拍，不请求就收不到 VSync。一个在消费端开关，一个在生产端预约。
+   - **源码证据**：2.1 节、2.3 节、Q2、Q6、8.1 节第 4 条。
+3. **追问**：`onMessageRefresh` 在 `SurfaceFlinger.cpp` 行 2709，是 AOSP 原生入口吗？
+   - **答**：不是。本基线行 2706-2721 是 `#ifdef MTK_SF_MSYNC` 厂商钩子 `mMSyncSfApi->onMessageRefresh`；真正帧循环入口在 `Scheduler/MessageQueue.cpp` 行 51-61（`handleMessage` → `commit` → `composite`），2.3 节引用行 2709/2718 都按此理解。
+   - **源码证据**：开头本基线校正第 9 行、2.3 节、`MessageQueue.cpp` 行 51-61。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「两路 VSync 是两套时钟」→ 错。来自同一 EventThread/DispSync 时钟源，只是连接与相位不同（8.1 节第 1 条）。
+- **反例 2**：「每个 VSync 都执行三类回调」→ 不一定。某一类没注册就不执行，`doFrame` 只做该做的事（8.1 节第 2 条）。
+- **反例 3**：「三缓冲就完全不丢帧」→ 错。只吸收偶发短时波动，持续超帧照样丢（8.1 节第 3 条、Q5 追问）。
+- **反例 4**：「一帧延迟就是掉帧」→ 混淆。VSync 对齐的 1-2 帧固有延迟是设计，掉帧是超过预算的异常（8.1 节第 5 条）。
+- **反例 5**：「VSync 一直开着」→ 错。App 按需订阅、SF 按需使能（8.1 节第 4 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 16.6ms 从哪来、帧预算与刷新率的关系 → 回看 2.2 与 Q3。
+2. 把三缓冲解释成「三个 buffer 所以不卡」，说不出「在途缓冲」和 +16ms 代价 → 回看 2.4 表格与 Q5。
+3. 被问 `setVsyncEnabled`/`scheduleVsyncLocked` 时讲不出两侧各自的省电方式 → 回看 2.1、2.3、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘分发图」讲清同步时钟与 VSync 机制，并能把「统一节拍 + 按需订阅 + 分段统计」框架迁移到高刷与可变帧率场景。
+
+**三句话压缩版**：
+1. **是什么**：VSync 是显示器刷新节拍，Android 用 DispSync 校正、EventThread 分发给 App 与 SF 两路，作为全系统图形公共节拍。
+2. **怎么走**：App 侧 `FrameDisplayEventReceiver`（行 187/286）收 VSync → `MSG_DO_FRAME` 行 163/711 → doFrame 按 INPUT/ANIMATION/TRAVERSAL（行 236/243/266）执行 → `scheduleVsyncLocked` 行 999 预约下一拍；SF 侧收 VSync 后 `composite` 行 2630 等三阶段合成，无变化时 `setVsyncEnabled(false)` 行 2248；两路靠相位偏移衔接。
+3. **为什么/边界**：相位偏移避免多等一帧；帧预算 16.6ms（行 290）决定掉帧；三缓冲把偶发超帧变延迟一帧；FrameTimeline 分段统计是定位基础；DispSync 内部算法、HWC 时序属边界。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶上写「硬件 vsync → DispSync → EventThread」；EventThread 向下分两条箭头：左「App 连接（早一点）」到 `Choreographer`，右「SF 连接（晚一点）」到 `SurfaceFlinger`，两箭头间标相位偏移；App 框内按顺序写 `INPUT → ANIMATION → TRAVERSAL → scheduleVsyncLocked 999`；SF 框内写 `refresh 2709 → composite 2630 → setVsyncEnabled 2248`；底部画一条时间轴标「一拍 16.6ms 预算」，超线画一个红色掉帧标记，旁边写「FrameTimeline App 段 / SF 段」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：换到 120Hz 高刷屏或某窗口设置 60fps 上限，本专题的框架里哪些数字变了、哪些机制不变？
+- 参考思路：机制不变——仍是 DispSync 校正、两路分发、相位偏移、按需订阅；变的是帧预算按刷新率重算（120Hz 为 8.3ms，行 290 的公式），以及 `FrameRateOverrideMappings`（`Scheduler/` 目录已核实存在）可按窗口覆盖帧率，让低帧率窗口隔拍绘制。
+- **参考思路的正确性提示**：`FrameRateOverrideMappings` 为 8.3 节与 Q9 的方法名级描述，内部行号本基线未核；答题时只给机制描述，行号只引用 `Choreographer.java` 行 290。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「硬件 vsync → DispSync → EventThread → App/SF」分发图，标出 187/236/290/999/2709/2248 六个锚点。
+2. 解释「为什么两路 VSync 不会多等一帧」「为什么 120Hz 下同样的 App 更容易卡」。
+3. 给定「滑动列表间歇掉帧」，用帧预算 + 三缓冲 + FrameTimeline 分段三要素给出排查顺序，并说明如何用 `dumpsys gfxinfo <包名>` 与 `--timestats` 验证。
+
+**回到原文补课路径**：
+- 时钟与分发：重读 1.4、2.3、7.3 的 DispSync/EventThread 段。
+- App 帧模型：重读 2.1-2.2、Q2-Q3。
+- 三缓冲与统计：重读 2.4-2.5、Q5-Q7；全链路见 `sf/02_display_pipeline`，缓冲细节见 `sf/04_buffer_queue`，卡顿定位见 `sf/06_performance`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [SurfaceFlinger 版本演进](../10_version_diff/SurfaceFlinger版本演进与Android14-16差异.md)。
 
 ---

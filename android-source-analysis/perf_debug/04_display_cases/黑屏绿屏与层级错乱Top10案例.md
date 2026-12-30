@@ -450,3 +450,98 @@ Android 14/15/16 的 WMS/SF/HWC 变化见 `wms/15_version_diff`、`sf/10_version
 把本文与排障手册配合使用：排障手册给症状，本文给五段契约与三工具证据。
 
 排障时先问自己：我现在缺的是结构、时间还是状态？缺什么抓什么。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节不新增案例，而是把「背下五段契约」变成「会找第一段断点」：先用最近发展区（ZPD）定位缺的脚手架，再做费曼三轮——第 1 轮讲给门外汉、第 2 轮讲给同事扛追问、第 3 轮讲给面试官并迁移到新场景。每轮都要能落到「源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 黑屏是屏幕没内容；窗口有 Surface、画面有 Layer；dumpsys 能看当前状态 | 不看本文能说出「窗口在、Layer 在、buffer 在」是三件不同的事 | 答不出先补 1.1 分类表与 `sf/02_display_pipeline` |
+| 最近发展区（借力可学会） | 五段契约「窗口树 → Layer → Buffer → 合成 → 上屏」、`addWindow` 失败码、`RootWindowContainer.performSurfacePlacement`、BufferQueue 四步、`BufferLayerConsumer` latch、HWC `validateDisplay`/`presentDisplay`、Z 序与 `addTrustedOverlay`、错误码与日志关键字 | 借 2.1-2.10 的源码锚点与五段契约表，能对任一显示异常指出第一段断点并给出下一条命令 | 先看 2.7 契约表 → 合上文档口述五段 → 只卡壳处回看对应源码行 |
+| 超出当前区（暂不要求） | GPU 驱动、面板时序、DSI/DP 链路、厂商 HWC 实现、DRM 内部策略 | 知道它们属于观测点之外的边界即可 | 读第 6 章边界说明；后续看 `hwc/` 与 `sf/10_version_diff` |
+
+**先行组织者（读前 30 秒）**：把一帧画面想成一条「五节传送带」：WMS 窗口树决定「谁该在屏幕上」，SurfaceControl/Layer 决定「挂在谁的下面、Z 多少」，BufferQueue 决定「有没有新画面」，SF 决定「什么时候 latch 并合成」，HWC 决定「什么时候真正送上屏」。排障就是顺着传送带找第一段掉链子的地方，别跳过任何一节。
+
+**本专题 3 个源码锚点（记住这 3 处，五段就有落点）**：
+1. `WindowManagerService.java:1480` 的 `addWindow`：校验 token/类型/权限/display，失败返回 `BAD_TOKEN`、`ADD_NOT_APP_TOKEN`、`PERMISSION_DENIED`、`INVALID_DISPLAY`。
+2. `RootWindowContainer.java:785` / `:1002` 的 `performSurfacePlacement` 与 `applySurfaceChangesTransaction`：遍历窗口树并写 SurfaceControl 事务。
+3. `BufferLayerConsumer.cpp:115` / `:214` 的 `updateTexImage` / `acquireBufferLocked`：SF 作为消费者 latch 最新 buffer，acquire fence 未 signal 就会等。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借五段契约起步）**：不用 `SurfaceControl`、`fence`、`validateDisplay` 这些词，把「黑屏/花屏/层级乱该按什么顺序查」讲明白。
+
+**我的 30 秒人话版**：
+> 屏幕要出画面，要过五道关：第一，窗口有没有被系统认下来并设成可见；第二，这个窗口对应的图层是不是挂在正确的位置和高度；第三，图层里有没有一块新画好的画面；第四，合成器是不是把这层拼进了整屏；第五，硬件是不是真的把它送上了屏。黑屏、绿屏、层级乱，都是这五道关里某一道没对上。查的时候从第一关开始，缺什么补什么，找到第一处断点，别一上来就换硬件。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 窗口怎么才算「被系统认下来」 | `WindowManagerService.java:1480` 的 `addWindow` 与 2.8 节的 `BAD_TOKEN`/`ADD_NOT_APP_TOKEN`/`PERMISSION_DENIED`/`INVALID_DISPLAY` | 先看 `dumpsys window windows` 里目标窗口在不在、`mViewVisibility`/`mHasSurface` 是多少 |
+| 图层为什么可能没画面 | `BufferQueueProducer.cpp:454/882`（`dequeueBuffer`/`queueBuffer`）与 `BufferLayerConsumer.cpp:115/214`（`updateTexImage`/`acquireBufferLocked`） | 窗口在、Layer 在，也要看 Layer 有没有新 buffer 以及 acquire fence 是否 signal |
+| 怎么知道是哪一层没合成 | `HWC2.cpp:543` 的 `validateDisplay`、`:417` 的 `presentDisplay`，配合 `dumpsys SurfaceFlinger` 的 composition type | 看是 DEVICE 还是 CLIENT、validate 是否返回 `BAD_*`、present fence 是否 signal |
+
+**本轮过关标准**：合上文档，能用「五关传送带」讲清窗口树、Layer、Buffer、合成、上屏各自负责什么，并说出「Layer 在为什么还可能黑屏」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`dumpsys window` 里窗口在、`mHasSurface=true`，为什么还是黑屏？
+   - **答**：窗口与 Surface 只说明第一、二段在；还要看 Layer 是否有 buffer、是否可见、是否被盖、合成类型与 present。`dumpsys SurfaceFlinger` 看 `buffer=0x0` 或 composition type，Perfetto 看 `queueBuffer`/`composite`/`present` 有没有活动。
+   - **源码证据**：2.2 节 `WindowState.java:278/1297`、2.3 节 `BufferQueueProducer.cpp:454/882`、2.4 节 `BufferLayerConsumer.cpp:115/214`、Q5。
+2. **追问**：绿屏/花屏怎么区分是格式、stride 还是 fence 问题？
+   - **答**：三者都查：`dumpsys SurfaceFlinger` 看 format/dataSpace，gralloc 日志看 stride，Perfetto 看 acquire/release fence 是否按时；WinScope 看 Layer 的 buffer 格式与 crop。常见根因是 NV12/NV21、RGB/BGR、10bit/8bit、stride 未对齐、fence 未等；PRIVATE 不要按 YUV 解读。
+   - **源码证据**：2.8 节错误码表、Q3、2.4 节 latch 与 fence 说明。
+3. **追问**：层级错乱（Dialog 被盖/浮层在下面）应该看哪里？
+   - **答**：WinScope 的 Layers 轨道看父子关系与 `setLayer` 顺序，WindowManager 轨道看窗口层级；dumpsys window 看窗口顺序与 type。常见根因是 `setLayer` 被覆盖、父子关系错、`TrustedOverlay`/`addTrustedOverlay`（`WindowContainer.java:3902`）、动画未收尾。
+   - **源码证据**：2.6 节 Layer Z 序与父子关系、Q4、2.8 节。
+4. **追问**：`dequeueBuffer timed out` 与 `acquireBuffer` 长等待分别说明什么？
+   - **答**：`dequeueBuffer timed out` 属 BufferQueue 层，槽位耗尽，查消费者 release；`acquireBuffer` 长等待属 SF 层，生产者没 queue 或 fence 未 signal，查 App/fence。
+   - **源码证据**：2.8 节错误码表两条对应行、2.3 节四步、Q6。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Layer 在 = 有画面」→ 错。Layer 可能无 buffer、不可见、被盖、未合成或 present 失败（第 6 章误判对照、Q5）。
+- **反例 2**：「黑屏就是 SF 的问题」→ 错。可能是 display power/背光、窗口不可见或没 buffer，先按五段顺序查（6 章误判对照、8.4 面试陷阱）。
+- **反例 3**：「绿屏一律当格式问题」→ 错。也可能是 fence 或 stride（8.1 节易错点 3）。
+- **反例 4**：「secure/DRM 内容黑块就是 bug」→ 错。secure layer 默认不能被截屏/录屏/虚拟屏捕获，属设计行为；异常是 HWC 不支持 secure（Q9、8.4 面试陷阱）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出五段顺序「窗口树 → Layer → Buffer → 合成 → 上屏」→ 回看 1.4、2.7、8.5 自测表。
+2. 把 WMS 的 `BAD_TOKEN`/`ADD_NOT_APP_TOKEN`/`PERMISSION_DENIED`/`INVALID_DISPLAY` 与 HWC 的 `BAD_*` 混在一起 → 回看 2.8 错误码表的「所属层」列。
+3. 遇到黑屏直接跳去查 HWC，不给 `dumpsys window`/`dumpsys SurfaceFlinger` 证据 → 回看第 6 章取证顺序。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把五段契约迁移到「录屏黑屏/花屏」或「白屏闪白」等新场景。
+
+**三句话压缩版**：
+1. **是什么**：显示异常排查 = 顺着「窗口树 → Layer → Buffer → 合成 → 上屏」五段契约找第一段断点；任何一段失败都表现为屏幕不对。
+2. **怎么走**：`dumpsys window windows` 看窗口与 `mHasSurface` → WinScope Layers 看 Layer 与 Z 序 → `dumpsys SurfaceFlinger` 看 buffer/format/composition type → Perfetto 看 `queueBuffer`/`acquireBuffer`/`composite`/`present` → `dumpsys display` 看 display power 与链路。
+3. **为什么/边界**：五段契约把结构、数据、时间、硬件分开查；GPU 驱动、面板时序、厂商 HWC 属边界；`addTrustedOverlay`（`WindowContainer.java:3902`）与 secure 策略是常见误判点。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画五节传送带，依次标 `WMS 窗口树`（`addWindow 1480`、`performSurfacePlacement 785`）→ `SurfaceControl/Layer`（`setLayer`、`reparent`）→ `BufferQueue`（`dequeue 454`/`queue 882`、`acquire 78`/`release 442`）→ `SF`（`updateTexImage 115`、`acquireBufferLocked 214`）→ `HWC`（`validateDisplay 543`、`presentDisplay 417`）→ `Panel`；在每节下面写「正常表现 / 异常表现」两行，并用红线标出第一段断点。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：虚拟屏/录屏黑屏或花屏，如何沿用五段契约排查？
+- 参考思路：同——仍按五段顺序找断点，先确认虚拟屏的 Layer 与 output surface 存在，再看 buffer 与 format，再看 SF composite 与编码输入；不同——第五段从物理面板换成虚拟屏的 output surface 与编码器，常见根因是 output surface 错、格式不支持、consumer 不 release、secure 过滤。
+- **参考思路的正确性提示**：WinScope、`dumpsys display`/`dumpsys SurfaceFlinger` 可给出 virtual display 与 Layer 状态（Q8）；具体 VirtualDisplay 参数与编码器行为需按项目实现核验。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五段契约并写出每段对应的检查命令与一个正常/异常表现（对照 2.7 表）。
+2. 给定「黑屏但有声音/触摸正常」，按五段顺序写出前四条排查命令与可能的四条根因（Q1）。
+3. 给定「Dialog 被盖」，说明用 WinScope Layers 与 `dumpsys window` 分别看什么，并指认一个容易误判为 WMS bug 的情况（Q4、6 章误判对照）。
+
+**回到原文补课路径**：
+- 五段契约与核心代码：回看 1.4、2.1-2.6。
+- 错误码与日志关键字：回看 2.8、2.9。
+- 三类「看起来像黑屏」的区分：回看 2.10。
+- 案例与取证顺序：回看第 4 章 Q1-Q10、第 6 章；工具用法回看 `perf_debug/02_tools`。

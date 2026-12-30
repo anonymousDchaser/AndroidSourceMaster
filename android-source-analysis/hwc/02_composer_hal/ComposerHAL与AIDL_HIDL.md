@@ -602,6 +602,97 @@ adb shell dumpsys SurfaceFlinger --timestats
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把 ComposerHAL 从「看过类名」练成「讲得出机制」：先用 ZPD 定位对双轨与命令缓冲的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新场景。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 HAL 是硬件抽象层，知道 SF 通过接口向底层发命令 | 能说出「为什么 SF 不直接调驱动」 | 答不出回看 1.1 与 1.2 |
+| 最近发展区（借力可学会） | `Composer::create` 唯一选轨、AIDL 声明判定与绑定、HIDL 2.4/2.3/2.1 降级、Writer/Reader 攒批与 64KiB 上限、execute 错误升级策略 | 借助 2.1-2.6 的代码锚点，能复述「setLayerXxx 写队列 → validate/present 触发 execute → parse 回包 → 三类命令才升级 Error」 | 先看 2.2/2.3/2.5 → 合上文档口述 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | HAL 服务端如何映射硬件 layer、FMQ 共享内存同步细节、Binder 线程池实现 | 知道属于 HAL 服务端与内核/Binder 边界即可 | 读第 6 章边界说明，不猜测服务端内部 |
+
+**先行组织者（读前 30 秒）**：把 ComposerHAL 想成「翻译公司的两个前台」——AIDL 是新前台、HIDL 是旧前台，SF 进门先问新前台在不在（`isDeclared`）；不管走哪个前台，平时说的每句话都先记在便签本上（Writer 队列），直到要「审核」或「上映」（validate/present）才一次性交给后台，后台回一张结果单（Reader 解析）。
+
+**本专题 3 个代码锚点（记住这 3 处，双轨与批处理就散不了）**：
+1. `ComposerHal.cpp:28-34`：`Composer::create` 用 `AidlComposer::isDeclared(serviceName)` 完成运行期二选一。
+2. `AidlComposerHal.cpp:763-801` 的 `execute()` 与 `HidlComposerHal.cpp:827-905` 的 `execute`：两轨的攒批刷出与错误升级。
+3. `HidlComposerHal.h:368` 与 `AidlComposerHal.h:245`：两轨一致采用的 64KiB 命令缓冲上限。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 FMQ、parcelable、Binder 这些词，讲清「SF 怎么跟底层显示服务对话」以及「为什么改一个属性不会立刻跨进程」。
+
+**我的 30 秒人话版**：
+> SF 要给底层显示服务交代一帧画面怎么叠，但底层可能有两套新旧接口。SF 启动时先看新接口在不在，在就用新的，不在才用旧的。选定之后，SF 每次设置某一层的位置、颜色、用哪块画布，都先写进一本便签本，并不马上送出去；等要问「这样叠行不行」或者「开始显示」时，才把整本便签一次交过去。对方处理完回一张结果单，SF 再看单子上有没有决定这一帧能不能显示的报错，普通小错只记个日志。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「新接口在不在」到底怎么问 | `AidlComposerHal.cpp:214-216` 调 `AServiceManager_isDeclared`，实例名由 `:210-212` 拼 `descriptor + "/" + serviceName` | 判定条件是 servicemanager 中 AIDL composer3 实例是否已声明，不是磁盘上有没有库 |
+| 便签本有多大、写满了怎么办 | `HidlComposerHal.h:368` 与 `AidlComposerHal.h:245` 的 `64 * 1024 / sizeof(uint32_t) - 16` | 两轨都是 64KiB 上限，减 16 个 uint32 留给读写指针等元数据 |
+| 普通属性命令出错会不会让整帧失败 | `AidlComposerHal.cpp:790-791` 只对 validate/present/presentOrValidate 升级错误，其它 `ALOGW` | 只有决定「这帧能不能上屏」的三类命令错误才返回给 SF |
+
+**本轮过关标准**：合上文档，能用「两个前台 + 便签本 + 一次交单 + 结果单」讲清一帧的命令流转，并说出「为什么大多数 setLayerXxx 不会立刻生效」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的命名与边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：HIDL 轨拿服务时为什么要从 2.4、2.3 到 2.1 逐级 `castFrom`？
+   - **答**：先用最基础的 `V2_1::IComposer::getService` 拿到服务，再按 2.4 → 2.3 → 2.1 逐级降级，并把 client 填进多个版本成员，后续按成员是否为空选新接口。
+   - **源码证据**：`HidlComposerHal.cpp:190-215` 的 `行 197`、`行 206`、`行 215`，以及 `HidlComposerHal.cpp:265-268` 的 `registerCallback_2_4` 分支。
+2. **追问**：`CommandEngine` 这个类在源码哪里？
+   - **答**：本基线不存在同名类；命令引擎被拆成写入侧与解析侧两对类——HIDL 的 `CommandWriter`/`CommandReader`，AIDL 的 `ComposerClientWriter`/`ComposerClientReader`。
+   - **源码证据**：`HidlComposerHal.h:347`、`:77`；`AidlComposerHal.h:49-50`、`:251-252`；2.5 节的实测 grep 说明。
+3. **追问**：`setCompositionType` 和 `setLayerCompositionType` 是同一个方法吗？
+   - **答**：不是。Composer 层叫 `setLayerCompositionType`，`HWC2::Layer` 便捷类层才叫 `setCompositionType`。
+   - **源码证据**：`ComposerHal.h:188`、`AidlComposerHal.cpp:707-712`、`HWC2.h:332-333`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`HWC2::Composer` 就是 HAL 接口」→ 错。`HWC2` 命名空间下是 `ComposerCallback`、`Display`、`Layer`（`HWC2.h:70`、`:85`、`:317`），HAL 接口是 `android::Hwc2::Composer`（`ComposerHal.h:87`）。
+- **反例 2**：「`createClient` 失败会回退 HIDL」→ 错。`AidlComposerHal.cpp:228` 只是日志措辞，代码是 `LOG_ALWAYS_FATAL`。
+- **反例 3**：「双轨同时编译就会同时运行」→ 错。`ComposerHal.cpp:29-33` 运行期二选一，同一时刻只有一条轨道在工作。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `ComposerHal.cpp:29` 的判定条件与 `AidlComposerHal.cpp:215` 的实现 → 回看 2.2 与 2.3。
+2. 把 64KiB 缓冲说成 HIDL 独有 → 回看 2.5 的对比表与 `AidlComposerHal.h:245`。
+3. 解释不了「为什么只有 validate/present 的报错会返回给 SF」→ 回看 2.6 与 3.2。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清双轨与命令批处理，并能把「先声明判定再选实现、命令攒批再刷出」的框架迁移到其他 HAL 场景。
+
+**三句话压缩版**：
+1. **是什么**：`Hwc2::Composer` 是 SF 侧纯虚 HAL 接口（`ComposerHal.h:87`），下挂 `AidlComposer` 与 `HidlComposer` 两份实现，运行期二选一。
+2. **怎么走**：`ComposerHal.cpp:29` 用 `isDeclared` 选轨 → setLayerXxx 只写 Writer 队列 → validate/present 触发 `AidlComposerHal.cpp:763` 或 `HidlComposerHal.cpp:827` 的 execute → Reader 解析回包 → 三类命令错误升级。
+3. **为什么/边界**：攒批把一帧跨进程次数压到 1-2 次；64KiB 上限约束单帧命令量；HAL 服务端与 FMQ 同步属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画 `Hwc2::Composer` 方框，向下分叉 `AidlComposer`（左）与 `HidlComposer`（右），分叉口标 `isDeclared` 行 29 → 两侧各画「Writer 队列（64KiB）」→ 汇入「validate / present 触发 execute」→ 再分叉回包：AIDL 的 `DisplayCommand[]` + `CommandResultPayload` 与 HIDL 的 FMQ 二进制流 + `CommandReader::parse` → 右侧画一个判断框「validate/present/presentOrValidate？」→ 是则返回 Error，否则 `ALOGW`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果某厂商同时提供 HIDL 2.4 与 AIDL composer3，一条新的 HAL 应如何兼顾新旧设备？请用本文的双轨框架给出思路。
+- 参考思路：编译期双 include（`ComposerHal.cpp:21-22`）保留两套实现，运行期用「声明判定」选轨；新轨用强类型 parcelable 批量调用，旧轨保留版本 `castFrom` 降级；上层只依赖纯虚接口 `ComposerHal.h:87`，不感知差异。
+- **参考思路的正确性提示**：本文只实测了 composer 的双轨机制，其他 HAL 是否采用同一写法不能直接照搬，答题时应说明这是机制层面的迁移。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「选轨 → 写队列 → execute → parse → 错误升级」主链，并标出 `行 29`、`行 763`、`行 790`。
+2. 解释 AIDL 与 HIDL 在命令载体上的差异，并说出 64KiB 与减 16 的原因。
+3. 给定「某层属性设置后没生效」，从 Writer 队列、execute 触发点、错误升级策略三方面给出排查顺序。
+
+**回到原文补课路径**：
+- 选轨与绑定：回看 2.2、2.3、2.4。
+- 命令缓冲与刷出：回看 2.5、2.6 与第 3 章时序图。
+- 命名陷阱：回看 1.5 与 8.1。
+- 面试巩固：回看第 4 章 Q1-Q10；上下游读 `hwc/01_architecture`、`hwc/03_layer_display`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

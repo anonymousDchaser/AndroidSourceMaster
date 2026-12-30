@@ -37,6 +37,40 @@
 | AIDL 设备打开 | `device/aidl/.../ICameraDevice.aidl` | 187 |
 | AIDL 结果回调 | `device/aidl/.../ICameraDeviceCallback.aidl` | 151 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App进程
+    participant CS as cameraserver
+    participant Prov as ICameraProvider
+    participant Dev as ICameraDevice
+    participant Sess as ICameraDeviceSession
+    participant CB as ICameraDeviceCallback
+    participant HAL as 厂商CameraHAL
+    CS->>Prov: setCallback 行80
+    CS->>Prov: getVendorTags 行99
+    CS->>Prov: getCameraIdList 行121
+    Prov-->>CS: 返回设备名列表
+    CS->>Prov: getCameraDeviceInterface_V3_x 行187
+    Prov-->>CS: 返回 ICameraDevice 代理
+    CS->>Dev: getCameraCharacteristics 行82
+    Dev-->>CS: 返回静态 metadata
+    CS->>Dev: open 传入 ICameraDeviceCallback 行175
+    Dev-->>CS: 返回 ICameraDeviceSession
+    CS->>Sess: configureStreams 行167
+    Sess-->>CS: 返回实际配置与 maxBuffers
+    CS->>Sess: processCaptureRequest 行245
+    Sess->>HAL: 厂商实现转换并采集
+    HAL-->>Sess: 返回一帧结果
+    Sess-->>CB: processCaptureResult 行36
+    Sess-->>CB: notify shutter 或 error
+    CB-->>CS: 回调框架并转发至 App
+    Note over Prov,HAL: 本基线运行期走 HIDL 2.6 internal/0
+    Note over CS,Sess: 3.7 能力通过 configureStreams_3_7 行85 与 processCaptureRequest_3_7 行122 扩展
+```
+
+**看图要点**：全景按四层契约串起 provider 发现、device 能力查询与打开、session 流配置与请求下发、callback 结果回传；provider 只返回设备接口，能力查询与打开在 device，配置、请求与结果在 session 与 callback，3.7 能力通过会话的版本方法扩展。
+
 ---
 
 ## Stage 1：Provider 只做三件事
@@ -52,6 +86,31 @@
 3. `getCameraIdList`（行 121）返回设备名列表，设备名同时用于 `getCameraDeviceInterface` 与服务名。
 4. `getCameraDeviceInterface_V1_x`（行 184）与 `_V3_x`（行 187）分别返回 API1 与 API2/3 的设备代理；新 HAL 只实现 V3_x。
 5. 2.6 的 `getConcurrentStreamingCameraIds`（行 101）与 `isConcurrentStreamCombinationSupported`（行 149）用于多摄并发能力查询，框架据此决定能否同时开多颗相机。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as cameraserver
+    participant Prov as ICameraProvider
+    participant Dev as ICameraDevice
+    CS->>Prov: setCallback 行80 启动时调用一次
+    Prov-->>CS: 之后上报设备插拔与手电筒状态
+    CS->>Prov: getVendorTags 行99
+    Prov-->>CS: 返回厂商自定义 metadata tag
+    CS->>Prov: getCameraIdList 行121
+    Prov-->>CS: 返回设备名列表
+    CS->>Prov: getCameraDeviceInterface_V3_x 行187
+    Prov-->>CS: 返回 ICameraDevice 代理
+    opt 只兼容 API1 的旧设备
+        CS->>Prov: getCameraDeviceInterface_V1_x 行184
+    end
+    CS->>Prov: getConcurrentStreamingCameraIds 行101
+    Prov-->>CS: 返回可并发相机组合
+    CS->>Prov: isConcurrentStreamCombinationSupported 行149
+    Note over Prov,Dev: 多摄并发能力查询在 2.6 新增
+```
+
+**看图要点**：provider 只负责回调注册、厂商 tag、设备列表与设备接口返回，其中 `V1_x` 与 `V3_x` 分别服务 API1 与 API2/3，2.6 新增的并发查询用于多摄组合判断。
 
 **自测问题**：
 - 为什么 provider 不直接返回相机能力，而是返回一个「设备接口」让框架再查？
@@ -73,6 +132,28 @@
 4. 设备打开是独占的：同一时刻一个 device 只能有一个 session（多摄并发是不同 device）。
 5. 打开失败要返回明确状态码，框架据此给 App `onError`。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as cameraserver
+    participant Dev as ICameraDevice
+    participant Sess as ICameraDeviceSession
+    participant Prov as ICameraProvider
+    CS->>Dev: getCameraCharacteristics 行82
+    Dev-->>CS: 返回镜头朝向 传感器尺寸 流配置 能力列表
+    CS->>Dev: setTorchMode 行142 设备未打开也可用
+    Dev->>Prov: 触发 torchModeStatusChange 回调
+    CS->>Dev: open 传入 ICameraDeviceCallback 行175
+    alt 设备未打开
+        Dev-->>CS: 返回 ICameraDeviceSession
+    else 设备已打开
+        Dev-->>CS: 返回失败状态 框架转 onError
+    end
+    Note over Dev,Sess: 同一时刻一个 device 只能有一个 session
+```
+
+**看图要点**：静态能力与 `setTorchMode` 都在 device 接口上，`open` 独占成功才返回 session，失败则以状态码让框架转 `onError`。
+
 **自测问题**：
 - 为什么 `getCameraCharacteristics` 不放在 provider 上？
 - 设备已打开时再 `open` 会发生什么？
@@ -92,6 +173,30 @@
 3. 结果通过 `ICameraDeviceCallback.processCaptureResult`（行 36）回传；元数据与 buffer 可以分多次，最后一次必须完整。
 4. `notify` 负责 shutter、error、buffer 丢失等事件；它与 `processCaptureResult` 是两条独立通道。
 5. 3.7 的 `configureStreams_3_7`（行 85）与 `processCaptureRequest_3_7`（行 122）在 3.6 基础上增加新能力；框架按 HAL 版本选择调用。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as cameraserver
+    participant Sess as ICameraDeviceSession
+    participant CB as ICameraDeviceCallback
+    CS->>Sess: configureStreams 行167 下发期望流列表
+    alt HAL 接受配置
+        Sess-->>CS: 返回实际配置与每流 maxBuffers
+    else 不支持的流组合
+        Sess-->>CS: 拒绝配置
+    end
+    CS->>Sess: processCaptureRequest 行245 串行调用带一批请求
+    Sess-->>CS: 返回已处理请求数
+    Sess-->>CB: processCaptureResult 行36 元数据与 buffer 可分多次
+    Sess-->>CB: notify shutter error 或 buffer 丢失
+    opt HAL 版本为 3.7
+        CS->>Sess: configureStreams_3_7 行85 与 processCaptureRequest_3_7 行122
+    end
+    Note over CS,CB: 结果与 notify 是两条独立通道
+```
+
+**看图要点**：`configureStreams` 由 HAL 决定实际接受的配置与 `maxBuffers`，`processCaptureRequest` 要求串行并返回处理数量，结果与 `notify` 分两条独立通道回传。
 
 **自测问题**：
 - HAL 在 `configureStreams` 里把 `maxBuffers` 调小，框架会怎么处理？
@@ -118,6 +223,32 @@
 - 设备 manifest（`device/mediatek/vendor/common/project_manifest/manifest_cameraprovider.xml`）**同时声明**了 AIDL `android.hardware.camera.provider` v1 `internal/0` 与 HIDL 2.6 `internal/1`。
 - 但 mtkcam3 的 `service.cpp` 注册的是 HIDL 2.6 `internal/0`，且在 mtkcam3 下没有找到 AIDL provider 实现。manifest 与代码的实例名/格式存在不一致，**实际生效的 provider 必须以设备上的 `lshal`、`dumpsys media.camera` 为准**，不要只凭 manifest 下结论。
 - 因此文档里统一写「本基线厂商实现是 HIDL 2.6，AIDL 契约在源码树中存在，是否启用看设备 manifest 与实际服务」，避免把「源码有 AIDL」误写成「运行期走 AIDL」。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant MTK as mtkcam3 service
+    participant SM as ServiceManager
+    participant CS as cameraserver
+    participant HP as HidlCameraProvider
+    participant HS as HidlCameraDeviceSession
+    MTK->>MTK: main 行90 用 /dev/vndbinder 初始化 行101
+    MTK->>MTK: configureRpcThreadpool 16 行125
+    MTK->>SM: 注册 HIDL 2.6 ICameraProvider internal/0 行130
+    CS->>SM: 查找 provider 服务
+    SM-->>CS: 指向 mtkcam3 service
+    CS->>HP: setCallback 行300 与 getVendorTags 行353
+    CS->>HP: getCameraIdList 行365
+    HP-->>CS: 返回设备名列表
+    CS->>HP: getCameraDeviceInterface_V3_x 行438
+    HP-->>CS: 返回 V3_2 ICameraDevice
+    CS->>HS: configureStreams_3_5 行333 或 configureStreams_3_6 行374
+    CS->>HS: processCaptureRequest 行444 转为 MTK CaptureRequest
+    CS->>HS: flush 行618 与 close 行639 收尾
+    Note over CS,HS: close 之后 session 不可再用
+```
+
+**看图要点**：mtkcam3 的 `service.cpp` 用 `/dev/vndbinder` 初始化并注册 HIDL 2.6 `internal/0`，`HidlCameraProvider` 落 `setCallback`、`getVendorTags`、`getCameraIdList` 与设备接口，`HidlCameraDeviceSession` 落各版本 `configureStreams`、`processCaptureRequest` 与收尾方法。
 
 **自测问题**：
 - 如果要把一台 AVB 摄像头接进来，provider 需要改哪几个方法？
@@ -157,6 +288,27 @@
 - 能说清本基线 HIDL 2.6 与 AIDL 契约的差异与核实方法。
 
 **回到专题**：看 [`camera/04_camera_hal/CameraHAL3与Provider接入.md`](../../04_camera_hal/CameraHAL3与Provider接入.md) 的「2. 核心代码剖析」与「2.5 新增 provider 的改动清单」；再看 [`camera/06_avb_hal/车载AVB摄像头接入.md`](../../06_avb_hal/车载AVB摄像头接入.md) 如何把 AVB 帧填进这套契约。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant CS as cameraserver
+    participant AP as AIDL ICameraProvider
+    participant AD as AIDL ICameraDevice
+    participant ACB as AIDL ICameraDeviceCallback
+    CS->>AP: ICameraProvider.aidl 行34 对照 HIDL 2.4 方法
+    AP-->>CS: 返回 getCameraIdList 设备名
+    CS->>AD: getCameraCharacteristics 行62
+    CS->>AD: open 行187
+    AD-->>CS: 返回 session
+    AD->>ACB: notify 行69
+    AD->>ACB: processCaptureResult 行151 强类型数组
+    CS->>AD: setTorchMode 行272
+    Note over CS,ACB: 迁移重点是 StreamBuffer 与 NativeHandle 封装 fence 传递 metadata FMQ 与错误码映射
+    Note over AP,AD: 设备名必须与 manifest 实例名一致 否则框架发现不了
+```
+
+**看图要点**：AIDL 与 HIDL 的 provider、device、callback 方法基本一一对应，差异在强类型数组与封装细节，迁移时还要同步 manifest 与 init 保证设备名一致。
 
 ---
 

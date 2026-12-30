@@ -437,6 +437,98 @@ adb shell getconf PAGE_SIZE
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把版本对照表再念一遍，而是把「知道 14/15/16 加了什么」变成「能讲清每条演进线解决什么问题、怎么排障、怎么避免拿 13 的行号硬套」。先用 ZPD 找到自己缺哪块脚手架，再用费曼三轮：第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到版本升级与定制场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 13 的 SF 主链（App → BLAST → SF → HWC）；版本升级常伴随接口与路径变化；排障要看源码与 tag | 不看本文能说出「为什么不能拿旧版行号套新版源码」 | 答不出先补第 1 章主链与 8.1 第 5 条 |
+| 最近发展区（借力可学会） | 四条演进主线（内存 `bufferSlotsToClear`、功耗/刷新 ARR、HDR 正确性 tone mapping/readback、事务模型 FrontEnd）、FrontEnd 六步流程与在 Android 14 已存在的事实、ARR 与模式切换的区别、per-display frame target、16KB 页影响、BLAST/Transaction 主链未变 | 借助 1.3 对照表与 3.1 能力表，能对任一版本差异说出「解决什么问题 + 看哪个路径/接口 + 排障看什么」 | 先看 1.2 四条主线 → 合上文档按年份复述每版新增与排障入口 → 只卡壳处回看 2.x 知识点 |
+| 超出当前区（暂不要求） | HWC 厂商实现、DPU 固件与面板时序、Secure/DRM 具体实现、Android 16 Beta 报道细节、各版本行号 | 知道它们属驱动/固件/正式版源码边界，且新版不编造行号即可 | 读第 6 章边界说明；需要时按目标 tag 复核 |
+
+**先行组织者（读前 30 秒）**：把 SurfaceFlinger 的演进想成「一栋一直住人的大楼装修改造」——楼的主结构（App 出图拓扑 `Choreographer → RenderThread → BLAST → SF → HWC`）没拆，改的是四套内部系统：仓库清库存（HWC 3.2 清缓存省内存）、中央空调变频（ARR 节奏细分省电）、灯光调色（HDR tone mapping/readback）和物业流程重写（FrontEnd 事务快照）；装修每年推进一点，老住户（legacy `Layer`）还在楼里，别以为整栋楼重建了。
+
+**本专题 3 个代码锚点（先记住这 3 组，读新版代码有地标）**：
+1. 内存与事务线：`LayerCommand.aidl` 的 `bufferSlotsToClear`、兼容属性 `surface_flinger.clear_slots_with_set_layer_buffer`；`FrontEnd/LayerLifecycleManager.h`、`RequestedLayerState.h`、`LayerSnapshotBuilder.h`、`TransactionHandler.h`（Android 14 的 `android-14.0.0_r1` tag 已存在）。
+2. 刷新率线：HWC composer3 的 `DisplayConfiguration.vrrConfig`、`VrrConfig.minFrameIntervalNs`、`notifyExpectedPresent`、`DisplayCommand.frameIntervalNs`；SF 侧 `Scheduler/RefreshRateSelector.cpp`、`FrameTargeter.cpp`、`VsyncSchedule.cpp`；Android 16 的 `Surface.setFrameRate`、`Surface.FrameRateParams`、`SurfaceControl.Transaction.setFrameRate`、`Display.hasArrSupport`、`getSuggestedFrameRate`、`FRAME_RATE_COMPATIBILITY_AT_LEAST`。
+3. HDR 与页大小线：`IComposerClient::getReadbackBufferAttributes` 与 `debug.sf.productionize_readback_screenshot`；`libtonemap`；验证入口 `adb shell getconf PAGE_SIZE`、`adb shell lshal | grep composer`、`adb shell getprop | grep -E "surface_flinger|debug.sf|ro.surface_flinger"`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借四条主线起步）**：不用 HWC、ARR、FrontEnd 这些词，把「Android 13 到 16 的显示系统都在改什么、为什么改」讲明白。
+
+**我的 30 秒人话版**：
+> 手机显示画面的主干流程这几代没变：应用画图 → 交给系统 → 系统拼图 → 交给屏幕硬件。变的是系统内部四件事。第一件是省内存：高清视频退出后，硬件那边可能还攥着没用完的画面缓存不放，新版在应用断开时通知硬件清掉。第二件是省电和流畅：以前调刷新率只能整档切换，切的时候会闪一下，新版改成在同一档里细调节拍。第三件是把高动态范围的画面截屏也做对：以前截屏会把亮部冲掉或让界面颜色偏暗，新版在系统里做亮度映射，甚至直接从显示芯片回读。第四件是重写内部管画面的流程：以前一个对象既收命令又存状态，现在拆成收集命令、合并状态、生成每帧快照几步，方便以后做多屏和复杂动画。普通应用画图的方式基本没变，不要被「新版架构大变」吓到。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「通知硬件清缓存」具体是谁通知谁、什么字段 | 2.1 节：Android 14 起 HWC 3.2 的 `LayerCommand::bufferSlotsToClear`，生产者与 SF 的 GraphicBufferConsumer 断开时由 SF 通知 HWC 清指定槽位；升级设备可用 `surface_flinger.clear_slots_with_set_layer_buffer` 兼容 | 清的是 HWC 与 SF 之间的 per-layer buffer cache，不是 App 侧的 Bitmap |
+| 「内部流程重写」是哪几步、从哪版开始 | 2.2 节七步：`TransactionHandler` 收集 → `LayerLifecycleManager::addLayers()` → `flushTransactions` 过滤 → `applyTransactions` 合并到 `RequestedLayerState` → `LayerHierarchyBuilder` → `LayerSnapshotBuilder` 快照 → `CompositionEngine` 合成；这套类在 Android 14 已存在，15/16 更常态 | FrontEnd 不是 Android 15 才有的新架构，14 的 `FrontEnd/` 已有这些类 |
+| 「细调节拍」为什么不用整档切换 | 2.3 节：Android 13 用 `RefreshRateSelector` 在离散 display mode 间切，`setActiveConfig` 伴随黑屏/闪烁/延迟；Android 15 ARR 在同一 mode 内用离散 VSync 步进，HWC 侧用 `vrrConfig`、`minFrameIntervalNs`、`notifyExpectedPresent`、`frameIntervalNs` | ARR 是在同一显示模式内改变呈现节奏，不是每次切换显示模式 |
+
+**本轮过关标准**：合上文档，能用「一楼没拆、四套内部改造」讲清四条演进主线，并说出每条线解决的现象（内存不降、切频闪、HDR 截图错、层属性对但合成不对）。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出本专题最容易讲错的版本归属与边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：FrontEnd / `LayerLifecycleManager` 是 Android 15 才引入的吗？报错「层属性看起来对、合成结果不对」该看哪两处？
+   - **答**：不是，`LayerLifecycleManager`、`RequestedLayerState`、`LayerSnapshotBuilder` 在 Android 14 的 `FrontEnd/` 已存在（以 `android-14.0.0_r1` tag 为准），15/16 是常态化与扩展。典型排障要同时看 `RequestedLayerState` 的合并结果（`RequestedLayerState::merge`）与 LayerSnapshot 的最终快照，而不是只看 `dumpsys SurfaceFlinger` 的 legacy 字段（2.2 节 Android 15 父层 alpha=0 壁纸黑屏案例）。
+   - **源码证据**：2.2 节新版路径列表、Q2、8.1 第 1 条。
+2. **追问**：ARR 和 VRR 是一回事吗？App 调了 `Surface.setFrameRate` 就能让屏幕按指定帧率刷？
+   - **答**：相关但不等价，ARR 强调同一 mode 内离散 VSync 步进（8.4 陷阱）；App 的 frame rate 只是 vote 不是命令，SF 还要看 display policy、thermal、power、focus，最终由 `RefreshRateSelector` 与 display policy 决定。还要区分 Android 14 的 `Surface.clearFrameRate()` 是清理/重置，Android 16 的 `Surface.setFrameRate()` 与 `Surface.FrameRateParams` 才是更完整的设置 API。
+   - **源码证据**：2.3 节、2.7 节、Q3、Q8、8.1 第 2 条。
+3. **追问**：Android 16 的 DPU readback 解决什么问题？屏幕显示正确但截图偏暗该查哪边？
+   - **答**：DPU readback 通过 HWC 的 `getReadbackBufferAttributes` 从显示控制器回读，Android 16 QPR2 引入 productionized DPU readback，用 `debug.sf.productionize_readback_screenshot` 开启（依赖 DPU 能力与 secure 配置）。屏幕显示正确、截图错先查 SF tone mapping/readback（Android 15 QPR1 分块亮度估计 + Reinhard）；屏幕本身错查 HWC/HDR metadata（2.4 节、Q4、Q5）。
+   - **源码证据**：2.4 节、Q4、Q5、8.1 第 4 条。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「FrontEnd 是 Android 15 新架构」→ 错，Android 14 已存在（8.1 第 1 条、Q2）。
+- **反例 2**：「ARR 就是 App 设多少刷多少」→ 错，frame rate 是 vote，还要看 policy/thermal/power/focus（8.1 第 2 条）。
+- **反例 3**：「HWC 3.2 所有设备都必须」→ 错，只对 Android 14 起首发设备强制，升级设备可走兼容属性（8.1 第 3 条、2.1 节）。
+- **反例 4**：「HDR 截图问题和屏幕显示问题是一回事」→ 错，先分「屏幕对不对」与「截图对不对」（8.1 第 4 条）。
+- **反例 5**：「Android 16 显示架构大变，BLAST 被换掉了」→ 夸大，普通 App 的 BLAST 与 Transaction 拓扑没变（2.7 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会背年份，说不出每条演进线解决什么现象、看哪个路径 → 回看 1.2 与第 5 章四步。
+2. 被追问 `bufferSlotsToClear` 清的是哪里的缓存、兼容属性叫什么 → 回看 2.1 节与 Q1。
+3. 多屏排障仍假设「主屏 VSync 就是所有屏的 VSync」→ 回看 2.5 节与 Q6（每 display 有自己的 `VsyncSchedule`/`FrameTargeter`，pacesetter 决定主节奏）。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘演进时间线」讲清版本差异，并能把「先确认主链是否变，再按线找路径，不套旧行号」迁移到版本升级与定制。
+
+**三句话压缩版**：
+1. **是什么**：Android 14/15/16 的 SF 主链拓扑没变，演进集中在四条线——省内存（HWC 3.2 `bufferSlotsToClear`）、省功耗与无级刷新（ARR）、HDR 正确性（tone mapping 与 readback）、事务重构（FrontEnd/LayerLifecycleManager）。
+2. **怎么走**：按年份记关键点——14：HWC 3.2 清缓存、Ultra HDR 截图折中、FrontEnd 类已存在；15：ARR（HWC `vrrConfig` 等）、FrontEnd 更常态、15-QPR1 本地 tone mapping、16KB 支持；16：公开 ARR API（`Surface.setFrameRate` 等）、QPR2 DPU readback、真 HDR 截图方向、16KB 普及；排障看 `dumpsys SurfaceFlinger`、`--latency`、`--timestats -dump`、`lshal | grep composer`、`getprop | grep -E "surface_flinger|debug.sf|ro.surface_flinger"`、`getconf PAGE_SIZE`。
+3. **为什么/边界**：四条线都是同一管线逐步优化，不是每年重写；App 出图仍是 `Choreographer → RenderThread → BLAST → SF → HWC`；HWC 厂商实现、DPU 固件、面板时序、Secure/DRM 属边界；新版只信 tag 与源码，不编造行号。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条横时间轴 13 → 14 → 15 → 16；轴上方写「主链不变：Choreographer → RenderThread → BLAST → SF → HWC」；轴下方每个节点挂四条竖线（内存/刷新/HDR/事务）：14 挂 `bufferSlotsToClear`、FrontEnd 已存在；15 挂 `vrrConfig`、tone mapping、16KB；16 挂 `Surface.setFrameRate`、DPU readback、16KB 普及；右侧写排障命令清单。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：团队要把 Android 13 上的一个 SurfaceFlinger 定制迁到 Android 15，怎么用本文框架评估工作量与风险？
+- 参考思路：先用 Q10 的方法确认目标 tag（`android-14.0.0_r*` / 15 / 16），重点看 `FrontEnd/`、`Scheduler/`、`DisplayHardware/`、`hardware/interfaces/graphics/composer/aidl/` 是否改名/搬家；判断改动落在四条线的哪条（事务模型可能碰到 FrontEnd，刷新率可能碰到 ARR 字段，合成参数可能碰到 HWC 3.2 契约）；新版只信 AOSP 源码与官方文档，加属性开关与回退，先用 dumpsys/perfetto 证明问题层次再改代码（Q10）；用 `getprop`、`lshal | grep composer`、`getconf PAGE_SIZE` 核对设备能力。
+- **参考思路的正确性提示**：本文 Android 14/15/16 内容为公开资料整理，非本基线实测（第 6 章与开头基线说明）；落地前必须用目标 tag 源码复核。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出 13→16 时间线与四条演进线，每条线各写一个接口/属性与一个排障场景。
+2. 解释「为什么 FrontEnd 不是 Android 15 首创」「为什么 ARR 不是 App 设多少就刷多少」「屏幕对但截图错该查哪」。
+3. 给定「Android 15 设备外接屏帧率与主屏不一致，视频 24fps 抖动」，按 2.3/2.5 节说出排查顺序与命令。
+
+**回到原文补课路径**：
+- 主线与对照表：重读 1.2-1.3、3.1 能力表。
+- 各知识点：按线重读 2.1-2.7 与对应 Q1-Q8。
+- 排障与迁移：重读 Q9-Q10、8.2 调试入口、8.3 速记；上下游见 `sf/02_display_pipeline`、`sf/03_vsync_sync`、`sf/05_composition`、`sf/09_troubleshooting`。
+
+---
+
 ## 参考来源
 
 - AOSP：AIDL for HWC，`https://source.android.com/docs/core/graphics/aidl-hwc`

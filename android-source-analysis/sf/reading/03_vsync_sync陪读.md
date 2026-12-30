@@ -23,6 +23,41 @@
 
 **核心心智模型**：硬件 vsync → `DispSync` 修正 → `EventThread` 分发两路（带相位）→ App 用 Choreographer 画、SF 用 MessageQueue 合成 → `FrameTimeline` 记账。下面按「源 → 分发 → 消费 → 记账」四步走。
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant HW as 硬件 VSync
+    participant VC as VsyncConfiguration.cpp
+    participant DS as DispSyncSource.cpp
+    participant ET as EventThread.cpp
+    participant Chrog as Choreographer.java
+    participant SF as SurfaceFlinger.cpp
+    participant MQ as MessageQueue.cpp
+    participant FT as FrameTimeline.cpp
+    HW->>DS: 硬件 vsync 脉冲
+    DS->>DS: 行162 注册 onVsyncCallback 行203 回调
+    VC->>VC: constructOffsets 行172 按 15ms 分流 60Hz 走 default 120Hz 走 high fps
+    VC->>VC: 行181 sfOffsetToDuration 行185 appOffsetToDuration 组装三组配置
+    ET->>DS: 行251 setCallback this
+    DS->>ET: onVSyncEvent targetWakeupTime 与 readyTime 行216
+    ET->>Chrog: mAppConnectionHandle 行4119 分发
+    ET->>MQ: mSfConnectionHandle 行4124 分发
+    Chrog->>Chrog: doFrame 行752 三类回调 行851 859 870
+    Chrog->>Chrog: scheduleVsyncLocked 行999 订阅下一拍
+    MQ->>MQ: dispatchFrame 行39 置 pending 行40
+    MQ->>SF: commit 行56 再 composite 行60
+    SF->>FT: addSurfaceFrame 行829 与 setSfWakeUp 行835
+    SF->>FT: setSfPresent 行842 记录 SF 段终点
+    FT->>FT: classifyJank 行890 判 LatePresent 或 EarlyPresent
+    alt 关屏或无显示
+        SF->>SF: setVsyncEnabled false 行4114 定义行2248
+    end
+    opt 帧预算演算
+        Chrog->>Chrog: 行290 1000000000 除以 getRefreshRate 得帧预算
+    end
+```
+**看图要点**：时钟链是硬件 vsync 经 DispSyncSource 行 216 回调、EventThread 行 251 接收并分发两条连接，App 与 SF 各自消费后由 FrameTimeline 行 829 到 890 记账，相位数值全部来自 VsyncConfiguration 行 172 到 193。
+
 ---
 
 ## Stage 1：时钟源与相位配置——数值都在这里
@@ -42,6 +77,29 @@
   3. 行 172–177 `constructOffsets`：`vsyncDuration < 15ms` 走 `getHighFpsOffsets`，否则 `getDefaultOffsets`。60Hz（16.67ms）走 default，120Hz（8.33ms）走 high fps。
   4. 行 181–183：`sfOffsetToDuration = vsyncDuration - sfOffset`；行 185–193：`appOffsetToDuration = vsyncDuration + (sfOffset - appOffset)`，若结果小于 `vsyncDuration` 则再加一次 `vsyncDuration`。行 214–230 用这两个函数组装 early / earlyGpu / late 三组配置。
   5. **厂商定制**：行 139–143 在 `MTK_SF_CTSONGSI_FIX` 下把 `debug.sf.hwc.min.duration` 默认设为 **23,000,000ns（23ms）**，AOSP 分支为 0。这会改变合成工作时长，排查「明明 16.6ms 却更慢」时要先查这里。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant Prop as SurfaceFlingerProperties
+    participant VC as VsyncConfiguration.cpp
+    Prop->>VC: vsync_event_phase_offset_ns 默认 1000000ns 行120
+    Prop->>VC: vsync_sf_event_phase_offset_ns 默认 1000000ns 行121
+    VC->>VC: 高刷 late app 2000000ns 行126 late sf 1000000ns 行127
+    VC->>VC: phase_offset_threshold 默认 max 行137-138
+    VC->>VC: constructOffsets 行172 判断 vsyncDuration 是否小于 15ms
+    alt 小于 15ms 高刷
+        VC->>VC: getHighFpsOffsets 行173-175 如 120Hz 的 8.33ms
+    else 不小于 15ms
+        VC->>VC: getDefaultOffsets 行176 如 60Hz 的 16.67ms
+    end
+    VC->>VC: sfOffsetToDuration 行181-183 vsyncDuration 减 sfOffset
+    VC->>VC: appOffsetToDuration 行185-193 结果偏小再加一次 vsyncDuration
+    opt MTK_SF_CTSONGSI_FIX 行139-143
+        VC->>VC: hwc.min.duration 默认 23000000ns 即 23ms
+    end
+```
+**看图要点**：默认 App 与 SF 相位都是行 120 到 121 的 1ms，行 172 用 15ms 阈值把 60Hz 与高刷分流，行 181 与 185 两个公式决定工作窗口，厂商宏行 139 到 143 把 HWC 最短工作时长改成 23ms。
+
 - **自测问题**：高刷分支的阈值是 15ms 还是 16.6ms？60Hz 走哪支？（15ms；60Hz 的 16.67ms 走 default。）
 
 ---
@@ -59,6 +117,27 @@
   1. `DispSyncSource.cpp` 行 149 构造；行 162 用 `std::bind(&DispSyncSource::onVsyncCallback, ...)` 注册回调；行 203 `onVsyncCallback(vsyncTime, targetWakeupTime, readyTime)`，行 216 `callback->onVSyncEvent(targetWakeupTime, {vsyncTime, readyTime})`——注意传的是 **targetWakeupTime + 两个 vsync 数据**，而不是简单一帧时刻。
   2. `EventThread.cpp` 行 236 构造，行 251 `mVSyncSource->setCallback(this)`；行 393 `onVSyncEvent(...)` 是分发起点；行 290 `createEventConnection` 给 App/SF 建连接。
   3. `DispSyncSource.cpp` 行 172 `setVSyncEnabled(bool)`；`EventThread.cpp` 行 496/498 在无连接等场景调用 `setVSyncEnabled(false/true)`——**按需开关**，不是永远开着。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant DS as DispSyncSource.cpp
+    participant ET as EventThread.cpp
+    DS->>DS: 行149 构造
+    DS->>DS: 行162 用 std bind 注册 onVsyncCallback
+    DS->>DS: 行203 onVsyncCallback vsyncTime targetWakeupTime readyTime
+    ET->>DS: 行251 mVSyncSource setCallback this
+    DS->>ET: 行216 callback onVSyncEvent targetWakeupTime 与 vsyncTime readyTime
+    ET->>ET: 行236 构造 行290 createEventConnection 建连接
+    ET->>ET: 行393 onVSyncEvent 分发起点
+    alt 无连接场景
+        ET->>DS: 行496 setVSyncEnabled false
+    else 有连接
+        ET->>DS: 行498 setVSyncEnabled true
+    end
+    DS->>DS: 行172 setVSyncEnabled 控制开关 按需开关不常开
+```
+**看图要点**：DispSyncSource 行 216 传给 EventThread 的是 targetWakeupTime 加 vsyncTime 与 readyTime 三份时间，EventThread 行 251 挂上时钟源、行 290 建连接、行 496 与 498 按需开关。
+
 - **自测问题**：`onVSyncEvent` 的时间参数只有「vsync 时刻」吗？（不是，还有 targetWakeupTime 与 readyTime，见 Stage 2 行 216。）
 
 ---
@@ -76,6 +155,29 @@
   2. 行 851 INPUT、行 859/863 ANIMATION、行 870 TRAVERSAL；常量分别在行 236/243/266。某类回调没注册就不会 `doCallbacks`——**不是每拍都跑满三类**。
   3. 行 999 `scheduleVsyncLocked()` 订阅下一拍；行 699/825/833/982 是若干重订阅场景。不订阅就收不到 VSync，画面静止（省电）。
   4. 行 203 字段 `mFrameIntervalNanos`，行 290 赋值 `1000000000 / getRefreshRate()`——这是下面演算任务的唯一依据。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant VSync as VSync 分发
+    participant Chrog as Choreographer.java
+    VSync->>Chrog: FrameDisplayEventReceiver onVsync 行1244
+    Chrog->>Chrog: 行286 构造 持有 mDisplayEventReceiver 行187
+    Chrog->>Chrog: 行711 obtainMessage MSG_DO_FRAME 常量行163
+    Chrog->>Chrog: 行1216 case 分发进入 doFrame 行752
+    alt 已注册 INPUT
+        Chrog->>Chrog: CALLBACK_INPUT 行851 常量行236
+    end
+    alt 已注册 ANIMATION
+        Chrog->>Chrog: CALLBACK_ANIMATION 行859 行863 常量行243
+    end
+    alt 已注册 TRAVERSAL
+        Chrog->>Chrog: CALLBACK_TRAVERSAL 行870 常量行266
+    end
+    Chrog->>Chrog: scheduleVsyncLocked 行999 订阅下一拍
+    Note over Chrog: mFrameIntervalNanos 行290 1000000000 除以 getRefreshRate
+```
+**看图要点**：onVsync 行 1244 到 doFrame 行 752 经过 obtainMessage 行 711 与 case 行 1216，三类回调按行 851、859、870 顺序执行且未注册的分支不执行，行 999 负责订阅下一拍。
+
 - **自测问题**：`CALLBACK_TRAVERSAL` 的常量值是多少？它在 INPUT 之前还是之后？（3；之后，见行 266 与行 870。）
 
 ---
@@ -93,6 +195,29 @@
   1. `MessageQueue.cpp:39-45 dispatchFrame` 暂存 `vsyncId` / `expectedVsyncTime` 并置 pending；行 51–65 `handleMessage` 顺序执行 `commit`（56）→ `composite`（60）→ `sample`（61）。
   2. `SurfaceFlinger.cpp:4119 mAppConnectionHandle`、`4124 mSfConnectionHandle`；行 3134/3135 分别统计两路连接数；行 4123 挂 `InterceptVSyncsCallback`。
   3. 行 2248 `setVsyncEnabled(bool enabled)` 定义；行 4114 在无显示/关屏路径调用 `setVsyncEnabled(false)`。与 App 侧「按需订阅」是同一个省电思想的两面。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ET as EventThread
+    participant SF as SurfaceFlinger.cpp
+    participant MQ as MessageQueue.cpp
+    participant DS as DispSyncSource
+    SF->>ET: 建立 mAppConnectionHandle 行4119 与 mSfConnectionHandle 行4124
+    SF->>SF: 行3134 行3135 统计两路连接数
+    SF->>SF: 行4123 挂 InterceptVSyncsCallback
+    ET->>MQ: VSync 事件到达
+    MQ->>MQ: dispatchFrame 行39 暂存 vsyncId 与 expectedVsyncTime 置 pending
+    MQ->>MQ: handleMessage 行51 行54 取 systemTime
+    MQ->>SF: commit 行56
+    MQ->>SF: composite 行60
+    MQ->>SF: sample 行61
+    alt 关屏或无显示路径
+        SF->>DS: setVsyncEnabled false 行4114 调用 定义行2248
+    end
+    Note over SF: 按需使能与 App 按需订阅是同一省电思想两面
+```
+**看图要点**：App 与 SF 两个句柄在行 4119 与 4124，SF 消费 VSync 后由 MessageQueue 行 39 到 65 的 commit、composite、sample 三段驱动，关屏路径在行 4114 调 setVsyncEnabled false。
+
 - **自测问题**：两路连接会导致「多等一帧」吗？（不会无谓多等；相位差由 Stage 1 的配置决定，目标是让 App 画完赶上 SF 合成窗口。）
 
 ---
@@ -110,6 +235,34 @@
   2. 行 890 `classifyJank(...)` 是分类入口；行 1132 `isPresentLate`、行 1197 `isPresentEarly` 是早晚判定（本基线 `isPresentLate` 的函数名与参数列表之间有厂商插入的空格，Grep 时注意）。
   3. 行 1491 `dumpAll`、行 1501 `dumpJank`、行 1509 `parseArgs`；对应 `dumpsys SurfaceFlinger --timestats` 的输出。
   4. 构造函数在行 767，`onBootFinished` 在行 778——FrameTimeline 不是每帧 new 出来的。
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant FT as FrameTimeline.cpp
+    participant SF as SurfaceFlinger
+    participant ADB as adb dumpsys
+    FT->>FT: 行767 构造 行778 onBootFinished 行785 registerDataSource
+    App->>FT: addSurfaceFrame 行829 登记 App 侧提交
+    SF->>FT: setSfWakeUp token wakeUpTime refreshRate 行835
+    SF->>FT: setSfPresent sfPresentTime 行842
+    FT->>FT: DisplayFrame onSfWakeUp 行858
+    FT->>FT: setActualStartTime 与 setActualEndTime 行878 行882
+    FT->>FT: setGpuFence 行886 挂 GPU fence
+    FT->>FT: onPresent 行1014
+    FT->>FT: classifyJank 行890
+    alt 偏晚
+        FT->>FT: isPresentLate 行1132 判 LatePresent
+    else 偏早
+        FT->>FT: isPresentEarly 行1197 判 EarlyPresent
+    else 准时
+        FT->>FT: 判 OnTimePresent
+    end
+    ADB->>FT: dumpAll 行1491 dumpJank 行1501 parseArgs 行1509
+    FT-->>ADB: timestats 输出
+```
+**看图要点**：FrameTimeline 只记账不改调度，SF 段是行 835 setSfWakeUp 到行 842 setSfPresent 之间，jank 分类入口在行 890，dump 出口在行 1491 与 1501。
+
 - **自测问题**：FrameTimeline 会改调度吗？（不会；它只记录与判定，行 829/842/890 都是记账/分类。）
 
 ---
@@ -150,6 +303,28 @@
 
 **演算题**：60Hz 下 App 某帧因 GC 卡顿耗时 30ms，问：理论上跨几帧？三缓冲能否吸收？
 **答案**：30 / 16.67 ≈ **1.8 → 约 2 帧**。三缓冲只吸收「偶发、单帧级」波动；连续 2 帧超预算时，第三个槽也会被占满，仍然丢帧。代价是正常波动下帧延迟最多 +1 帧（约 16.67ms）。
+
+**数值演算时序图**：
+```mermaid
+sequenceDiagram
+    participant Calc as 演算过程
+    participant Chrog as Choreographer.java 行290
+    participant VC as VsyncConfiguration.cpp 行120 到 193
+    participant BQ as BufferQueueCore 行120 到 122
+    Calc->>Chrog: 任务A 取 1000000000 除以 getRefreshRate 向下取整
+    Chrog-->>Calc: 30Hz 33.33ms 60Hz 16.67ms 90Hz 11.11ms 120Hz 8.33ms
+    Calc->>Calc: 60Hz 下 doFrame 用 14ms 剩余 2.67ms
+    Calc->>Calc: 90Hz 预算 11.11ms 已超支 2.89ms 高刷更容易掉帧
+    Calc->>VC: 任务B 取默认 offset 1ms 与 1ms 行120-121
+    Calc->>Calc: 60Hz sfOffsetToDuration 得 15.67ms
+    Calc->>Calc: appOffsetToDuration 得 16.67ms 不小于 vsyncDuration 不再加
+    Calc->>Calc: early app 改 3ms 后得 14.67ms 小于 16.67 再加一次得 31.34ms
+    Calc->>Calc: 120Hz 的 8.33ms 小于 15ms 走 getHighFpsOffsets 行173-175
+    Calc->>BQ: 任务C 取 mMaxAcquiredBufferCount 1 与 mMaxDequeuedBufferCount 1
+    Calc->>Calc: 30ms 除以 16.67ms 约 1.8 即约 2 帧
+    Calc-->>Calc: 三缓冲只吸收偶发单帧波动 连续 2 帧超预算仍丢帧
+```
+**看图要点**：三组演算分别从 Choreographer 行 290 的帧预算、VsyncConfiguration 行 120 到 193 的相位公式、BufferQueueCore 行 120 到 122 的槽数取值出发，算错时先回来核对这几个源码行。
 
 ---
 

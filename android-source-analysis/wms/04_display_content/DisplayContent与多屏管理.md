@@ -661,6 +661,105 @@ adb shell dumpsys SurfaceFlinger --list         # 与主屏根 Surface 行1147 �
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂多屏窗口树」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛同事追问、第 3 轮讲给面试官并迁移到「设备与策略分层」类新场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道屏幕旋转、多屏显示、DMS 是显示管理服务；知道 WMS 管窗口 | 不看本文能说出「设备能力与窗口布局是两件事，通常由不同服务负责」 | 答不出先补 `wms/01_launch` 中 WMS 与 DMS 的启动关系 |
+| 最近发展区（借力可学会） | 「一个 WMS、多棵 `DisplayContent` 树」、`DisplayContent` 构造与 `configureSurfaces`、`DisplayAreaPolicyBuilder` 的 Feature × layer 双循环、DMS 经 `DisplayManager.DisplayListener` 推送增删改、旋转时 `updateBaseDisplayMetricsIfNeeded` 重排与 `findAreaForWindowType` 路由 | 借助 2.1-2.6 的代码锚点与 3.1 时序，能复述新屏接入与旋转重排两条链路 | 先看 1.4 图与 2.1 → 顺 2.2-2.6 读码 → 合上文档画两条时序 → 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | DMS 物理屏发现与 HAL、SurfaceFlinger 的 `DisplayDevice`/HWC 绑定、`PhoneWindowManager.getMaxWindowLayer` 实现细节、`DisplayArea.Type` 枚举逐项行号 | 知道属于设备枚举/合成/策略实现边界即可，不要求改 | 读第 6 章边界说明；后续看 `sf/02_display_pipeline`、`wms/05_animation` |
+
+**先行组织者（读前 30 秒）**：把多屏想成「一栋公寓和每户的户型图」——WMS 是唯一的物业公司，每个逻辑屏幕是独立一户（`DisplayContent`），每户有自己的户型（`DisplayArea` 层级）、自己的门牌（`mDisplayId`）、自己的装修队（`WallpaperController`、`AppTransition`）。开发商（DMS）负责告诉你「新交房一户、某户换了户型或拆了一户」，物业收到通知后去建/改/拆对应的户型图。
+
+**本专题 3 个代码锚点（记住这 3 处，多屏主链就散不了）**：
+1. `DisplayContent.java` 行 263 `class DisplayContent extends RootDisplayArea` 与行 285 `mDisplayId`：每屏一棵独立树的根。
+2. `RootWindowContainer.java` 行 170/1311 实现并注册 `DisplayManager.DisplayListener`，行 2481 `onDisplayAdded` 持 `mGlobalLock`（行 2483）调 `getDisplayContentOrCreate`（行 2484）。
+3. `DisplayAreaPolicyBuilder.java` 行 486-552 的 `HierarchyBuilder.build` 双循环（行 524-552、复用行 544、新建行 541）：层级树的生成算法。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `DisplayArea`、`PendingArea`、`Policy` 这些词，讲清「屏幕来去、旋转时系统内部怎么整理窗口」。
+
+**我的 30 秒人话版**：
+> 系统里只有一个管窗口的物业（WMS），但每块屏幕各有一份独立的花名册（`DisplayContent`），互不干扰。屏幕是插是拔、换没换方向，由管硬件的部门（DMS）发通知；物业收到通知后，在共享的大锁里给新屏建一份花名册，按事先配好的「分区规则」（策略）把窗口分到不同区域：任务区下面放壁纸，任务区上面放状态栏。旋转时不用重建花名册，只需要重新量尺寸、重算宽高，然后让所有窗口更新配置。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「为什么每块屏都有一份」 | `DisplayContent.java` 行 263 继承 `RootDisplayArea`；构造行 1045/1051/1058 每屏独立创建 `WallpaperController`/`InsetsStateController`/`AppTransition` | 每屏的尺寸、密度、旋转、Insets、转场都不同，合成一棵树会让副屏受主屏影响；所以是并列的多棵树 |
+| 「分区规则从哪来」 | `configureSurfaces` 行 1149-1154 当 `mDisplayAreaPolicy == null` 时 `instantiate` 策略；`DisplayAreaPolicyBuilder` 行 329 `build` | 策略在首次配置 Surface 时创建一次，由 `DisplayAreaPolicyBuilder` 按 Feature × layer 生成 `DisplayArea` 树，后续查找区域靠它 |
+| 「旋转为什么不重建」 | `updateBaseDisplayMetricsIfNeeded` 行 2776-2818：宽高对调（行 2781-2782）、`updateBaseDisplayMetrics`（行 2812）、`configureDisplayPolicy`（行 2818）；只有 `EVENT_DISPLAY_REMOVED` 行 1681 才到 `remove()` 行 2517 | 旋转只改基线尺寸与策略并触发重排；只有屏幕被真正移除才拆树 |
+
+**本轮过关标准**：合上文档，能用「物业 + 若干户花名册 + 分区规则 + 开发商通知」讲清新屏接入与旋转重排，并说出「一个 WMS、多棵 DisplayContent 树」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：DMS 和 WMS 怎么分工？Display 增删事件走哪条通道？
+   - **答**：DMS 管设备（`DisplayManagerService.java` 行 1601 配置颜色模式、行 1618 电源控制器、行 1633 `sendDisplayEventLocked` 经行 2404 handler 异步投递）；WMS 管窗口，`RootWindowContainer` 实现 `DisplayManager.DisplayListener`（行 170）并注册（行 1311），回调在 `mUiHandler` 上但仍需 `mGlobalLock`（行 2483）。
+   - **源码证据**：第 2.5 节、Q4；本基线不用 `DisplayTransactionListener`（行 766 仅用于 DMS 内部 `performTraversal` 同步）。
+2. **追问**：`DisplayAreaPolicyBuilder` 双循环里为什么有时复用 `featureArea`、有时新建？
+   - **答**：外层遍历 Feature（先定义者在上），内层遍历 layer；当当前 Feature 适用该 layer 且父节点就是 `areaForLayer[layer]` 时复用（行 544），被别的 Feature 打断则新建 `PendingArea`（行 541-542），不适用置空（行 549），这样保证 Z-order 连续。
+   - **源码证据**：第 2.4 节、Q3 追问。
+3. **追问**：窗口怎么知道该挂到哪个 `DisplayArea`？
+   - **答**：入口 `DisplayContent.findAreaForWindowType`（行 6584）：应用窗口走 `getTaskDisplayArea`（行 6587），IME 走 `getImeContainer`（行 6593），其它按策略找（行 6595）；非 app token 由 `addWindowToken`（行 1214）设 `mDisplayContent`（行 1240）并 `asTokens().addChild(token)`（行 1243-1244）。
+   - **源码证据**：第 4 章 Q7、第 5 章第 6 步。
+4. **追问**：旋转后 `updateBaseDisplayMetricsIfNeeded` 为什么要调 `getNonOverrideDisplayInfo`？
+   - **答**：行 2778 取未被 WMS 覆盖的真实指标，避免 `wm size`/`wm density` 设置出的 override 反向影响变化判断；行 2798 用 `mCurrentUniqueDisplayId` 判断物理屏更换，只有它变化才触发 display switch 转场（行 2807）。
+   - **源码证据**：第 2.6 节、Q9、Q5 追问。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「多屏 = 多个 WMS」→ 错。只有一个 WMS，多屏是 `RootWindowContainer` 下并列的多个 `DisplayContent`（行 263）。
+- **反例 2**：「旋转会重建 DisplayContent」→ 错。只更新基线并重排，只有 `EVENT_DISPLAY_REMOVED`（行 1681）才到 `remove()`（行 2517）。
+- **反例 3**：「DisplayInfo 以 WMS 为准」→ 错。权威在 DMS，WMS 用行 2744/2778 反查缓存。
+- **反例 4**：「WMS 注册了 `DisplayTransactionListener` 接收屏幕事件」→ 本基线不成立。通道是 RWC 的 `DisplayManager.DisplayListener`（行 170/1311）。
+- **边界**：`handleLogicalDisplayAddedLocked` 末尾 `sendMessage`（行 2404）异步投递，避免持 `mSyncRoot` 回调 WMS；回调虽然跑在 `mUiHandler`，改树仍需 `mGlobalLock`。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出「一个 WMS、多棵 DisplayContent 树」或把 `RootWindowContainer` 说成每屏一个 → 回看 1.4、2.1、Q1。
+2. 讲不清 `DisplayAreaPolicyBuilder.build` 的复用/新建判定，或不知道 `DisplayAreaPolicy` 只创建一次（行 1149）→ 回看 2.3、2.4、Q3。
+3. 说不出旋转链路中的行 2778/2812/2818 或误以为旋转重建 `DisplayContent` → 回看 2.6、Q5、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用三句话 + 一张手绘板书讲清多屏管理，并能迁移到「设备事件驱动策略树」的其他系统服务。
+
+**三句话压缩版**：
+1. **是什么**：WMS 全局单例，每块逻辑屏对应一个 `DisplayContent`（行 263，`mDisplayId` 行 285），持每屏私有的 `DisplayAreaPolicy`（行 330）、`AppTransition`（行 337）、`WallpaperController`（行 1045）、`InsetsStateController`（行 1051）、`InputMonitor`（行 1109）。
+2. **怎么走**：DMS `handleLogicalDisplayAddedLocked`（行 1601）→ `sendDisplayEventLocked`（行 1633）→ handler（行 2404）→ RWC `onDisplayAdded`（行 2481，持 `mGlobalLock` 行 2483）→ `getDisplayContentOrCreate`（行 2484）→ `new DisplayContent`（行 1030）→ 构造 `configureSurfaces`（行 1102，`instantiate` 策略行 1152）→ `Transaction.apply`（行 1103）→ `startSystemDecorations`（行 2492）；层级由 `HierarchyBuilder.build`（行 486）双循环生成（行 541/544）。
+3. **为什么/边界**：每屏独立避免属性互相污染，策略化让 OEM 可换层级，共享全局锁保证与 ATMS/输入/动画串行；DMS 设备发现、SF 合成与 `PhoneWindowManager` 层数定义属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画 `WMS 单例 → RootWindowContainer 169`，下面并列画两个框 `DisplayContent 0`、`DisplayContent 1`，各标「mDisplayId 285 / Policy 330 / AppTransition 337」。
+- 左侧画 `DMS 1601 → sendDisplayEventLocked 1633 → Handler 2404 → RWC.onDisplayAdded 2481 → getDisplayContentOrCreate 2484 → new DisplayContent 1030`。
+- 每个 DisplayContent 框内画三层：`DisplayArea（任务之上）`、`TaskDisplayArea`、`DisplayArea（任务之下）`，旁边标 `configureSurfaces 1142 → policy 实例化 1152 → build 486`。
+- 底部画旋转返向箭头：`onDisplayChanged 2523 → 2528 → updateBaseDisplayMetricsIfNeeded 2776 → 宽高对调 2781-2782 → 2812 → 2818`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果副屏外接后窗口没出现或层级错乱，按本文框架怎么分步排查？
+- 参考思路：先看 `dumpsys display` 确认 DMS 是否已有该逻辑显示；再看 `dumpsys window displays` 是否有对应 `DisplayContent` 与窗口树（对应 `onDisplayAdded` 行 2481 是否完成）；再查 `findAreaForWindowType`（行 6584/6587/6593）路由与 `DisplayAreaPolicyBuilder` 的 `build`/`FindArea` 结果；最后核对策略与尺寸（行 2812/2818）及 SF 侧 `dumpsys SurfaceFlinger --list` 是否出现行 1147 的根 Surface。
+- **参考思路的正确性提示**：具体故障需以现场 dumpsys 与日志为准，本文行号只对应本基线。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「DMS 事件 → RWC → DisplayContent → DisplayAreaPolicy → 窗口树」的新屏接入链路并标关键行号。
+2. 解释「为什么一个 WMS 可以管多块屏」以及旋转为什么不重建 `DisplayContent`。
+3. 给定「外接屏旋转后布局错乱」，用行 2573 配置传播、行 2778 真实指标、行 2812/2818 重排三处给出排查顺序。
+
+**回到原文补课路径**：
+- 设备边界与事件：回看 2.5、Q4、Q9。
+- DisplayContent 构造与 Surface：回看 2.1-2.3、第 5 章第 3 步。
+- 策略建树与路由：回看 2.4、Q2/Q3/Q6/Q7。
+- 旋转与调试：回看 2.6、Q5、第 6、8 章；衔接 `wms/03_window_hierarchy`、`wms/05_animation`、`sf/02_display_pipeline`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

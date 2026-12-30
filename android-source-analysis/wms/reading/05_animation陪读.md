@@ -26,6 +26,42 @@
 | leash 逐帧应用到事务 | `SurfaceAnimationRunner.java` | 279 |
 | 动画事务提交 | 同上 | 354-357 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant AppT as AppTransition
+    participant ATC as AppTransitionController
+    participant WC as WindowContainer
+    participant WSA as WindowStateAnimator
+    participant SAR as SurfaceAnimationRunner
+    participant WA as WindowAnimator
+    participant SF as SurfaceFlinger
+    AppT->>ATC: prepare 行 354 置 APP_STATE_IDLE
+    Note over AppT: 每屏一份 行 164 默认时长 336ms 行 153 超时 5000ms 行 159
+    ATC->>ATC: handleAppTransitionReady 行 182
+    alt mOpeningApps 或 mChangingContainers 未就绪
+        ATC-->>ATC: 直接 return 行 184-187
+    end
+    ATC->>ATC: 打印 GOOD TO GO 行 191
+    ATC->>SAR: deferStartingAnimations 行 282
+    ATC->>WC: applyAnimations 行 834 与 851
+    WC->>WSA: applyAnimationLocked 行 611
+    WSA->>WSA: selectAnimation 行 630 与 startAnimation 行 666
+    WSA->>SAR: startAnimation 创建 animationLeash 行 167
+    ATC->>AppT: goodToGo 行 294 与 367 置 APP_STATE_RUNNING
+    ATC->>SAR: continueStartingAnimations 行 299 在 finally 放行
+    loop 每一帧
+        SAR->>SAR: applyTransformation 写入 mFrameTransaction 行 279
+        SAR->>SF: applyTransaction 行 354 与 apply 行 357
+    end
+    WA->>WA: animate 行 134 先 scheduleAnimation 行 140
+    WA->>WA: updateWindowsForAnimator 与 prepareSurfaces 行 164-165
+    WA->>SF: mergeToGlobalTransaction 行 222 与 closeSurfaceTransaction 行 223
+```
+
+**看图要点**：转场分两段异步——先过就绪门禁并建 leash，再由 SurfaceAnimationRunner 逐帧提交动画事务；WindowAnimator 负责每帧推进窗口动画并把事务并入全局提交，本身不直接 `apply`。
+
 ---
 
 ## Stage 1：先看「心跳」——WindowAnimator 一帧到底做了什么
@@ -46,6 +82,30 @@
 4. `animate`（行 134）第一件事是 `scheduleAnimation()`（行 140）——注释写明为了让背压连续；随后行 143 把纳秒换成毫秒，行 151 `openSurfaceTransaction()` 开事务。
 5. 行 164 `dc.updateWindowsForAnimator()` 推进每个窗口的动画状态，行 165 `dc.prepareSurfaces()` 把本帧变换写进事务；行 222 `SurfaceControl.mergeToGlobalTransaction(mTransaction)`，行 223 `closeSurfaceTransaction("WindowAnimator")` 统一提交。**本类不直接 `apply()`**。
 6. 行 299 `scheduleAnimation()` 用 `mAnimationFrameCallbackScheduled` 去重，行 302 `postFrameCallback` 只注册一次。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WA as WindowAnimator
+    participant DC as DisplayContent
+    participant SF as SurfaceControl
+    WA->>WA: mTransaction = factory.get 行 98
+    WA->>WA: Choreographer.getSfInstance 行 100
+    WA->>WA: 帧回调在 mGlobalLock 下调 animate 行 134
+    WA->>WA: scheduleAnimation 先排下一帧 行 140
+    WA->>WA: 纳秒换算为毫秒 行 143
+    WA->>WA: openSurfaceTransaction 行 151
+    loop 遍历每个 DisplayContent
+        WA->>DC: updateWindowsForAnimator 行 164
+        WA->>DC: prepareSurfaces 行 165
+    end
+    WA->>SF: mergeToGlobalTransaction 行 222
+    WA->>WA: closeSurfaceTransaction 行 223
+    Note over WA: 本类不直接 apply 由全局事务统一提交
+```
+
+**看图要点**：每帧先排下一帧再做本帧，跑在 SF 节拍与 `mGlobalLock` 下，末尾并入全局事务而不是自己 `apply`。
 
 **自测问题**：
 - 如果把行 140 的 `scheduleAnimation()` 挪到 `animate` 末尾，掉帧时会发生什么？（提示：背压中断，后续帧不再被驱动。）
@@ -69,6 +129,33 @@
 3. 行 354 `prepare()`：不在 RUNNING 时，行 356 置 `APP_STATE_IDLE`、行 357 `notifyAppTransitionPendingLocked()`，返回 true；否则返回 false。
 4. 行 367 `goodToGo(...)`：行 368 清 `mNextAppTransitionFlags`、行 369 清 `mNextAppTransitionRequests`、行 370 置 `APP_STATE_RUNNING`，然后通知 `notifyAppTransitionStartingLocked`。它返回的是「是否需要再做一次 layout」的位图，不是布尔值。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant AT as AppTransition
+    participant ATC as AppTransitionController
+    participant DC as DisplayContent
+    AT->>AT: DEFAULT_APP_TRANSITION_DURATION 336 行 153
+    AT->>AT: APP_TRANSITION_TIMEOUT_MS 5000 行 159 与上限 3000 行 160
+    AT->>DC: 持有 mDisplayContent 行 164
+    AT->>AT: prepare 行 354
+    alt 不在 RUNNING
+        AT->>AT: 置 APP_STATE_IDLE 行 356
+        AT->>AT: notifyAppTransitionPendingLocked 行 357
+        AT-->>ATC: 返回 true
+    else 已在 RUNNING
+        AT-->>ATC: 返回 false
+    end
+    ATC->>AT: goodToGo 行 367
+    AT->>AT: 清 mNextAppTransitionFlags 行 368 与 mNextAppTransitionRequests 行 369
+    AT->>AT: 置 APP_STATE_RUNNING 行 370
+    AT->>AT: notifyAppTransitionStartingLocked
+    AT-->>ATC: 返回 FINISH_LAYOUT_REDO 位图
+```
+
+**看图要点**：`AppTransition` 每屏一份，`prepare` 负责从非 RUNNING 回到 IDLE，`goodToGo` 清空下一轮意图并把状态推进到 RUNNING，返回值是布局重做位图而非布尔。
+
 **自测问题**：
 - 336ms 和 5000ms 各自防的是什么问题？（提示：一个是视觉节奏，一个是 App 画不出首帧时的兜底。）
 - 为什么 `goodToGo` 的返回值是 int？（提示：`FINISH_LAYOUT_REDO_*` 位图。）
@@ -90,6 +177,32 @@
 2. 行 191 `ProtoLog.v(WM_DEBUG_APP_TRANSITIONS, "**** GOOD TO GO")`，可用 `WM_DEBUG_APP_TRANSITIONS` 打开。
 3. 行 282 `deferStartingAnimations()` 先挂起启动，行 284-285 `applyAnimations(...)` 批量创建 leash，行 299 在 `finally` 里 `continueStartingAnimations()` 统一放行——避免多个动画各自起跑造成不同步。
 4. 行 294 `appTransition.goodToGo(...)` 推进 RUNNING；行 296 `postAnimationCallback()`；行 297 `appTransition.clear()` 清理下一次转场的意图。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ATC as AppTransitionController
+    participant DC as DisplayContent
+    participant AT as AppTransition
+    participant Log as ProtoLog
+    ATC->>ATC: handleAppTransitionReady 行 182
+    ATC->>DC: 检查 mOpeningApps 行 184
+    ATC->>DC: 检查 mChangingContainers 行 185
+    ATC->>DC: 检查 TaskFragment 行 186
+    alt 任一未就绪
+        ATC-->>ATC: 直接 return 行 187
+    end
+    ATC->>Log: ProtoLog.v GOOD TO GO 行 191
+    ATC->>ATC: deferStartingAnimations 行 282
+    ATC->>ATC: applyAnimations 批量创建 leash 行 284-285
+    ATC->>AT: goodToGo 行 294
+    ATC->>ATC: postAnimationCallback 行 296
+    ATC->>AT: clear 清理意图 行 297
+    ATC->>ATC: continueStartingAnimations 行 299 在 finally
+```
+
+**看图要点**：三个就绪判定任一不过就静默返回是转场卡住的第一嫌疑点，`defer` 与 `finally` 里的 `continue` 把批量创建 leash 包在中间以保证同步放行。
 
 **自测问题**：
 - 只看到 `AppTransitionReady` trace 开始、没有 `GOOD TO GO` 日志，说明卡在哪？（提示：三个就绪判定之一。）
@@ -115,6 +228,37 @@
 3. 行 619-623：入场且是 IME 时，先 `adjustForImeIfNeeded()`、`setDisplayLayoutNeeded()`、`requestTraversal()`，让输入法先完成布局再播。
 4. 行 629 `mWin.mToken.okToAnimate()` 是总开关（显示冻结时不播）；行 630 `selectAnimation` 返回 `ANIMATION_STYLEABLE` 时走行 655 `loadAnimationAttr(...)`（读窗口主题属性），否则走 `AnimationUtils.loadAnimation` 加载具体资源；命中后行 666 `mWin.startAnimation(a)`。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ATC as AppTransitionController
+    participant WC as WindowContainer
+    participant WSA as WindowStateAnimator
+    participant Win as WindowState
+    ATC->>WC: applyAnimations 行 834 遍历容器
+    WC->>WC: wc.applyAnimation 行 851
+    WC->>WSA: applyAnimationLocked 行 611
+    alt mWin.isAnimating 且同向
+        WSA-->>WC: 直接返回 true 复用 行 612-615
+    else 新动画
+        opt 入场且是 IME
+            WSA->>Win: adjustForImeIfNeeded 与 requestTraversal 行 619-623
+        end
+        WSA->>WSA: mWin.mToken.okToAnimate 行 629
+        WSA->>WSA: selectAnimation 行 630
+        alt 返回 ANIMATION_STYLEABLE
+            WSA->>WSA: loadAnimationAttr 行 655
+        else 具体资源
+            WSA->>WSA: AnimationUtils.loadAnimation
+        end
+        WSA->>Win: startAnimation 行 666
+    end
+    Note over WSA: okToAnimate 为 false 时行 671 走 cancelAnimation
+```
+
+**看图要点**：`applyAnimations` 最终落到每个容器的 `applyAnimationLocked`，同向动画直接复用，`okToAnimate` 是总开关，IME 入场先触发布局再播。
+
 **自测问题**：
 - `okToAnimate()` 为 false 时，非 IME 窗口会怎样？（提示：行 671 走 `cancelAnimation()`。）
 - 同一窗口连续两次 `TRANSIT_ENTER` 会加载两份动画吗？（提示：行 612 的 `mAnimationIsEntrance` 比较。）
@@ -136,6 +280,34 @@
 2. 行 147 `deferStartingAnimations()` 置延迟标志，行 158 `continueStartingAnimations()` 放行；延迟期间行 216 仍把 `RunningAnimation` 放入 `mPendingAnimations`，但行 218 的 `postFrameCallback(startAnimations)` 被跳过。
 3. 行 265 `startAnimationLocked` 创建 `ValueAnimator`（行 266），行 269 `overrideDurationScale(1.0f)` 防开发者选项缩放，行 270 设时长；每帧行 279 `applyTransformation(a, mFrameTransaction, currentPlayTime)` 写入 `mFrameTransaction`，行 284 `scheduleApplyTransaction()`。
 4. 行 346 `scheduleApplyTransaction` 用 `CALLBACK_TRAVERSAL` 注册一次（`mApplyScheduled` 去重）；行 354 `applyTransaction` 里行 355 `setAnimationTransaction()`（让 SF/FrameTimeline 识别动画事务）、行 356 绑 `vsyncId`、行 357 `apply()`。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant SAR as SurfaceAnimationRunner
+    participant VA as ValueAnimator
+    participant Tr as Transaction
+    participant SF as SurfaceFlinger
+    SAR->>SAR: deferStartingAnimations 置延迟标志 行 147
+    SAR->>SAR: startAnimation 行 167 作用于 animationLeash
+    alt 延迟中
+        SAR->>SAR: 放入 mPendingAnimations 行 216 跳过 postFrameCallback 行 218
+    end
+    SAR->>SAR: continueStartingAnimations 放行 行 158
+    SAR->>VA: startAnimationLocked 创建 ValueAnimator 行 265-266
+    SAR->>VA: overrideDurationScale 1.0 行 269 设时长 270
+    loop 每一帧
+        VA->>SAR: 回调 currentPlayTime
+        SAR->>Tr: applyTransformation 写入 mFrameTransaction 行 279
+        SAR->>SAR: scheduleApplyTransaction 行 284 与 346
+    end
+    SAR->>Tr: setAnimationTransaction 行 355
+    SAR->>Tr: 绑定 vsyncId 行 356
+    Tr->>SF: apply 提交动画事务 行 357
+```
+
+**看图要点**：所有变换都作用在临时父层 `animationLeash` 上，每帧写入 `mFrameTransaction` 并用 `mApplyScheduled` 去重后一次提交，同时用 `setAnimationTransaction` 让 SF 识别。
 
 **自测问题**：
 - 一帧内多个动画同时更新，会 `apply()` 几次？（提示：`mApplyScheduled`。）
@@ -160,6 +332,29 @@ adb shell dumpsys SurfaceFlinger --timestats        # 判断是否 SF 侧合成�
 - 能看到动画条目，说明已经越过行 184-187 的就绪门禁。
 - 只有 `AppTransitionReady` 没有 `GOOD TO GO`，回到 Stage 3 检查 opening/changing 集合。
 - `timestats` 显示合成超时，则不是 WMS 动画逻辑问题，转 SF 专题。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant adb as adb shell
+    participant WMS as WindowManagerService
+    participant Log as logcat
+    participant SF as SurfaceFlinger
+    adb->>WMS: dumpsys window animations
+    WMS-->>adb: 运行中的动画与 leash
+    adb->>WMS: dumpsys window policy
+    WMS-->>adb: 转场资源与策略
+    adb->>Log: wm logging enable WM_DEBUG_APP_TRANSITIONS
+    adb->>Log: logcat grep GOOD TO GO
+    Log-->>adb: 对应 AppTransitionController 行 191
+    Note over adb,Log: 能看到动画条目说明已越过 行 184-187 门禁
+    adb->>SF: dumpsys SurfaceFlinger --timestats
+    SF-->>adb: 合成耗时 判断是否 SF 侧瓶颈
+    Note over adb: animations 为空只说明没有运行中 leash 不能排除 App 绘制问题
+```
+
+**看图要点**：先用 `dumpsys window animations` 确认是否越过就绪门禁并有运行中 leash，再用 `GOOD TO GO` 日志与 `timestats` 区分 WMS 动画逻辑与 SF 合成瓶颈。
 
 **自测问题**：动画「逻辑上播完了但屏幕没动」，最该先看哪一层？（提示：事务是否 `apply`、SF 是否合成。）`dumpsys window animations` 为空但 `dumpsys SurfaceFlinger --timestats` 正常，能否断言 WMS 动画链路没问题？（提示：只能说明没有运行中的 leash，不能排除 App 自身绘制问题。）
 

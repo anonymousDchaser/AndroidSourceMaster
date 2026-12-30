@@ -461,6 +461,102 @@ adb logcat -s PackageManager InstallPackageHelper PackageInstaller
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | APK 是一个 ZIP 包；App 有代码和资源；安装是把文件放进设备并登记到「已安装应用列表」 | 不看本文能说出「为什么商店不必给每个设备下发完全一样的包」 | 答不出先补 1.1 的 split 类型表与 1.2 第 1 点 |
+| 最近发展区（借力可学会） | base/config/feature 三类 split；multi-package 父子会话的原子性；`parseClusterPackage` 先 lite 后 full 的解析；`SplitDependencyLoader` 加载期依赖；`INSTALL_FAILED_MISSING_SPLIT` 等失败码 | 借助 2.1-2.7 的代码锚点与 3 节时序图，能说清「构建期拆、安装期合、加载期装」三段各自在哪 | 先看 2.1/2.2/2.3/2.4 → 合上文档复述链路 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | bundletool/App Bundle 构建细节、Play Core `SplitInstallManager`、AssetManager/ClassLoader 的 native 资源合并实现 | 知道它们属构建工具链 / Google 生态 / 运行期 native 边界即可，不要求能改 | 读第 6 章边界说明；后续看 `02_install`、`04_parse`、`16_incremental_staged` |
+
+**先行组织者（读前 30 秒）**：把一个 App 想成「一本教材 + 配套练习册」——`base` 是教材正文（代码与主清单），`config` 是按你所在地区/年级配的练习册（ABI/密度/语言），`feature` 是选修兴趣册。商店只给你寄你用得上的那几本（不寄全部），但寄的时候必须「一箱同时送达、同时上架、同时下架」（原子安装），上架后老师（加载器）翻开某本练习册前要先确认它引用的前置册子已在手（`uses-split`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `ParsingPackageUtils.parsePackage` 行 371 判断目录后走 `parseClusterPackage` 行 398/410（`parseClusterPackageLite` 行 376/378 的 lite 入口），单 APK 走 `parseMonolithicPackage` 行 480。
+2. `PackageInstaller.SessionParams.setMultiPackage` 行 2228 与 `PackageInstallerSession.commit` 行 1649：父子会话的事务边界。
+3. `SplitDependencyLoader.loadDependenciesForSplit` 行 61 与 `isSplitCached` 行 122：加载期按 `uses-split` 递归依赖。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 splitName、configForSplit、ClassLoader 这些词，把「一个 App 为什么是一组包、为什么缺一片就装不上」讲明白。
+
+**我的 30 秒人话版**：
+> 同一个 App，不同手机上的 CPU、屏幕清晰度、语言都不一样，所以商店不会寄一模一样的整包，而是把 App 拆成「正文 + 按地区/语言/设备配的配件册」，只寄你用得上的。但到手机上它们仍然被当成「同一个 App 的几本册子」：装的时候要一整套一起装、一起更新、一起删，少一本就会报「缺分片」（`INSTALL_FAILED_MISSING_SPLIT`，`PackageManager.java` 行 1946 的 -28）。装完以后，手机只有在真用到某一本配件时才会按顺序去翻它依赖的前置册子，而不是装的时候就全部展开。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「拆开」是谁拆的、「合」又是谁合 | 1.3 评述、Q6 | 拆在构建期（bundletool 生成 split APK），合在安装/加载期（PKMS 的 `parseClusterPackage`），运行期是一个逻辑包 |
+| 为什么叫「同一套」而不是几个 App | 1.1 类型表、2.3 父子会话、Q10 | split 没有独立包名/图标，`pm uninstall` 按包名走，不按 split 名 |
+| 装的时候怎么保证一起成功 | `PackageInstaller.java` 行 2228、`PackageInstallerSession.java` 行 1649、2.3 | 父会话 `isMultiPackage=true` 收齐子会话后统一 commit，`streamValidateAndCommit` 一次提交 |
+| 装上了为什么还会「找不到类/资源」 | `SplitDependencyLoader.java` 行 61、2.4、Q9 | 加载期才按 `uses-split` 递归装配依赖，装上了不等于依赖顺序已满足 |
+
+**本轮过关标准**：合上文档，能用「教材 + 配件册、一箱同时上架」讲清三类 split 与原子性，并说出为什么 `.aab` 不能直接 `pm install`。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么解析 split 目录时要先 `parseClusterPackageLite` 再逐个完整解析，而不是一次全解？
+   - **答**：lite 只读清单里的关键字段（包名、`splitNames`、`usesSplitNames`、版本、依赖），快；先确认集合结构与本机匹配，再对每个 APK 做完整解析，避免对不匹配的 split 做无用功。
+   - **源码证据**：2.1 行 90-109、2.2 行 114-129（`ApkLiteParseUtils.java` 行 265/269/283）；Q3。
+2. **追问**：如果只提交 base 不交 config split，会在哪一步、报什么？
+   - **答**：安装期由 `parseClusterPackage`/reconcile 检查集合完整性，缺 `uses-split` 或依赖会得到 `INSTALL_FAILED_MISSING_SPLIT` = -28（`PackageManager.java` 行 1946）；即使漏检，加载期 `loadDependenciesForSplit` 也会缺资源/缺类。
+   - **源码证据**：2.6 失败码表、2.4 行 168-176、Q5。
+3. **追问**：`uses-split` 到底是安装期校验还是加载期校验？
+   - **答**：两段都有：安装期检查集合是否完整、`preparePackageLI`/`reconcilePackages` 合并与冲突；加载期由 `SplitDependencyLoader.loadDependenciesForSplit` 行 61 递归加载依赖，`isSplitCached` 行 122 避免重复。
+   - **源码证据**：2.4 行 167-176、2.5 行 185-197、Q4。
+4. **追问**：ABI split 装错为什么不像语言 split 那样"最多回退默认"？
+   - **答**：native lib 按 `lib/<abi>/` 分目录，不匹配的 split 会让 `System.loadLibrary` 直接 `UnsatisfiedLinkError`；安装期 `InstallPackageHelper.java` 行 1515-1519 用 `derivePackageAbi` 推导 ABI，语言/密度 split 则由安装器按设备挑选。
+   - **源码证据**：2.7 行 216-228、Q9。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「split 就是资源分包」→ 错。还包括 ABI 的 native lib 与 feature 的代码/资源（8.4、1.1 表）。
+- **反例 2**：「split 可以按名字单独卸载 / 单独 `pm install`」→ 错。`pm uninstall`/`pm path` 都按包名走，split 是逻辑包的一部分（Q10、8.4）。
+- **反例 3**：「安装期会把所有 split 都加载进内存」→ 错。安装期只保证集合完整，加载期才按需装配（2.4、8.1 第 3 点）。
+- **反例 4**：「`.aab` 可以直接塞给 `pm install`」→ 错。AOSP 只认 split APK，`.aab` 要先经 bundletool 转换（8.1 第 5 点、Q6）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只记得「拆包」，说不出「构建期拆、安装期合、加载期装」三段分别归谁 → 回看 1.3、2.1、2.4。
+2. 说不出父子会话 `setMultiPackage` 行 2228 / `commit` 行 1649 的作用 → 回看 2.3、Q2。
+3. 不知道 `INSTALL_FAILED_MISSING_SPLIT` 的值或排查命令 → 回看 2.6、2.5、8.2。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到动态 feature 交付与失败排查场景。
+
+**三句话压缩版**：
+1. **是什么**：Split APK 是一个逻辑包被拆成 base/config/feature 的物理集合，必须原子安装、按需加载。
+2. **怎么走**：bundletool 拆 → 安装器建 `setMultiPackage` 行 2228 的父会话、每个 split 一个子会话 → 父会话 `commit` 行 1649 → `ParsingPackageUtils.parseClusterPackage` 行 398/410 先 lite 再 full 合并 → `SplitDependencyLoader` 行 61 在加载期按 `uses-split` 递归装配 → `InstallPackageHelper.installPackagesLI` 行 935-1031 原子提交写 `PackageSetting`。
+3. **为什么/边界**：体积、动态功能、原子性三者驱动了这套模型；构建工具链、Play Core 动态交付、AssetManager native 实现属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边画 `base.apk`，旁边三列 `config.*`（ABI/密度/语言）与 `feature_chat`，箭头都指向 base；上面写「构建期 bundletool 拆」；中间画父会话框 `setMultiPackage 2228` 包住 N 个子会话，箭头到 `commit 1649`；再往右 `parseClusterPackage 398/410`（先 lite 行 265-283 再 full `parseMonolithicPackage` 480）→ `installPackagesLI 935` → `PackageSetting`；下方补一条运行期虚线 `SplitDependencyLoader 61/122` 按 `uses-split` 递归；右侧标失败码 -28（行 1946）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：动态 feature 模块后续单独下载安装，与本专题「一组 split 一次原子安装」如何用同一套框架解释？
+- 参考思路：同——feature 仍作为子会话加入 multi-package 父会话或在包内追加 split，最终都进 `parseClusterPackage`/`InstallPackageHelper` 与 `PackageSetting`，`uses-split` 依赖不能破；不同——首次安装是「一次性全量集合」，动态 feature 是「原有逻辑包上追加一片」，需要满足已有包的签名一致与依赖闭合。
+- **参考思路的正确性提示**：动态交付的触发方 `SplitInstallManager`（Play Core）与厂商方案属本文第 6 章边界，接口名未在本文核，答题只给机制描述。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档画出「bundletool 拆→父会话 2228/1649→`parseClusterPackage` 398/410→`installPackagesLI` 935→加载期 `SplitDependencyLoader` 61」并标出四类锚点。
+2. 解释 `parseClusterPackage` 为什么要「先 lite（`ApkLiteParseUtils` 265/269）再 full」，以及 `uses-split` 在安装期和加载期各管什么。
+3. 给定「用户反馈装完 App 一进功能页就崩、日志有 `UnsatisfiedLinkError` / 缺资源」，按 2.6/2.7 写出用 `dumpsys package`、`aapt dump badging`、`getprop ro.product.cpu.abilist` 的排查顺序。
+
+**回到原文补课路径**：
+- 结构与类型：回看 1.1、1.4、Q1。
+- 解析与会话：回看 2.1、2.2、2.3、Q2、Q3。
+- 依赖与加载：回看 2.4、Q4、Q9；提交与失败码：回看 2.5、2.6、Q5。
+- 匹配与调试验证：回看 2.7、8.2、8.4；衔接 `02_install`、`04_parse`、`08_signature`、`16_incremental_staged`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [PKMS 版本演进](../17_version_diff/PKMS版本演进与Android14-16差异.md)。
 
 ---

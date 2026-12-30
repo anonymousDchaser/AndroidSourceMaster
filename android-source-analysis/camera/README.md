@@ -6,6 +6,8 @@
 >
 > 源码基线：Android 13 / TP1A（MTK 定制分支），路径均相对 AOSP 根目录。行号由基线源码实测 `grep -n` / `sed -n` 取得。
 > 联系邮箱：`lzxDchaser@126.com`。
+>
+> 每个编号专题另附第 9 章「维果茨基 ZPD 学习路径与费曼三轮迭代」：三区定位 + 费曼 3 轮（讲给门外汉 / 讲给同事扛追问 / 讲给面试官并迁移）。
 
 ## 一、这个体系解决什么问题
 
@@ -61,7 +63,7 @@ graph LR
 | `22_version_diff/` | Android 14/15/16 Camera 差异、优点与源码位置 | [Camera版本演进与Android14-16差异](22_version_diff/Camera版本演进与Android14-16差异.md) |
 | `23_debugging/` | dumpsys media.camera、HAL 日志、buffer/fence 调试 | [Camera调试手册](23_debugging/Camera调试手册.md) |
 | `demos/` | 10 篇车载高频场景 Demo + 2 篇专项 Demo + 2 篇手机影像 Demo | [Demo 库](demos/README.md) |
-| `reading/` | 8 篇源码陪读路线 | [陪读专区](reading/README.md) |
+| `reading/` | 8 篇源码陪读路线，每篇含全景时序图与每 Stage 局部时序图 | [陪读专区](reading/README.md) |
 
 ## 四、三条学习路线
 

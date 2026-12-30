@@ -455,3 +455,95 @@ HWC 相关日志没有统一的逐字格式，但字段语义稳定。读日志�
 | `Power mode` | 电源状态 | 异常查 DOZE/VSync |
 
 > 字段名随版本略有差异，以 `dumpsys SurfaceFlinger` 实际输出为准。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把调试手册从「背命令表」练成「讲得出证据链」：先用 ZPD 定位对四段责任切分、关键证据与误判点的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到现场。每处卡壳都回到本文行号与命令补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 `dumpsys`、`logcat`、`lshal` 是常用调试工具 | 能说出「为什么要先抓快照再动手」 | 答不出回看 1.3 与 1.5 |
+| 最近发展区（借力可学会） | 五段责任切分（SF 决策 → HWComposer → HwcHal → 厂商 → DPU）、选轨判定与属性开关、validate 预演语义、present 与两类 fence、电源模式影响、perfetto 耗时对照、日志字段读法 | 借助 1.4、2.1-2.6 与 8.5/8.8 的锚点，能对任意现象说出「先固定哪四件事、再看哪一段、最可能误判什么」 | 先看 1.3/1.4 与 2.1/2.3/2.4 → 合上文档口述一个真实案例 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | 厂商 composer 内部实现、DPU 寄存器、面板时序、具体厂商日志 tag | 知道只给排查入口、需按项目确认即可 | 读第 6 章边界说明，不猜测实现 |
+
+**先行组织者（读前 30 秒）**：把调试想成「切香肠式定责」——先把结论分成几段：系统选不选得出合成方式（SF 决策）、中间适配层有没有把命令传下去（HWComposer）、新旧接口选对没有（HwcHal）、厂商有没有真正执行（厂商 composer）、最后扫描输出了没有（DPU/面板）。证据从上往下采，责任从下往上追；每段都问一句「这一步的状态证据是什么」。
+
+**本专题 3 个代码锚点（记住这 3 处，定责链条就散不了）**：
+1. `ComposerHal.cpp:28-34`：`Composer::create` 按 `debug.sf.use_hidl_composer` 选 HIDL，否则默认 AIDL composer3。
+2. `HWC2.cpp:539-554` 的 `validateDisplay`：只做预演，`outNumTypes`/`outNumRequests` 是 change 列表规模。
+3. `HWComposer.cpp:516-540` 的 `presentAndGetReleaseFences`：present fence 与 release fence 的分界。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 fence、composition、AIDL 这些词，讲清「画面异常时怎么一步步定责」。
+
+**我的 30 秒人话版**：
+> 画面不对时先别急着骂底层。先抓一张系统现场快照，看四件事：屏幕在不在、要显示的层在不在、这一层是让硬件直接叠还是让 GPU 先合成、提交之后的两个信号有没有回来。屏幕不在就查有没有检测到连接和底层服务在不在；层不在就查窗口系统；被改成 GPU 合成，就查底层为什么拒绝；硬件叠的但画面不动，就看「已上屏」信号有没有回来；都正常还花屏，就看格式和下游硬件。注意一个坑：查服务的工具只列旧式接口，看不到新式接口，不要因为工具输出为空就断定服务没起来。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么 `lshal` 为空不能说明 composer 没起来 | 2.1 节：`Composer::create` 默认走 AIDL composer3，AIDL 不出现在 `lshal`，要用 `service list` 对照 | `lshal` 只列 HIDL，AIDL 服务需要 `service list \| grep -i composer` 确认 |
+| 「预演拒绝」和「真正上屏」怎么分 | `HWC2.cpp:539-554` 的 `validateDisplay` 返回 change 列表规模；`HWComposer.cpp:516-540` 的 `presentAndGetReleaseFences` 返回 present/release fence | validate 只是预演协商，present 与 fence 才决定画面是否真的更新 |
+| 画面卡住为什么可能是消费者没释放 buffer | 2.4 节：`releaseFences` 表示 buffer 可复用，不 signal 会让 SF 卡在等待 | present 超时不一定是底层慢，也可能是 fence 没回收导致 buffer 池耗尽 |
+
+**本轮过关标准**：合上文档，能用「快照四件事 + 五段定责 + 两类信号」讲清排查流程，并说出「`lshal` 为空为什么不是结论」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易误判的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`service list` 显示 composer 服务在，但 SF 就是连不上，可能卡在哪？
+   - **答**：`Composer::create` 按 `debug.sf.use_hidl_composer` 选轨，默认 AIDL composer3；若只有 HIDL 实例或服务名对不上、manifest/init 未声明、SELinux 拒绝，都会出现「服务在但连不上」。
+   - **源码证据**：`ComposerHal.cpp:28-34`、`HWComposer.cpp:90` 与 `:106`、2.1 调试意义、Q6。
+2. **追问**：validate 返回 `BAD_LAYER`，怎么判断是哪层哪个属性不满足？
+   - **答**：`validateDisplay` 只返回 change 规模与错误码，不说明具体属性；要对照 `dumpsys SurfaceFlinger` 的 layer 段检查 format、usage、transform、blend、plane 数、secure，再回到 `OutputLayer.cpp` 的合成决策与 `HWComposer` 能力查询。
+   - **源码证据**：`HWC2.cpp:543` 的转发、2.3 节调试意义、Q2、`dumpsys SurfaceFlinger` 的 layer 段。
+3. **追问**：怎么用 perfetto 把掉帧定位到具体阶段？
+   - **答**：抓 `gfx`、`view`、`wm`、`sched`、`freq` 标签，看 `SurfaceFlinger::composite`、`presentDisplay`、`HWC validate` 的时间片，再对照 `--timestats` 的 Device/Client 比例与 fence 等待；先排除 App 侧 dequeue/queue 卡顿。
+   - **源码证据**：2.6 节、Q9、`SurfaceFlinger.cpp:2630-2660` 的 `composite`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`lshal` 为空说明 composer 没起来」→ 错。AIDL 不走 `lshal`，要用 `service list`/`dumpsys` 确认（8.3 节第 1 条）。
+- **反例 2**：「validate 返回错误就是 HWC 坏了」→ 错。先看 layer 属性是否超出能力，`BAD_LAYER` 只是结论不给原因（1.2 节第 1 点、8.3 节第 2 条）。
+- **反例 3**：「present 超时说明 HWC 慢」→ 错。先看 fence 与 buffer 释放，消费者没释放 buffer 同样表现为卡顿（8.3 节第 3 条）。
+- **反例 4**：「全量回退 Client 一定是 bug」→ 错。可能是当前 layer 组合硬件确实不支持（8.3 节第 4 条）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 拿到现象后不先抓「display / layer / composition / fence」四件事 → 回看 1.3、1.4 与 8.7 剧本。
+2. 分不清 `presentFence` 与 `releaseFences` → 回看 2.4 与 8.5 字段表。
+3. 把厂商日志 tag 照搬其他平台 → 回看 1.2 第 5 点与 8.3 第 5 条。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清调试方法，并能把「先固定四件事、按五段定责、用命令与时间线闭环」迁移到任意现场故障。
+
+**三句话压缩版**：
+1. **是什么**：HWC 调试是按 SF 决策 → HWComposer → HwcHal/Composer → 厂商实现 → DPU/面板五段建立证据链，把「谁拒绝了谁」钉死。
+2. **怎么走**：先用 `dumpsys SurfaceFlinger` 固定 display、layer、composition、fence → 用 `service list`/`lshal` 确认选轨（`ComposerHal.cpp:28-34`）→ 用 logcat 四类 tag 找 validate（`HWC2.cpp:543`）与 present/release fence（`HWComposer.cpp:516`）→ 最后才进厂商 composer 与 DPU，并用 perfetto 时间线对照。
+3. **为什么/边界**：validate 只给结论不给原因、fence 异步、厂商实现不可假设，所以必须分段取证；厂商内部与 DPU 寄存器属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画从左到右四层箭头框：`SF 决策`（证据：`dumpsys SurfaceFlinger` 的 composition 段）→ `HWComposer`（证据：logcat `SurfaceFlinger`/`HWComposer`/`HWC2`）→ `HwcHal/Composer`（证据：`Composer::create`、`service list | grep -i composer`、`lshal | grep -i composer`）→ `厂商 Composer 与 DPU`（证据：厂商日志、示波器/驱动）；左边画一个「现场输入」框写「快照四件事」：display、layer、composition Device/Client、fence；右侧画分叉判断「composition 是 Client？→ 查 validate 拒绝原因；是 Device？→ 看 present fence 是否 signal；signal？→ 查下游与面板」；底部写「8.7 十步剧本」：固定现象 → 抓快照 → 看 display/layer → 看 composition → 看 fence → 看服务 → 看日志 → 看厂商 → 对照缩小变量 → 留证。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现场报「外接屏黑，`dumpsys SurfaceFlinger` 无新 display」，请按本文脚本给出排查路径与要采集的证据。
+- 参考思路：套用 8.7 剧本与案例 A：先固定现象并抓 `dumpsys SurfaceFlinger` 与 `--display-id`；`service list` 有 composer、`lshal` 无，符合默认 AIDL 轨正常；无新 display 说明问题在热插拔回调与 display 配置段——查 `HWComposer` 是否收到 `onHotplug`（2.2 节、Q7）、厂商 composer hotplug 日志、init/rc、EDID/带宽；先别改 SF。
+- **参考思路的正确性提示**：该结论来自本文案例 A 与 Q7，厂商日志 tag 与 sysfs 节点需按项目确认。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五段定责图并写出每段至少一条取证命令。
+2. 解释「validate 只给结论不给原因」，并说出拿到 `BAD_LAYER` 后要对照的六个 layer 属性。
+3. 给定「present 超时」，按 present fence、release fence、buffer 释放、厂商 composer/DPU 的先后顺序给出排查步骤。
+
+**回到原文补课路径**：
+- 四段模型与命令：回看 1.1-1.5。
+- 选轨、回调、validate/present：回看 2.1-2.4。
+- 电源与 SF composite：回看 2.5、2.6。
+- 脚本与字段：回看第 8 章 8.1、8.5、8.6、8.7、8.8 与第 4 章 Q1-Q10；机制基础回 `hwc/01_architecture` 至 `hwc/10_version_diff`。

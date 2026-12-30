@@ -621,6 +621,104 @@ adb shell dumpsys SurfaceFlinger --latency <Surface名>
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「高级会话」从 API 名称记忆变成一条能讲清的链路：先用 ZPD 判断自己卡在「对象模型 / 数据流 / 能力查询」哪一块，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛追问与反例、第 3 轮压缩成三句话并迁移到新输出场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Surface、`ImageReader`、会用 `createCaptureSession(List<Surface>)` 建普通会话 | 不看本文能说出「会话建立后输出组合固定」 | 答不出先补 1.1 对象表 |
+| 最近发展区（借力可学会） | `SessionConfiguration`/`OutputConfiguration`/`InputConfiguration` 三对象、Surface 共享、reprocess 数据流、`CameraOfflineSession`、`MultiResolutionImageReader`、HEIC/RAW/Depth、流组合校验 | 借助 2.1-2.8 的 `SessionConfiguration.java:114`、`OutputConfiguration.java:655`、`CameraDevice.java:1289`，能口述「普通会话 / reprocess / 离线 / 多分辨率」四条链路 | 先看 2.1/2.2 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 厂商 HAL 如何实现 reprocess 与 HEIC 合成、高速会话的带宽/功耗 SoC 细节 | 知道它们属于厂商实现与硬件边界即可 | 读第 6 章边界说明；按机型能力查询复核 |
+
+**先行组织者（读前 30 秒）**：把会话想成给摄影棚开一次拍摄档期，先交一张「通告单」——这场是普通拍还是高速拍（`SESSION_REGULAR` / `SESSION_HIGH_SPEED`），几路成片交给谁（`OutputConfiguration` 列表），有没有素材要回炉重做（`InputConfiguration`），哪些机位设置整场不变（`setSessionParameters`）。通告单一经确认，输出组合就冻结，中途加机位只能重新开档期（重建会话、重新 `configureStreams`）。
+
+**本专题 3 个代码锚点（记住这 3 处，三条高级链路就散不了）**：
+1. `SessionConfiguration` 构造（`SessionConfiguration.java` 行 114）与 `CameraDevice.java:1185` 的 `createCaptureSession(SessionConfiguration)`：会话的结构化入口。
+2. `OutputConfiguration.enableSurfaceSharing`（行 655）、`addSurface`（行 829）、`getMaxSharedSurfaceCount`（行 1124）：一路逻辑输出共享多个消费者。
+3. `InputConfiguration`（行 59）与 `CameraDevice.createReprocessCaptureRequest`（行 1289）：reprocess 的输入契约与请求构造。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Parcelable、fence、dataspace 这些词，把「高级会话到底在描述什么」讲明白。
+
+**我的 30 秒人话版**：
+> 相机每次开工前，要先填一张「怎么拍」的单子：这场是普通拍还是高速拍、画面输出给哪几个屏幕、要不要拿刚才拍好的素材再加工一遍（而不是重新拍）、哪些设置整场都不用变。单子交上去，相机会按它分配资源并确认能不能做到；开拍以后想换输出对象，只能重新填单子、重新开一场。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「一个输出交给多个屏幕」怎么表达 | `enableSurfaceSharing`（行 655）、`addSurface`（行 829），上限由 `getMaxSharedSurfaceCount`（行 1124）决定（2.2 节） | 默认一个 `OutputConfiguration` 只含一个 Surface；共享后 HAL 只见一条 stream，框架分发给多个消费者 |
+| 「拿旧素材再加工」为什么不是再拍一次 | `InputConfiguration`（行 59）+ `createReprocessCaptureRequest`（`CameraDevice.java:1289`）复用 `TotalCaptureResult`（2.3 节） | reprocess 复用原片 3A/镜头元数据，HAL 不再曝光，只做算法/编码 |
+| 「相机关了还能继续处理」靠什么 | `CameraOfflineSession`（行 50）、`onReady`（行 64）、`onSwitchFailed`（行 79）、`onIdle`（行 90）、`onClosed`（行 136）（2.4 节） | 离线会话把后处理从相机生命周期解耦；切换失败必须回退普通保存路径 |
+
+**本轮过关标准**：合上文档，能用「通告单：类型 + 输出 + 输入 + 会话参数」讲清三个对象，并说出「为什么加一个输出有时必须重建会话」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`createCaptureSession(List<Surface>)` 已经能用了，为什么还要 `SessionConfiguration`？
+   - **答**：它只是把同一个 `configureStreams` 契约参数结构化；但 Surface 共享、输入配置、会话参数只能由 `SessionConfiguration` 表达，普通列表入口无法描述这些。
+   - **源码证据**：`SessionConfiguration.java:47-114`（`SESSION_REGULAR` 行 58、构造行 114）与 `CameraDevice.java:1185`；最终仍落到 `Camera3Device.cpp:1322` 的 `configureStreams`（Q1）。
+2. **追问**：reprocess 为什么必须传 `TotalCaptureResult`，普通 `CaptureResult` 不行？
+   - **答**：重处理要复用原片的全部 3A/色彩/镜头元数据，`CaptureResult` 不保证包含所有 metadata，会导致偏色或曝光不一致。
+   - **源码证据**：`InputConfiguration.java` 行 59、`CameraDevice.java` 行 294 / 行 311 / 行 1289，配合 `TEMPLATE_STILL_CAPTURE` 与 `YUV_REPROCESSING` / `PRIVATE_REPROCESSING` 能力位（2.3 节、Q3）。
+3. **追问**：共享 Surface 的上限可以写死成 2 吗？共享有什么代价？
+   - **答**：上限是设备能力，要查 `getMaxSharedSurfaceCount`（行 1124）；且任一消费者慢，整条 stream 都被背压。
+   - **源码证据**：`OutputConfiguration.java` 行 655 / 行 829 / 行 1124；输出投递在 `Camera3OutputStream.cpp:341`（2.2 节、Q2）。
+4. **追问**：离线会话是不是所有机型都能切成功？
+   - **答**：不是，依赖 HAL3.2+ 实现；`onSwitchFailed`（行 79）表示切换失败，必须回退普通保存；应用进程被杀离线会话也会丢。
+   - **源码证据**：`CameraOfflineSession.java` 行 50 / 行 64 / 行 79 / 行 90 / 行 136；1.5 节离线会话边界。
+5. **追问**：HEIC、RAW、Depth 是不是 Android 13 上「有类就能用」？
+   - **答**：不是，必须查能力位与 `StreamConfigurationMap`：HEIC 看 `ImageFormat.HEIC` 与 `HAL_DATASPACE_HEIF`，RAW 看 `REQUEST_AVAILABLE_CAPABILITIES_RAW`，Depth 看 `REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT`，返回空就回退。
+   - **源码证据**：`ImageFormat.java:789/427/736`、`StreamConfigurationMap.java:380/1449`、`CameraMetadata.java:589/784`、`HeicCompositeStream.cpp:51`（2.6 节、Q6、Q7）。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「`createCaptureSession` 成功后可以随时加 Surface」→ 错。输出组合在会话建立时冻结，要增删只能重建会话（1.2 节、Q10）。
+- **反例 2**：「reprocess 就是再拍一张」→ 错。它不重新曝光，HAL 只对输入 buffer 做算法/编码（Q3、8.4 节）。
+- **反例 3**：「`SESSION_HIGH_SPEED` 用普通尺寸也能建」→ 错。只接受 `getHighSpeedVideoSizes` 返回的尺寸与 FPS 范围（2.1 节、Q8）。
+- **反例 4**：「Android 13 机型一定有 HEIC/多分辨率」→ 错。必须查 `SCALER_MULTI_RESOLUTION_STREAM_CONFIGURATION_MAP` 与 `getOutputSizes(ImageFormat.HEIC)`，不支持就回退普通 `ImageReader`（2.5、2.6 节）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「高级 API」，说不出 `SessionConfiguration` 的三部分（类型/输出/输入+参数）→ 回看 2.1、9.1 节锚点。
+2. 把「共享 Surface」和「reprocess 输入」说混 → 回看 2.2、2.3。
+3. 说不出 `SessionConfiguration.java:304` 的 `setSessionParameters` 只在建会话时生效，或忘了 `getAvailableSessionKeys` → 回看 2.8、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清高级会话，并能把同一套「能力查询 → 对象描述 → 重建成本」迁移到新的输出组合。
+
+**三句话压缩版**：
+1. **是什么**：Camera2 高级会话用 `SessionConfiguration`（`SessionConfiguration.java:114`）、`OutputConfiguration`（行 112）、`InputConfiguration`（行 59）把「会话类型 + 输出组合 + 输入 + 会话参数」结构化，`CameraDevice.java:1185` 是统一入口。
+2. **怎么走**：先查 `StreamConfigurationMap` 的 `getOutputSizes` / `getInputSizes` 与能力位 → 组装配置 → `createCaptureSession` → `configureStreams`（`Camera3Device.cpp:1322`）协商 `HalStream` → 按需走 Surface 共享、reprocess 或离线会话。
+3. **为什么/边界**：输出组合在会话建立时冻结，重建要重新 `configureStreams`、分配 buffer/ISP，耗时几十到几百毫秒；厂商 HAL 的 reprocess/HEIC 实现属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画 `SessionConfiguration` 方框，下面挂三条分支：`OutputConfiguration`（标 `enableSurfaceSharing` 行 655、`addSurface` 行 829、`getMaxSharedSurfaceCount` 行 1124）、`InputConfiguration`（标行 59，接 `createReprocessCaptureRequest` 行 1289）、`setSessionParameters`（行 304）。右侧画 `CameraDevice.createCaptureSession`（行 1185）→ `configureStreams` → `CameraCaptureSession`；底部补三条高级链路：reprocess（行 294）、离线（`CameraOfflineSession` 行 50）、多分辨率（`MultiResolutionImageReader` 行 74）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：要把「预览 + 录像」从两路独立输出改成共享一路 stream，同时保留拍照输出，应按什么顺序改？
+- 参考思路：先用 `StreamConfigurationMap.getOutputSizes` 确认尺寸/格式兼容，再给录像侧 `OutputConfiguration` 调 `enableSurfaceSharing`（行 655）与 `addSurface`（行 829），查 `getMaxSharedSurfaceCount`（行 1124），最后重建一次会话让 `configureStreams` 重新协商；同时确认拍照流仍在 `SCALER_MANDATORY_STREAM_COMBINATIONS` 允许组合内。
+- **参考思路的正确性提示**：本文行号均来自 Android 13 / TP1A 基线，具体组合是否支持以设备 `CameraCharacteristics` 为准。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出会话三对象与四条链路（普通、reprocess、离线、多分辨率），并标出关键行号。
+2. 解释「为什么 reprocess 必须 `TotalCaptureResult` 且输入 buffer 不能提前 `close`」。
+3. 给定一次 `configureStreams` 返回 `UNSUPPORTED_CONFIGURATION`，按 2.7 节五种典型失败给出排查顺序。
+
+**回到原文补课路径**：
+- 三对象模型：回看 2.1、2.2、2.8。
+- reprocess：回看 2.3、Q3。
+- 离线与多分辨率：回看 2.4、2.5、Q4、Q5。
+- 格式与能力位：回看 2.6、2.7、Q6-Q8；排障见 `20_troubleshooting`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [Camera 版本演进](../22_version_diff/Camera版本演进与Android14-16差异.md)。
 
 ---

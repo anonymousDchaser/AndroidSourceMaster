@@ -703,6 +703,106 @@ Java 层（行 27）是壳，native 层是真正的 buffer 队列。它一边通
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂窗口 Surface 与 BLAST」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛同事追问、第 3 轮讲给面试官并迁移到「跨进程资源所有权 + 渐进开关」类新场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 App 通过 Surface 画图；知道 WMS 管窗口、SurfaceFlinger 合成；知道 BufferQueue 是生产消费队列 | 不看本文能说出「画布句柄（图层）和绘制入口是两样东西，图层归系统裁决」 | 答不出先补 `wms/02_window_add` 的 relayout 入口与 `sf/04_buffer_queue` |
+| 最近发展区（借力可学会） | `relayout` 跨进程链路（`relayoutWindow` → `Session.relayout` → `WMS.relayoutWindow` → `createSurfaceControl` → `WindowStateAnimator.createSurfaceLocked` → `new WindowSurfaceController` → `Builder.build`）、`SurfaceControl`/`Surface`/`BLASTBufferQueue` 三者关系、`isSameSurfaceControl` 的 update/重建分支、`destroy` 是 `t.remove` 事务、`mergeWithNextTransaction` 按 `frameNumber` 绑帧、`mUseBLAST` 与 `PRIVATE_FLAG_USE_BLAST` 双开关、result 位掩码 `RELAYOUT_RES_SURFACE_CHANGED` | 借助 2.1-2.6 代码锚点与 2.6 状态图，能复述首次创建、尺寸变化、销毁三条路径 | 先看 1.4 图与 2.6 状态图 → 顺 2.1-2.6 读码 → 合上文档画「两进程三角色」→ 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | `BLASTBufferQueue.cpp` native 队列实现、`SurfaceControl.Builder.build` 落到 SF Layer 的内部流程、HWUI/Skia 绘制管线、HWC 合成交互 | 知道属于 native GUI/HWUI/SF 边界即可，不要求改 | 读第 6 章边界说明；后续看 `sf/02_display_pipeline`、`sf/04_buffer_queue` |
+
+**先行组织者（读前 30 秒）**：把窗口 Surface 想成「装修一套房」——系统（WMS）是物业，只允许它给每户发「门牌/产权证」（`SurfaceControl`），App 不能自己钉一个门牌；拿到产权证后，App 自建一条「进料传送带」（`BLASTBufferQueue`），把「装修通知单」（事务）和「材料箱」（buffer）绑在一起送进工地（SF），保证通知单和材料箱永远同一批到达；尺寸变了只需让传送带改宽（`update`），只有产权证本身换了才拆掉重建。
+
+**本专题 3 个代码锚点（记住这 3 处，Surface 主链就散不了）**：
+1. `ViewRootImpl.java` 行 8252 的 `mWindowSession.relayout(...)` 与 `Session.java` 行 267 转发 `mService.relayoutWindow`：跨进程申请的唯一入口。
+2. `WindowManagerService.java` 行 2743-2768 的 `createSurfaceControl`（行 2752 `winAnimator.createSurfaceLocked()`、行 2757 `getSurfaceControl(outSurfaceControl)`）：系统侧创建并回填句柄。
+3. `ViewRootImpl.java` 行 2177-2201 的 `updateBlastSurfaceIfNeeded`（行 2182 `isSameSurfaceControl`、行 2183 `update`、行 2194 `new BLASTBufferQueue`、行 2200 `transferFrom`）：App 侧 Surface 可绘制的关键时刻。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `SurfaceControl`、`Transaction`、`BLASTBufferQueue` 这些词，讲清「App 的画布从哪来、尺寸变了怎么办、怎么没了」。
+
+**我的 30 秒人话版**：
+> App 要往屏幕上画东西，不能自己造画布，得先向系统申请。系统（WMS）统一决定每个窗口在屏幕上的位置和前后顺序，所以由它来发「画布产权证」（图层句柄）。App 拿到产权证后，自己搭一条「带通知单的传送带」（`BLASTBufferQueue`）：每次画完一帧，把这一帧连同「这帧生效时的属性修改」一起送进合成部门，保证「说的」和「画的」永远同一批生效。窗口大小变了，如果产权证没变，只让传送带改尺寸就行，不用拆了重来；只有产权证换了（窗口重建）才需要重建传送带。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「产权证到底是什么」 | `WindowSurfaceController.java` 行 79-111 构造函数用 `SurfaceControl.Builder`（行 91-99）组装、行 101-105 判定 BLAST、行 108 `b.build()`；`WindowManagerService.java` 行 2757 `getSurfaceControl(outSurfaceControl)` 回填 | `SurfaceControl` 是 system_server 侧创建的 SF 图层句柄，经 `relayout` 的 out 参数跨进程拷贝回 App（行 288 `copyFrom`） |
+| 「传送带为什么能把通知单和材料绑一起」 | `BLASTBufferQueue.java` 行 147-149 `mergeWithNextTransaction`（native 行 148），`ViewRootImpl.java` 行 10977-10978 按 `frameNumber` 调用 | 事务挂到指定帧号，随该帧 buffer 一起提交给 SF，消除「属性与画面错帧」 |
+| 「尺寸变了怎么不重建」 | `ViewRootImpl.java` 行 2182 `isSameSurfaceControl`（`BLASTBufferQueue.java` 行 177-179）→ 行 2183 `mBlastBufferQueue.update(...)` → 行 128 `nativeUpdate` | 同一个 `SurfaceControl` 只更新宽高/格式；行 2192-2195 只有 `SurfaceControl` 真换了才 `destroy` + `new`，避免重置队列和 EGL 资源重建 |
+
+**本轮过关标准**：合上文档，能用「物业发产权证 → App 搭带通知单的传送带 → 改尺寸只改带宽 → 换证才重建」讲清生命周期，并说出为什么 App 不能自己 `new SurfaceControl`。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`SurfaceControl` 和 `Surface` 到底差在哪？一个窗口有几个？
+   - **答**：`SurfaceControl` 是系统侧图层句柄（`WindowSurfaceController.java` 行 108 创建），控制层级/位置/可见性；`Surface` 是 App 侧绘制入口，由 `BLASTBufferQueue.createSurface()`（行 72-74 `nativeGetSurface`）产生，经 `ViewRootImpl.java` 行 2200 `mSurface.transferFrom(blastSurface)` 绑定。通常一个 `WindowState` 对应一个 `SurfaceControl` + 一个 `BLASTBufferQueue` + 一个 `Surface`。
+   - **源码证据**：第 2.6 节、Q6。
+2. **追问**：`relayoutWindow` 为什么要拿 `mGlobalLock`，并且创建 SurfaceControl 要在 surface placement 之前？
+   - **答**：行 2344 持锁让所有窗口布局/层级裁决串行；注释行 2512 说明必须先有 SurfaceControl 才能参与布局，否则 `WindowState.isGoneForLayout()` 无法通过，布局会被跳过。行 2345 `windowForClientLocked` 还校验 `(session, client)` 归属。
+   - **源码证据**：第 2.3 节、Q7、第 5 章第 4 步。
+3. **追问**：BLAST 的开关有几层？为什么两侧必须一致？
+   - **答**：系统侧 `WindowManagerService.java` 行 1264-1265 从 `Settings.Global.DEVELOPMENT_USE_BLAST_ADAPTER_VR` 读 `mUseBLAST`（字段行 670），窗口还需 `PRIVATE_FLAG_USE_BLAST`（`WindowSurfaceController.java` 行 101-102）才 `setBLASTLayer()`（行 105）；App 侧 `ViewRootImpl.useBLAST()`（行 11002）受 `forceDisableBLAST`（行 10998）控制。不一致会导致事务与帧走不同通道，出现时序错乱。
+   - **源码证据**：第 2.5 节、Q2 追问、Q8。
+4. **追问**：销毁 Surface 到底做了什么？`hide` 和 `destroy` 有什么区别？
+   - **答**：`WindowSurfaceController.destroy`（行 137-150）关键是行 142 `t.remove(mSurfaceControl)`，向 SF 提交移除图层事务，行 147-148 只是收尾；`hide`（行 113-135）只做 `transaction.hide`（行 127），图层仍保留可复用；App 侧对应 `ViewRootImpl.destroySurface`（行 2235-2251）还会清理 `mSurface`/`mSurfaceControl` 并 `mBlastBufferQueue.destroy()`（行 2244）。
+   - **源码证据**：第 2.5 节表格、Q3。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「Surface 是 App 自己创建的」→ 错。`SurfaceControl` 由 WMS 在 `build()`（行 108）创建，App 只通过 relayout 拿句柄。
+- **反例 2**：「BLAST 就是 BufferQueue 改了个名字」→ 错。核心是事务随帧提交（`mergeWithNextTransaction` 行 147），是机制性改进。
+- **反例 3**：「尺寸变化会重建 BBQ」→ 错。同 `SurfaceControl` 只 `update`（行 2183），换 `SurfaceControl` 才重建（行 2192-2195）。
+- **反例 4**：「`destroy` 就是 `mSurfaceControl = null`」→ 错。关键是 `t.remove`（行 142）向 SF 提交 remove 事务。
+- **反例 5**：「全局 BLAST 开关开了就一定用 BLAST」→ 错。还要窗口有 `PRIVATE_FLAG_USE_BLAST`（行 102）且 App 侧 `useBLAST()`（行 11002）为真。
+- **边界**：`LOCAL_LAYOUT` 分支（`ViewRootImpl.java` 行 8217）可把部分布局计算下沉 App 侧（`computeFrames` 行 8242），但 `SurfaceControl` 仍必须走 WMS；`WindowStateAnimator.java` 行 741 是销毁的调用方。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `relayout` 四跳（行 8252 → 行 267 → 行 2333 → 行 2752），或以为 `Session` 做了窗口决策 → 回看 2.1-2.3、Q1。
+2. 分不清 `SurfaceControl` 与 `Surface`，或把 `hide` 与 `destroy` 说混 → 回看 2.5、2.6、Q3、Q6。
+3. 讲不清 update/重建分支（行 2182/2183/2192/2194）或事务绑帧（行 147-149）→ 回看 2.6、第 3.2 节、Q2、Q4。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用三句话 + 一张手绘板书讲清 Surface 生命周期与 BLAST，并能迁移到其他「跨进程资源所有权 + 渐进式开关」的场景。
+
+**三句话压缩版**：
+1. **是什么**：窗口 Surface 横跨两个进程——WMS 在 `mGlobalLock` 下创建并回填系统图层句柄 `SurfaceControl`，App 侧用 `BLASTBufferQueue` 把它包装成可绘制的 `Surface`；BLAST 把事务与帧绑定（行 147-149）。
+2. **怎么走**：`ViewRootImpl.relayoutWindow`（行 8179/8252）→ `Session.relayout`（行 258/267）→ `WMS.relayoutWindow`（行 2333，持锁行 2344）→ `createSurfaceControl`（行 2516/2743）→ `createSurfaceLocked`（行 2752/296）→ `new WindowSurfaceController`（行 335）→ `Builder.build`（行 108）→ 回填（行 2757）；App 侧 `updateBlastSurfaceIfNeeded`（行 2177）→ `isSameSurfaceControl`（行 2182）→ `update`（行 2183）或 `destroy`+`new`（行 2192/2194）→ `createSurface`（行 2197）→ `transferFrom`（行 2200）。
+3. **为什么/边界**：WMS 统一裁决层级与可见性，BLAST 消除事务与帧错峰，双开关（`mUseBLAST` 行 1264 + `PRIVATE_FLAG_USE_BLAST` 行 102）保证可回退；native BLASTBufferQueue、SF 合成与 HWUI 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画一条进程边界：左侧 App 写 `ViewRootImpl.relayoutWindow 8179 → relayout 8252 → updateBlastSurfaceIfNeeded 2177 → BLASTBufferQueue 2194 → Surface 2200`。
+- 右侧 system_server 写 `Session.relayout 258/267 → WMS.relayoutWindow 2333（mGlobalLock 2344）→ createSurfaceControl 2743 → createSurfaceLocked 296 → WindowSurfaceController 335 → Builder.build 108（setBLASTLayer 105）`。
+- 跨越边界画 `relayout outSurfaceControl` 去、`getSurfaceControl 2757 copyFrom` 回。
+- 底部画 BLAST 三角：`SurfaceControl`（系统句柄）、`BLASTBufferQueue`（事务+帧）、`Surface`（App 绘制），标 `mergeWithNextTransaction 147`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果某个窗口在 `dumpsys SurfaceFlinger --list` 里一直看不到它的 Layer，按本文框架怎么排查？
+- 参考思路：先看 `dumpsys window` 该窗口 `mHasSurface`（由行 340 设置）与 `relayoutWindow` 是否走到 `shouldRelayout`（行 2514）→ `createSurfaceControl`（行 2516）；再查 `createSurfaceLocked` 是否抛异常（行 349-357 的 OutOfResources/Exception 分支，logcat 搜 `WM_SHOW_SURFACE_ALLOC`）；再核对 `mUseBLAST` 开关值（`settings get global development_use_blast_adapter_vr`，行 1264）与窗口 flag（行 102）；最后确认 App 侧 `updateBlastSurfaceIfNeeded`（行 2177）是否因 `mSurfaceControl.isValid()` 为假提前返回。
+- **参考思路的正确性提示**：具体故障需以现场 dumpsys 与 logcat 为准，本文行号只对应本基线。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「App relayout → Session → WMS → WindowSurfaceController → 回填 → BBQ → Surface」链路并标出四跳行号（8252/267/2516/2752）。
+2. 解释为什么尺寸变化不重建 BBQ，以及 `mergeWithNextTransaction` 如何解决事务与帧的时序问题。
+3. 给定「窗口旋转后闪一下旧画面或渲染资源重建」，用 `computeSurfaceSize`（行 8278）、`surfaceControlChanged`（行 8283-8284）、`ThreadedRenderer.pause()`（行 8287）与 `transferFrom`（行 2200）给出排查顺序。
+
+**回到原文补课路径**：
+- 创建链路：回看 2.1-2.4、第 3.1 节、Q1。
+- SurfaceController 与销毁：回看 2.5、Q3、Q6。
+- BLAST 与事务绑帧：回看 2.6、第 3.2 节、Q2/Q4/Q8。
+- 边界与调试：回看第 5、6、8 章；衔接 `wms/05_animation`、`sf/04_buffer_queue`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

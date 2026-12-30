@@ -8,6 +8,40 @@
 > **源码基线**：`源码根目录`（Git Bash 前缀 `/path/to/aosp`）；下列行号均在该基线亲自 Grep/Read 核实。
 > **一句话路线**：先背 uid 分段与六态 → 读 `startUser` 注释拿到广播地图 → 跟启动/解锁链路 → 拆切换屏障 → 看停止、headless 与 AMS 初始化。
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant UH as UserHandle
+    participant AMS as ActivityManagerService
+    participant UC as UserController
+    participant SM as StorageManager
+    participant PM as PackageManager
+    participant FG as FgThread
+    Note over UH: uid 等于 userId 乘 100000 加 appId 行 370-372
+    AMS->>UC: startUser 行 1446
+    UC->>UC: checkCallingPermission 行 1450
+    UC->>UC: startUserNoChecks 行 1455
+    UC->>UC: startUserInternal 行 1467
+    UC->>UC: onBeforeStartUser 行 1635
+    UC->>UC: 发 USER_START_MSG 行 1640
+    alt foreground 为真
+        UC->>UC: moveUserToForeground 行 1673
+    else 后台启动
+        UC->>UC: finishUserBoot 行 1677
+    end
+    UC->>SM: isUserKeyUnlocked 行 647
+    UC->>PM: startPersistentApps MATCH_DIRECT_BOOT_UNAWARE 行 713-716
+    UC->>UC: finishUserUnlocked 发 ACTION_USER_UNLOCKED 行 720
+    UC->>FG: post 发 BOOT_COMPLETED 行 846
+    AMS->>UC: switchUser 行 1808
+    UC->>UC: dispatchUserSwitch 屏障 行 1951
+    UC->>UC: moveUserToForeground 行 2079
+    UC->>UC: finishUserStopped 最后 forceStopUser 行 1168
+```
+
+**看图要点**：多用户的主线就是 `UserController` 的状态机：先 `startUserInternal` 分岔前台/后台，再走解锁三连，切换时用观察者屏障归零才推进，最后停止用户时先广播解除锁定、最后才 `forceStopUser` 杀进程。
+
 ---
 
 ## Stage 1：地基——uid 分段与六态状态机
@@ -26,6 +60,25 @@
 2. `USER_ALL`（行 51）、`USER_CURRENT`（行 59）是伪 id，用于广播/查询语义；`USER_SYSTEM = 0`（行 105）才是真实系统用户 id。伪 id 不参与 uid 换算。
 3. 六态在 `UserState.java` 行 39-49：`BOOTING(0)` / `RUNNING_LOCKED(1)` / `RUNNING_UNLOCKING(2)` / `RUNNING_UNLOCKED(3)` / `STOPPING(4)` / `SHUTDOWN(5)`，初值 `BOOTING`（行 56），`lastState` 也初始化为 `BOOTING`（行 57）。
 4. `UserState` 行 95-99 的 `setState` 会校验：不是 BOOTING 不能按启动路径走、SHUTDOWN 不能再变更等，配合 `UserController` 里的 `setState(from, to)` 形成前置状态门禁。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant UH as UserHandle
+    participant US as UserState
+    participant UC as UserController
+    Note over UH: PER_USER_RANGE 100000 行 46
+    UH->>UH: 合成 uid userId 乘 100000 加 appId 行 370-372
+    UH->>UH: 反解 userId 与 appId 行 282 行 396
+    Note over UH: USER_ALL 行 51 与 USER_CURRENT 行 59 为伪 id 不参与换算
+    US->>US: 六态 BOOTING 到 SHUTDOWN 行 39-49
+    US->>US: 初值 BOOTING 行 56
+    UC->>US: setState from to
+    US->>US: 前置状态校验 行 95-99
+```
+
+**看图要点**：uid 分段只是乘法公式，伪 id 不进换算；真正的约束在 `UserState.setState` 的前置校验，六态不允许跳级。
 
 **自测问题**：
 - Q1-1：uid 1010086 属于哪个用户、appId 是多少？（user 10，appId 10086）
@@ -50,6 +103,33 @@
 3. 主干：BOOTING 时先 `onBeforeStartUser`（行 1635）再发 `USER_START_MSG`（行 1640），注释行 1637-1639 强调它必须排在广播前面；前台额外发 `USER_CURRENT_MSG` / `REPORT_USER_SWITCH_MSG` 并挂 3 秒超时（行 1645-1652）；发 `ACTION_USER_STARTED`（行 1661-1667，仅动态注册者）。
 4. **关键分岔在行 1671-1679**：前台走 `moveUserToForeground`（行 1673），后台走 `finishUserBoot`（行 1677）。前台路径最终也会汇入 `finishUserBoot`，只是先切了 Task 栈。
 5. `ACTION_USER_STARTING` 行 1683-1697：`FLAG_RECEIVER_REGISTERED_ONLY`、要求 `INTERACT_ACROSS_USERS`（行 1695）、发给 `USER_ALL`（行 1697）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Caller as 调用方
+    participant UC as UserController
+    Caller->>UC: startUser 行 1446
+    UC->>UC: checkCallingPermission INTERACT_ACROSS_USERS_FULL 行 1450
+    UC->>UC: startUserNoChecks 行 1455
+    UC->>UC: startUserInternal 行 1467
+    UC->>UC: onBeforeStartUser 行 1635
+    UC->>UC: 发 USER_START_MSG 行 1640
+    alt foreground 为真
+        UC->>UC: 发 USER_CURRENT_MSG 并挂 3 秒超时 行 1645-1652
+    end
+    UC->>UC: 发 ACTION_USER_STARTED 仅动态注册者 行 1661-1667
+    alt 行 1671-1679 分岔
+        UC->>UC: 前台 moveUserToForeground 行 1673
+    else 后台
+        UC->>UC: finishUserBoot 行 1677
+    end
+    UC->>UC: 发 ACTION_USER_STARTING 行 1683-1697
+    Note over UC: 广播顺序以注释行 1417-1439 为地图
+```
+
+**看图要点**：`startUser` 只做权限检查后转 `startUserInternal`，行 1671-1679 是前台/后台唯一分岔点，`ACTION_USER_STARTING` 只发给动态注册者。
 
 **自测问题**：
 - Q2-1：后台启动一个用户会发 `ACTION_USER_SWITCHED` 吗？（不会，那是前台路径 `sendUserSwitchBroadcasts` 才发，见 Stage 4）
@@ -76,6 +156,35 @@
 5. profile 特殊处理：行 605-616 父用户没解锁就不解锁自己；行 730-753 解锁后给父用户发 `ACTION_PROFILE_ACCESSIBLE` / `ACTION_MANAGED_PROFILE_UNLOCKED`。
 6. `BOOT_COMPLETED` 在 `finishUserUnlockedCompleted`：行 837 构造 intent，行 839-841 三个 flag（`NO_ABORT` / `INCLUDE_BACKGROUND` / `OFFLOAD`），经 `FgThread.getHandler().post`（行 846）与 widget 广播保序，行 855 在 resultReceiver 里才把 `mBootCompleted` 置 true。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant UC as UserController
+    participant SM as StorageManager
+    participant PM as PackageManager
+    participant FG as FgThread
+    UC->>UC: finishUserBoot 行 552
+    UC->>UC: setState BOOTING 到 RUNNING_LOCKED 行 567
+    alt 陈旧用户 mStartedUsers.get 不等于 uss 行 558
+        UC-->>UC: 丢弃回调
+    end
+    UC->>UC: finishUserUnlocking 行 641
+    UC->>SM: isUserKeyUnlocked 行 647
+    alt 密钥未解锁
+        UC-->>UC: return false
+    end
+    UC->>UC: setState RUNNING_UNLOCKING 行 673
+    UC->>UC: finishUserUnlocked 行 694 推进 RUNNING_UNLOCKED 行 704
+    UC->>PM: startPersistentApps MATCH_DIRECT_BOOT_UNAWARE 行 713-716
+    UC->>UC: 发 ACTION_USER_UNLOCKED 行 720
+    UC->>UC: finishUserUnlockedCompleted 行 773
+    UC->>FG: post 发 BOOT_COMPLETED 行 846
+    UC->>UC: resultReceiver 置 mBootCompleted true 行 855
+```
+
+**看图要点**：解锁是 `finishUserBoot → finishUserUnlocking → finishUserUnlocked → finishUserUnlockedCompleted` 四段 handler 接力，每一段都要重查陈旧用户和密钥状态；unaware 应用直到 `finishUserUnlocked` 才被拉起。
+
 **自测问题**：
 - Q3-1：为什么 `finishUserUnlocked` 用 `MATCH_DIRECT_BOOT_UNAWARE` 而不是 `MATCH_ALL`？（aware 的已在 RUNNING_LOCKED 拉起，这里只补 unaware）
 - Q3-2：`FLAG_RECEIVER_OFFLOAD` 解决了什么问题？（开机大量自启不挤占主广播队列）
@@ -98,6 +207,37 @@
 2. `dispatchUserSwitch` 行 1957 `beginBroadcast()`；行 1964 `new AtomicInteger(observerCount)`；每个 `sendResult` 回调里行 1980 做单观察者告警、行 1988 做总超时告警（**只打日志不中断**），行 1997 `decrementAndGet()`，行 1998-1999 检查 `curWaitingUserSwitchCallbacks == mCurWaitingUserSwitchCallbacks`，归零且会话仍有效才 `sendContinueUserSwitchLU`（行 2000）。没有观察者时行 2011 直接继续。
 3. 会话检查防止用户连续切换时旧会话的错误回调推进到过期目标。
 4. `continueUserSwitch`（行 2027）之后 `moveUserToForeground`（行 2079）：`taskSupervisorSwitchUser`（行 2080）→ 有栈则 `taskSupervisorResumeFocusedStackTopActivity`（行 2084），没栈则 `startHomeActivity`（行 2082），再 `sendUserSwitchBroadcasts`（行 2087）。`ACTION_USER_SWITCHED` 发给 `USER_ALL` 且要求 `MANAGE_USERS`（行 2142-2144），普通应用收不到。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant Caller as 调用方
+    participant UC as UserController
+    participant OBS as 观察者
+    Caller->>UC: switchUser 行 1808
+    UC->>UC: 校验后发消息
+    UC->>UC: dispatchUserSwitch 行 1951
+    UC->>OBS: beginBroadcast 行 1957
+    UC->>UC: new AtomicInteger observerCount 行 1964
+    loop 每个观察者回调
+        OBS->>UC: sendResult
+        alt 单观察者超过 500 毫秒 行 155
+            UC->>UC: 单观察者告警 行 1980
+        end
+        UC->>UC: decrementAndGet 行 1997
+    end
+    alt 计数归零且会话对象相等 行 1998-2000
+        UC->>UC: sendContinueUserSwitchLU 行 2000
+    end
+    UC->>UC: continueUserSwitch 行 2027
+    UC->>UC: moveUserToForeground 行 2079
+    UC->>UC: taskSupervisorSwitchUser 行 2080
+    UC->>UC: sendUserSwitchBroadcasts 行 2087
+    Note over UC: 总超时 3000 毫秒 行 149 只打日志不中断
+```
+
+**看图要点**：屏障靠 `AtomicInteger` 计数归零加上会话对象相等两个条件才推进，超时只告警不中断，所以卡住的观察者会把切换拖住。
 
 **自测问题**：
 - Q4-1：某个观察者卡住 10 秒，切换会失败吗？（不会失败，会卡住直到它回调；超时只产生 error 日志）
@@ -123,6 +263,32 @@
 3. `isHeadlessSystemUserMode()` 在 `UserManager.java` 行 2035-2037 读 `RoSystemProperties.MULTIUSER_HEADLESS_SYSTEM_USER`。`sendBootCompleted` 行 2349-2356：headless 且是 system user 时只发 `sendLockedBootCompletedBroadcast` 然后 `return`——车机 user 0 不会收到完整 `ACTION_BOOT_COMPLETED`。
 4. AMS 行 8204-8209 读 `config_customUserSwitchUi` / `config_multiuserMaxRunningUsers` / `config_multiuserDelayUserDataLocking` 并 `setInitialConfig`；行 8247 `mUserController.onSystemReady()`，而 `onSystemReady`（行 2361-2364）本身很轻，只更新 profile 集合并上报唤醒事件。
 5. 跨用户权限入口 `handleIncomingUser`（行 2171）把伪 userId 归一化并做权限校验，AMS 大量 Binder 入口都过它。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant AMS as ActivityManagerService
+    participant UC as UserController
+    participant UM as UserManager
+    AMS->>UC: stopUsersLU 行 926
+    UC->>UC: setState STOPPING 行 1037
+    UC->>UC: 同步 UMS 行 1038
+    UC->>UC: 发 ACTION_USER_STOPPING 行 1051-1066
+    UC->>UC: clearBroadcastQueueForUser 行 1069
+    UC->>UC: finishUserStopped 行 1125
+    UC->>UC: updateUserToLockLU 行 1157
+    UC->>UC: forceStopUser finish user 行 1168
+    UC->>UM: isHeadlessSystemUserMode 行 2035
+    alt headless 且是 system user 行 2349-2356
+        UC->>UC: sendLockedBootCompletedBroadcast 后 return
+    end
+    AMS->>UC: setInitialConfig 行 8204-8209
+    AMS->>UC: onSystemReady 行 8247
+    Note over UC: handleIncomingUser 归一化伪 userId 行 2171
+```
+
+**看图要点**：停止用户是先置 STOPPING、发广播清队列，最后才 `forceStopUser` 杀进程，中间留出保存数据的窗口；headless 模式下 system user 收不到完整 `ACTION_BOOT_COMPLETED`。
 
 **自测问题**：
 - Q5-1：`clearBroadcastQueueForUser` 为什么必要？（用户停止后接收者进程可能已被杀，避免投递陈旧广播）

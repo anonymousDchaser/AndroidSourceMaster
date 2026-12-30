@@ -648,6 +648,101 @@ adb logcat -s CameraService CameraProviderManager Camera3Device HidlCameraProvid
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读会」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Binder 跨进程调用、Android 服务进程概念、相机 App 调用系统能力 | 不看本文能说出「为什么相机有独立服务进程」 | 答不出先补 Binder 基础；否则直接进入 1.1 五层表 |
+| 最近发展区（借力可学会） | 五层职责链、`onFirstRef` 触发枚举、Provider 双轨选择、`connectHelper` 三步仲裁、HIDL 契约最小面 | 借助 2.1-2.5 代码锚点，能复述「枚举 → 能力 → 打开 → 配流」四段主链 | 先看 2.3/2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | 厂商 `mtkcam3` 内部实现、V4L2/ISP 上电时序、SELinux 策略编写、AIDL 序列化内存拷贝 | 知道它们属于厂商 HAL、内核与平台定制边界即可，不要求能改 | 读第 6 章边界说明；后续看 04 篇与 HAL 专题 |
+
+**先行组织者（读前 30 秒）**：把相机链路想成「办事大厅」——App 是办事人，`cameraserver` 是窗口（查权限、排队仲裁），`CameraProviderManager` 是内部通讯录（认识 HIDL/AIDL 两套外线），厂商 HAL 是后台车间（真正干活）；窗口只转办、不生产。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `main_cameraserver.cpp` 行 36 的 `CameraService::instantiate()`：服务以 `media.camera` 注册进 ServiceManager。
+2. `CameraService.cpp` 行 165 的 `onFirstRef` 与行 202 的 `enumerateProviders`：首次引用即完成 HAL 枚举。
+3. `Camera2ClientBase.cpp` 行 97 的 `initializeImpl`：按 `IPCTransport` 在 `HidlCamera3Device`（行 118）与 `AidlCamera3Device`（行 123）之间二选一。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 HIDL、AIDL、Binder 这些词，把「App 拍一张照片要走哪几个窗口」讲明白。
+
+**我的 30 秒人话版**：
+> 手机里管相机的不是某个 App，而是一个常驻的「相机办事处」。App 想拍照先去办事处登记排队，办事处检查你有没有拍照许可、有没有别人占着、谁该让位；排上了，办事处再把请求交给真正控制镜头的「厂商车间」，车间把画面送回来。所以「相机被别人占着」多半是办事处排队时拒绝了，不是镜头坏了。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 办事处什么时候开张、名单哪来 | `main_cameraserver.cpp` 行 36 注册服务；`CameraService.cpp` 行 165 `onFirstRef` 调行 202 `enumerateProviders`（2.1、2.2 节） | 服务第一次被系统引用时就把所有相机名单列好，之后靠热插拔回调更新 |
+| 办事处的「通讯录」怎么认识两种车间 | `CameraProviderManager.cpp` 行 153 `initialize` 先调行 162 HIDL、再调行 167 AIDL（2.3 节） | 通讯录先找旧式车间（HIDL），再找新式车间（AIDL），基线只构建了 HIDL 2.6 实现 |
+| 排队被拒是谁的意思 | `CameraService.cpp` 行 1791 `validateConnectLocked` 与行 1809 `handleEvictionsLocked`（2.5 节） | 拒单是办事处自己判断的，和车间无关 |
+| 为什么不开机也能问「能拍多大」 | `CameraService.cpp` 行 741 `getCameraCharacteristics`（1.2 节） | 登记表上静态能力先查，不用等车间开工 |
+
+**本轮过关标准**：合上文档，能用「办事处 + 通讯录 + 车间」讲清一次 open 的全过程，并说出「打开失败先查排队拒绝而不是先怪 HAL」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：既然源码里 AIDL 目录是完整的，为什么基线运行期仍只走 HIDL？
+   - **答**：双轨是源码能力；manifest 虽声明了 AIDL `internal/0`，但产品包只构建了 HIDL 2.6 名下的 `-service-mediatek` 与 `-impl-mediatek`，`tryToAddAidlProvidersLocked`（行 167）找不到可用实现；且 manifest 的 HIDL 实例是 `internal/1`、MTK `service.cpp:130` 注册 `internal/0`，实际要以 `lshal` 为准。
+   - **源码证据**：1.5 节事实表；2.3 节 `CameraProviderManager.cpp` 行 153-170。
+2. **追问**：`ERROR_CAMERA_IN_USE` 是 HAL 返回的吗？
+   - **答**：不是。`handleEvictionsLocked`（行 1809 调用点，定义见 `CameraService.cpp:1385`）仲裁失败返回 `-EBUSY`，`connectHelper` 在行 1816-1818 转成该错误；`-EUSERS` 转 `ERROR_MAX_CAMERAS_IN_USE`。
+   - **源码证据**：2.5 节代码段；Q5。
+3. **追问**：`getCameraCharacteristics` 会打开相机吗？打开前能拿到哪些能力？
+   - **答**：不会。`CameraService.cpp:741` 只做权限与可见性过滤，`ICameraDevice.getCameraCharacteristics`（`ICameraDevice.hal:82`）在 `open` 前即可调用，静态元数据如 `SCALER_STREAM_CONFIGURATION_MAP`、`LENS_FACING` 由此得到。
+   - **源码证据**：1.2 节第 6 点；Q7；`ICameraProvider.hal:121` 与 `ICameraDevice.hal:82`。
+4. **追问**：`connect` 和 `connectDevice` 都汇入 `connectHelper`（行 1756），那差别在哪？
+   - **答**：`connect`（行 1589）是 API1 入口，参数 `ICameraClient`、返回 `ICamera`；`connectDevice`（行 1675）是 API2 入口，参数 `ICameraDeviceCallbacks`、返回 `ICameraDeviceUser`，仅模板参数 `CLIENT` 不同。
+   - **源码证据**：Q4；2.5 节主链。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「manifest 声明了 AIDL，就说明运行时用 AIDL」→ 错。声明不等于构建，也不等于可用实现；基线运行态是 HIDL 2.6（1.5 节、8.1 节）。
+- **反例 2**：「`CameraService` 里出现 `configureStreams` 字样就是在配流」→ 错。它是 Binder 门面和仲裁器，配流在厂商 HAL 的 `ICameraDeviceSession.configureStreams`（`ICameraDeviceSession.hal:167`），见 8.1 节第 1 条。
+- **反例 3**：「`getCameraIdList` 每次都跨进程问 HAL」→ 错。服务端枚举一次后缓存于 `mUniqueCameraIds`（`CameraProviderManager.cpp:1923` 插入、`:1942` 删除），App 侧 `CameraManager` 也有缓存，热插拔靠 `ICameraProviderCallback.hal:47` 上报（Q2）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「App 调服务」，说不出 `main_cameraserver.cpp:36` 与 `CameraService.cpp:165` → 回看 2.1、2.2。
+2. 把 HIDL 与 AIDL 的枚举顺序说反，或把 AIDL 当成运行态 → 回看 2.3、1.5 节与 8.1 节。
+3. 说不出「权限 `validateConnectLocked`、仲裁 `handleEvictionsLocked`、造客户端 `makeClient` 行 1852」三段的先后 → 回看 2.5 节与 Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把「服务门面 + 管理器 + 契约层」的框架迁移到其他服务的启动链路。
+
+**三句话压缩版**：
+1. **是什么**：Android 相机是五层职责链，`CameraService` 管权限与仲裁，`CameraProviderManager` 管 HAL 枚举与双轨，厂商 HAL 的 `ICameraDeviceSession` 才真正下发请求。
+2. **怎么走**：`instantiate` 行 36 注册服务 → `onFirstRef` 行 165 调 `enumerateProviders` 行 202 → App `connectDevice` → `connectHelper` 行 1756 做 `validateConnectLocked` 行 1791 与 `handleEvictionsLocked` 行 1809 → `makeClient` 行 1852 → `initializeImpl` 行 97 选 `HidlCamera3Device`/`AidlCamera3Device` → HAL Session。
+3. **为什么/边界**：进程隔离保稳定、枚举与打开分离、仲裁在框架内完成；AIDL 是源码能力不是基线运行态；厂商 `mtkcam3`、V4L2/ISP、SELinux 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部五个方框：App（`CameraManager.openCamera`）→ `cameraserver`（`CameraService` + `CameraProviderManager`）→ HIDL Provider 2.6（实线）/ AIDL Provider（虚线，标「源码预留」）→ 厂商 HAL Device/Session → V4L2/ISP → 在 `CameraService` 方框里竖排三格：权限 1791、仲裁 1809、造客户端 1852 → 在 `CameraProviderManager` 框旁标「两把锁：`mServiceLock` 与 `mInterfaceMutex`」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把本文的「服务门面 → 管理器枚举 → 双轨契约」与 SurfaceFlinger 或 MediaCodec 服务的启动做类比，哪些设计是跨服务复用的？
+- 参考思路：服务进程在 `main` 中 `instantiate` 后由 `onFirstRef` 完成一次性初始化；门面只做权限/仲裁；能力查询与资源打开分离；版本契约按「先旧后新再候选」方式枚举并去重。答题时以本文行号为准，其他服务只做机制类比，不引用未核行号。
+- **参考思路的正确性提示**：跨服务类比的实现在本文基线未核，答题时只给设计模式描述。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出五层架构图并标出 `main_cameraserver.cpp:36`、`CameraService.cpp:202`、`Camera2ClientBase.cpp:97`。
+2. 解释 `ERROR_CAMERA_IN_USE` 的完整产生路径，以及为什么它能在没有 HAL 参与时发生。
+3. 给定「`dumpsys media.camera` 为空」，按「服务是否存在 → Provider 是否起来 → manifest/产品包」顺序给出排查步骤。
+
+**回到原文补课路径**：
+- 服务启动：回看 2.1、2.2 与 5 节第 2 步。
+- 双轨枚举与契约：回看 2.3、2.4 与 8.3 节。
+- open 主链与仲裁：回看 2.5 与 Q4、Q5。
+- 周边与调试：回看第 6、7 章；App 接入见 02 篇，HAL 细节见 04 篇。
+
+---
+
 > 本文行号均来自基线源码树实测；若你的代码基线不同，请先确认 Provider 版本与 manifest 声明，再对照行号。
 > 反馈与勘误：lzxDchaser@126.com
 

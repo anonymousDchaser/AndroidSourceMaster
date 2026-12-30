@@ -694,6 +694,110 @@ adb logcat | grep -i "PerfBoost\|not responding"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把十个案例再念一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | IMS 事件主线 `InputReader` → `InputDispatcher` → `InputChannel`；会用 `dumpsys input`；知道改系统要带开关 | 不看本文能说出「定制 IMS 是在事件流上找最小 hook 点，不是重写输入系统」 | 答不出先补 `ims/01`~`ims/10` 的机制专题 |
+| 最近发展区（借力可学会） | 十个职责面与 2.0 的 15 个 hook 点、管线四段装配顺序、blocker 触摸过滤落点、Native/Java 两层策略、视觉焦点与输入焦点同步、ANR 厂商延后分支、注入权限与 `TRUSTED`、不可信触摸、PerfBoost、热插拔准入、属性开关与回归 | 借助 2.1-2.9 的文件行号锚点，能把一个需求归到职责面并给出 1 个主 hook 点 + 开关 + 验证命令 | 先看 1.4 地图与 2.0 总表 → 合上文档口述 3 个面 → 只卡壳处回看对应节 |
+| 超出当前区（暂不要求） | `InputDispatcher::mLock` 保护队列的内部细节、socketpair 内核实现、App 侧 `ViewRootImpl` 分发、渲染时延与 SF 合成 | 知道它们分别属于锁设计/内核/应用/SF 边界即可 | 读第 6 章边界说明与 `ims/07`、`sf/` 系列 |
+
+**先行组织者（读前 30 秒）**：把 IMS 定制想成「在一条输水管道上装阀门」——先看需求落在哪一段（采集/加工/策略/分发/焦点/ANR/通道/时延/热插拔/安全十个面），再选一个最小 hook 点和决策条件，装上带默认关闭开关的阀门，最后用 `dumpsys input` 与 `logcat` 回归。找不到落点的需求，说明改错层了。
+
+**本专题 3 个代码锚点（记住这 3 处，定制地图就散不了）**：
+1. `InputManager.cpp` 行 58-67 的四段装配：`InputReader -> UnwantedInteractionBlocker -> InputClassifier -> InputDispatcher`，构造时行 63-66 依次创建。
+2. `UnwantedInteractionBlocker.cpp` 行 328-354 的 `notifyMotion` / `notifyMotionLocked`：防误触与手写笔优先的正确落点。
+3. `InputDispatcher.cpp` 行 1060-1075 的 MTK `powerTouchBoost`：`ACTION_DOWN` 行 1065 开 boost、`ACTION_UP`/`CANCEL` 行 1071 关 boost。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借锚点起步）**：不用 hook、JNI、policy 这些词，把「厂商怎么在不破坏安卓输入的前提下改一个策略」讲明白。
+
+**我的 30 秒人话版**：
+> 安卓处理一次触摸，像一条流水线：先把硬件信号读成规范事件，中间筛掉误触、给手势分类，再决定交给哪个窗口并等应用回话。厂商想加自己的规则，不是把整条流水线拆掉重造，而是在合适工位加一道带开关的小工序：比如防误触就加在筛选那道工位，按键重映射就加在按键策略那道工位，输入卡顿优化就复用已经有的性能提升开关。开关默认关，出问题能一键退回。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 本基线管线到底经过哪几段 | `InputManager.cpp` 行 56-67 注释与构造：`InputReader -> UnwantedInteractionBlocker -> InputClassifier -> InputDispatcher`，行 64-65 创建 `mClassifier` / `mBlocker` | 防误触要改 blocker（行 342-354），不要硬塞进 reader |
+| 输入线程还能继承旧线程类吗 | `InputReader.cpp` 行 67-68、`InputDispatcher.cpp` 行 616-617 都是通用 `InputThread` + lambda；`InputReaderThread` 等只在 `InputManager.h` 行 42 有前向声明 | 网上「继承 `InputReaderThread` 改 threadLoop」方案在本基线不适用 |
+| 手套模式有现成开关吗 | `TouchInputMapper::configureParameters` 行 418-470 读 `.idc`，压力缩放 `mPressureScale` 行 737-747 来自 `touch.pressure.scale` 行 1236；本基线源码没有 `glove` 字样 | 必须自建属性 + 阈值逻辑，并在 `configureParameters` 里切换 |
+| 焦点改了为什么还是点不动 | `InputMonitor.setInputFocusLw` 行 358-379 管输入焦点，`requestFocus` 行 457-464 经 `setFocusedWindow` 下传，Native 落点 `InputDispatcher::setFocusedWindow` 行 6267；`WindowManagerService.updateFocusedWindowLocked` 行 6144-6148 是视觉焦点 | 只改视觉焦点不同步输入焦点会「看得见点不动」 |
+| 输入 ANR 能改死超时吗 | 超时基准 `DEFAULT_INPUT_DISPATCHING_TIMEOUT = 5000 × HwTimeoutMultiplier()`（`InputDispatcher.cpp` 行 86-88）；厂商分支 `ActivityManagerService.java` 行 18023-18024 的 `mAnrManager.isAnrDeferrable()` | 优先复用厂商延后扩展点，不要改死超时值 |
+
+**本轮过关标准**：合上文档，能画出四段管线并说出「防误触、按键重映射、输入 ANR 延后、输入延迟优化」各落在哪个职责面与哪个文件，且每个方案都说得出开关和回归命令。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：为什么策略判定要分 Native 和 Java 两层？回调超过 50ms 会怎样？
+   - **答**：高频判定放 Native（`NativeInputManager::interceptKeyBeforeQueueing`，`com_android_server_input_InputManagerService.cpp` 行 1216-1252），需要 WMS/Settings 上下文的走 Java（`InputManagerService.java` 行 3003-3018 → `PhoneWindowManager.java` 行 3659）；跨层回调发生在关键路径上，超过 `SLOW_INTERCEPTION_THRESHOLD` 50ms（`InputDispatcher.cpp` 行 101）会告警。
+   - **源码证据**：2.4 的拦截链与第 6 章「MS lock 与 ANR 检查」；`com_android_server_input_InputManagerService.cpp` 行 1216-1246。
+2. **追问**：触摸过滤为什么改 `UnwantedInteractionBlocker`，而不改 reader 或 App 层？
+   - **答**：管线里 blocker 位于 reader 与 classifier 之间（`InputManager.cpp` 行 58），职责就是非预期交互过滤：`mPreferStylusOverTouchBlocker.processMotion`（行 332）与 `mPalmRejectors`（`notifyMotionLocked` 行 342-354）；reader 负责把硬件信号变成规范事件，App 层拿不到全局跨应用事件。
+   - **源码证据**：2.1、2.3、案例 3；`UnwantedInteractionBlocker.cpp` 行 328-354。
+3. **追问**：注入事件为什么会绕过不可信触摸判定？放开注入权限有什么风险？
+   - **答**：注入事件在 `InputDispatcher::injectInputEvent` 行 4228 被打上 `POLICY_FLAG_INJECTED | POLICY_FLAG_TRUSTED`，因此不会被当成不可信触摸丢弃；安全面的 `setBlockUntrustedTouchesMode`（行 5069-5071）与 `setMaximumObscuringOpacityForTouch`（行 5059-5066）判定也管不到它，所以必须保留 `INJECT_EVENTS` 权限校验（`InputManagerService.java` 行 870-875）。
+   - **源码证据**：2.5、2.8、案例 6 与案例 10；`InputDispatcher.cpp` 行 4215-4239、5059-5071。
+4. **追问**：输入 ANR 定制为什么不能靠无限延后或拉长超时？
+   - **答**：无限延后 ANR 会掩盖真死锁；`waitQueue` 复查（`InputDispatcher.cpp` 行 5855-5859）必须保留；优先复用 `isAnrDeferrable()`（`ActivityManagerService.java` 行 18023-18024），超时倍率只通过 `ro.hw_timeout_multiplier` 调整。
+   - **源码证据**：2.7、案例 5、第 6 章 ANR 归属链；`InputDispatcher.cpp` 行 5849-5882。
+5. **追问**：审计型定制为什么不能同步写文件？还有哪些定制会踩性能坑？
+   - **答**：`filterInputEvent`（`InputManagerService.java` 行 2986-2999）在分发关键路径，同步 I/O 会直接卡输入；应只做轻量拷贝、落盘放 `mHandler`、采样而非全量。类似地 `doInterceptKeyBeforeDispatchingCommand`（`InputDispatcher.cpp` 行 5924-5945）刻意解锁后才回调 Java，定制不要把回调搬回锁内；PerfBoost 过频繁会增加功耗与发热，陈旧事件裁剪过度会丢手势轨迹。
+   - **源码证据**：案例 1、案例 8、第 6 章「MS lock 与 ANR 检查」；`InputDispatcher.cpp` 行 5924-5937、572-584。
+6. **追问**：输入延迟优化能直接复用哪些本基线已有能力？
+   - **答**：复用 MTK PerfBoost（初始化行 572-584，`ACTION_DOWN`/`UP`/`CANCEL` 在行 1060-1075 开关 `powerTouchBoost`）、陈旧事件裁剪 `isStaleEvent`（行 941-943）与 `shouldPruneInboundQueueLocked`（行 949），并用 `LatencyTracker`（`LatencyTracker.cpp` 行 68、85、116、148）观测；渲染时延还要看 Choreographer / SF。
+   - **源码证据**：2.9、案例 8；`InputDispatcher.cpp` 行 572-584、941-949、1060-1075。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「继承 `InputReaderThread` / `InputDispatcherThread` 改 `threadLoop`」→ 本基线无这两个实现，只有 `InputThread` + lambda（`InputReader.cpp` 行 67-68、`InputDispatcher.cpp` 行 616-617）。
+- **反例 2**：「手套模式有现成开关」→ 本基线源码没有 `glove` 字样，已全目录确认，必须自建属性 + `.idc` 压力阈值逻辑。
+- **反例 3**：「InputChannel 的 JNI 在 `com_android_server_input_InputChannel.cpp`」→ 错，本基线在 `frameworks/base/core/jni/android_view_InputChannel.cpp` 行 143-170，收发在 `InputTransport.cpp` 行 388 / 427。
+- **反例 4**：「`KeyCharacterMap.java` 在 `android/hardware/input/`」→ 错，在 `frameworks/base/core/java/android/view/KeyCharacterMap.java`（行 385、494）。
+- **反例 5**：「只改视觉焦点就能切走输入」→ 错，必须同时走 `setInputFocusLw` 行 358-379 与 `requestFocus` 行 457-464 同步输入焦点。
+- **反例 6**：「定制不带开关，出问题再回滚代码」→ 线上无法即时回退；所有定制都应有 `persist.sys.demo.*` 类属性开关且默认关闭。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出本基线管线四段的顺序与 `InputManager.cpp` 行 64-65 创建的两个阶段 → 回看 2.1 与 1.4 地图。
+2. 能背十个面却说不出任意一个面的文件行号与风险 → 回看 2.0 总表与第 4 章对应案例。
+3. 把「视觉焦点 / 输入焦点」「reader / dispatcher」「Native policy / Java policy」的职责边界说反 → 回看 2.4、2.6、第 7.3 节。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清 IMS 定制方法论，并能把「归类 → hook 点 → 最小改动 → 属性开关 → 回归」迁移到任何系统层定制需求。
+
+**三句话压缩版**：
+1. **是什么**：IMS 定制 = 在「采集 / 加工 / 策略 / 分发 / 焦点 / ANR / 通道 / 时延 / 热插拔 / 安全」十个职责面上找到最小 hook 点，注入产品策略并用属性开关保证可回退。
+2. **怎么走**：需求先归到 1.4 地图的某个面 → 选决策点或时序点（2.0 总表）→ 最小改动原型 → 加 `persist.sys.demo.*` 开关默认关 → `dumpsys input` / `logcat` 回归多设备、横竖屏、输入法、锁屏。
+3. **为什么/边界**：reader 管「规范事件」、dispatcher 管「交给正确窗口并等 ACK」、WMS/AMS 管「窗口决策与处置」；关键路径上不能做耗时操作；驱动、App 分发、渲染/SF 属于边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 顶部画十面地图 → 左边画四段管线 `InputReader -> UnwantedInteractionBlocker -> InputClassifier -> InputDispatcher`（标 `InputManager.cpp` 行 58-67）→ 右边画三个落点：防误触 `notifyMotionLocked` 行 342、按键策略 `interceptKeyBeforeQueueing` 行 1216 / 行 3659、ANR 延后 `isAnrDeferrable` 行 18023 → 底部画五步流程「归类 → hook → 最小改动 → 开关 → 回归」。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把「按键重映射」的方案迁移到「触摸边缘防误触」，哪些步骤相同、哪些必须换？
+- 参考思路：同——都要先归类职责面、选 hook 点、加属性开关、做 `dumpsys input`/`logcat` 回归；不同——按键属策略面（`.kl` / `interceptKeyBeforeQueueing`），触摸属加工面（`UnwantedInteractionBlocker` 行 342-354）；触摸过滤必须成对处理 DOWN / UP 否则留下卡住的指针，还要回归多指与手写笔并发，按键则要回归 HOME/BACK 等系统键与 `reloadKeyboardLayouts`（`InputManagerService.java` 行 568-572）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出管线四段的顺序、`InputManager.cpp` 行 64-65 创建的对象，以及一次触摸在 3.2 时序图里的 6 个关键节点。
+2. 给定三个需求「全局按键审计」「手掌误触过滤」「输入 ANR 先记录后弹框」，分别给出职责面、hook 点文件行号、开关与主要风险。
+3. 说出本基线三个「旧资料会写错」的事实：输入线程实现、InputChannel JNI 路径、`KeyCharacterMap` 路径，并解释来源。
+
+**回到原文补课路径**：
+- 管线与线程模型：回看 2.1、2.2、8.4。
+- 加工/策略/分发面：回看 2.3、2.4、2.5、案例 1-3、案例 6。
+- 焦点/ANR/通道/安全/时延面：回看 2.6、2.7、2.8、2.9、案例 4、5、8、10。
+- 定制流程与坑：回看第 3 章、第 6 章、第 8 章与 `ims/01`~`ims/10`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
 
 ---

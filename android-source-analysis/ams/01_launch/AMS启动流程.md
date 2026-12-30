@@ -71,6 +71,118 @@ graph TD
 
 **知识点评述（先理解再读码）**：第 2 章 2.1-2.6 的六段代码分别落在上面四个时间点上——2.1（SystemServer 侧编排）是「谁在调」，2.2（Lifecycle）是「怎么被框架管理」，2.3（构造）是「零件怎么装」，2.4/2.5（start/setSystemProcess）是「两条通道怎么开」，2.6（systemReady）是「收尾怎么走」。**读代码时心中要有这张图**：每段代码都在回答「此刻是哪个时间点、前置条件是什么、做完后谁接着用」。注意 AMS 本体在时间点 2 的 `start()` 里**并没有**注册到 ServiceManager——那是时间点 3 的事，原因是注册需要 PKMS 已能查询 `android` 包信息（见 2.5 与第 7 章 7.3 第 3 段）。
 
+### 2.0.1 从 init 到 AMS：完整启动链、阶段与依赖
+
+> 本小节补齐「init → Zygote → SystemServer → AMS」的跨进程链。AMS 不是凭空出现的，它在 `SystemServer.startBootstrapServices()` 里被创建，而 SystemServer 又是 Zygote fork 出来的第一个 Java 进程，Zygote 则由 init 按 `init.rc` 拉起。
+
+```mermaid
+graph LR
+    INIT["init 第二阶段"]
+    ZY["Zygote"]
+    SS["SystemServer"]
+    ATMS["ATMS"]
+    AMS["AMS"]
+    READY["AMS.systemReady"]
+    HOME["Launcher"]
+    INIT -->|"init.rc start zygote 行1037"| ZY
+    ZY -->|"forkSystemServer Zygote.java:485"| SS
+    SS -->|"startBootstrapServices 行1092"| ATMS
+    ATMS -->|"行1162-1163 先启动"| AMS
+    AMS -->|"行1164-1165 再启动"| READY
+    READY -->|"startHomeOnAllDisplays 行8326"| HOME
+```
+
+#### 阶段一：init 拉起 Zygote
+
+```text
+# system/core/rootdir/init.rc 行 1037-1038（节选）
+start zygote
+start zygote_secondary
+```
+
+- `init` 第二阶段解析 `init.rc`，按 trigger 执行 `start zygote`；`zygote` 是一个 `service`，由 init fork/exec `/system/bin/app_process`。
+- 这里只负责「把 Zygote 进程拉起来」，不关心 Java 层怎么初始化。
+
+#### 阶段二：Zygote 初始化并 fork SystemServer
+
+```java
+// frameworks/base/cmds/app_process/app_main.cpp 行 173（伪代码化）
+int main(int argc, char** argv) {
+    AppRuntime runtime;
+    runtime.start("com.android.internal.os.ZygoteInit", args);
+}
+
+// frameworks/base/core/java/com/android/internal/os/ZygoteInit.java 行 883（节选）
+public static void main(String[] argv) {
+    preload(bootTimingsTraceLog);                  // 行 164：预加载类和资源
+    zygoteServer = new ZygoteServer(true);         // 行 981：建 zygote socket
+    if (startSystemServer) {
+        forkSystemServer(...);                     // Zygote.java 行 485：fork 出 system_server
+    }
+    zygoteServer.runSelectLoop(abiList);           // 行 1002：等待 App fork 请求
+}
+```
+
+- **为什么要先 preload**：Zygote 预加载常用类和资源，后续 fork 出的 App 共享 COW 页，省内存、加快启动。
+- **为什么 SystemServer 由 Zygote fork**：它要继承 preload 的运行时与常用类，同时拿到 zygote socket 的 fork 能力。
+
+#### 阶段三：SystemServer 的 Bootstrap 阶段启动 ATMS/AMS
+
+```java
+// frameworks/base/services/java/com/android/server/SystemServer.java
+public static void main(String[] args) { ... }     // 行 664
+private void run() { ... }                         // 行 777
+    startBootstrapServices(t);                     // 行 1092：引导阶段
+    startCoreServices(t);                          // 行 1387
+    startOtherServices(t);                         // 行 1455
+```
+
+Bootstrap 阶段内：
+
+```java
+// SystemServer.java 行 1159-1167（节选）
+ActivityTaskManagerService atm = mSystemServiceManager.startService(
+        ActivityTaskManagerService.Lifecycle.class).getService();   // 1162-1163：ATMS 先起
+mActivityManagerService = ActivityManagerService.Lifecycle.startService(
+        mSystemServiceManager, atm);                                // 1164-1165：AMS 再起，注入 atm
+mActivityManagerService.setSystemServiceManager(mSystemServiceManager);
+mActivityManagerService.setInstaller(installer);
+```
+
+**为什么放在 Bootstrap 阶段**：
+
+1. AMS/ATMS 是「组件与进程」的总入口，后面大量服务（WMS、PKMS 的部分回调、Power、UserManager 等）都依赖它；
+2. ATMS 必须先于 AMS：AMS 构造时要通过 `LocalServices` 拿到 ATMS 句柄，后续 Activity 操作全部委托给 ATMS；
+3. 此阶段只做「构造 + start」，真正的 Binder 注册（`setSystemProcess`）要等 PKMS 能查询 `android` 包信息，放在后面的时间点。
+
+**前后依赖**：
+
+| 依赖 | 作用 | 时机 |
+|---|---|---|
+| `Installer` | 与 installd 通信，建数据目录/dexopt | Bootstrap 内先启动 |
+| `ActivityTaskManagerService` | Activity/Task 决策 | AMS 之前 |
+| `PackageManagerService` | `setSystemProcess` 需要包信息 | AMS 构造后、注册前 |
+| `UserManagerService` / 权限 | 多用户与权限校验 | `systemReady` 前 |
+| `WindowManagerService` | Activity 窗口真正添加 | `startOtherServices` 阶段 |
+
+#### 阶段四：AMS 的四个时间点与 boot phase
+
+| 时间点 | 做什么 | 关键行 |
+|---|---|---|
+| 构造 | 装配 ProcessList/OomAdjuster/AnrHelper 等，拿 ATMS 句柄 | `AMS.java:149` |
+| `start()` | 发布 `ActivityManagerInternal` 等内部服务 | `SystemServer:1092` 内 |
+| `setSystemProcess()` | 注册 Binder `"activity"`，登记 system 进程 | `SystemServer:1327` |
+| `systemReady()` | 各子系统就绪、清理升级残留、启动 Home | `AMS:8218`、`SystemServer:2883`、`startHome:8326` |
+
+Boot phase 的关键节点：
+
+- `PHASE_SYSTEM_SERVICES_READY = 500`：核心系统服务就绪；
+- `PHASE_ACTIVITY_MANAGER_READY = 550`：AMS 可用，Activity 可以启动；
+- `PHASE_THIRD_PARTY_APPS_CAN_START = 600`：第三方 App 可以启动；
+- `PHASE_BOOT_COMPLETED = 1000`：开机完成。
+
+> 读源码时先问三个问题：**现在在哪个阶段？这个阶段的前置依赖是什么？做完之后谁接着用？** 这三问能解释绝大多数「为什么服务启动顺序不能乱」。
+
 ### 2.1 SystemServer 启动 AMS（含 ATMS 先行）
 
 `frameworks/base/services/java/com/android/server/SystemServer.java`
@@ -722,6 +834,97 @@ adb shell getprop service.bootanim.exit
 - Activity 启动完整链路、Home 拉起与 ATMS/WMS 协作：详见 `ams/02_activity_lifecycle`。
 - 广播观察者为何等到 `PHASE_ACTIVITY_MANAGER_READY`（值 550）才启动：详见 `ams/04_broadcast`。
 - Service 子系统在 `PHASE_SYSTEM_SERVICES_READY`（值 500）的 `systemServicesReady` 回调：详见 `ams/03_service_lifecycle`。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | Android 开机流程、Zygote 与 SystemServer 的基本概念、SystemService 生命周期模式 | 不看本文能说出「AMS 是 system_server 里的一个系统服务，由 SystemServer 分阶段拉起」 | 答不出先补 1.1 与 2.0.1 阶段一、二 |
+| 最近发展区（借力可学会） | 四个时间点（构造 → `start()` → `setSystemProcess()` → `systemReady()`）、ATMS 先行、双通道发布（Binder 与 `LocalServices`）、boot phase 回调、`Lifecycle` 适配器 | 借助 2.1-2.6 的代码锚点与第 3 章时序图，能复述「谁在什么时候调哪一个入口」 | 先看 2.0 的图 → 合上文档口述四个时间点 → 只卡壳处回看对应小节与行号 |
+| 超出当前区（暂不要求） | Binder 驱动 handle 映射、Zygote COW 内存共享细节、bootanim 与 SurfaceFlinger 首帧交互 | 知道它们属于 Native/Zygote/`wm` 边界即可，不要求能改 | 读第 6 章边界说明；后续看 `ams/06_process` 与 7.3 第 6 段 |
+
+**先行组织者（读前 30 秒）**：把 AMS 想成一个「总调度室」：它不是推开门就开张，而是先装修（构造时装配子系统）、再装内部对讲机（`LocalServices`）、再把对外的总机号码报给总台（`ServiceManager` 注册 `"activity"`）、最后宣布正式营业并请第一位客人 Launcher 进门（`systemReady` 启动 Home）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `SystemServer.java` 行 1162-1165：ATMS 先起、AMS 再起并把 `atm` 传入。
+2. `ActivityManagerService.java` 行 2115-2118 的 `Lifecycle` 构造与行 2127 的 `onStart()`：四个时间点的入口。
+3. `ActivityManagerService.java` 行 1886 的 `ServiceManager.addService(Context.ACTIVITY_SERVICE, this, ...)` 与行 8326 的 `startHomeOnAllDisplays`：上线与收尾。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 Binder、`LocalServices`、boot phase 这些词，把「开机时管理所有应用的总管家怎么上岗」讲明白。
+
+**我的 30 秒人话版**：
+> 手机开机后，先有一个「孵化器」进程（Zygote）生出一个负责管理的大管家进程（system_server）。大管家里有很多部门，其中最重要的叫 AMS。它上岗分四步：先把部门和人手配齐（构造），再装好内部对讲机（`start()` 发布内部服务），接着把对外的电话号码报到总机（`setSystemProcess()` 注册 `"activity"`），最后宣布正式营业，并在确认能派车派人之后，第一个去把桌面（Launcher）请出来。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么要先起 ATMS 再起 AMS | `SystemServer.java` 行 1162-1165；AMS 构造行 2502 `LocalServices.getService(ActivityTaskManagerInternal.class)` | 不是顺序偏好：AMS 构造时就要拿 ATMS 的句柄，拿不到就是 null |
+| 为什么「装对讲机」和「报电话号码」要分开 | `start()` 行 2543 发布 `ActivityManagerInternal`；`setSystemProcess()` 行 1886 才注册 `"activity"`，且行 1903-1904 要查 `android` 包信息 | 对内的 `LocalServices` 可以先开，对外的 Binder 注册要等 PKMS 能查包信息 |
+| 为什么请桌面之前要等一下 | `mSystemReady = true`（行 8250）与 `mProcessesReady = true`（行 8289）是两个标志，`startHomeOnAllDisplays` 在行 8326 | 中间隔着升级残留进程清理，能「就绪」不等于能「创建应用进程」 |
+
+**本轮过关标准**：合上文档，能用「孵化器 → 大管家四步上岗 → 请出桌面」讲清主链，并说出「为什么 ATMS 必须先于 AMS」这一条硬依赖。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`Lifecycle` 有什么用，为什么不直接 `new ActivityManagerService()`？
+   - **答**：`Lifecycle extends SystemService`（行 2111）是接入 `SystemServiceManager` 统一生命周期的适配器；它给 AMS 带来统一的 `onStart()` 时机（行 2127 调 `mService.start()`）、`onBootPhase(int phase)` 回调（行 2132，记录到 `mBootPhase` 行 2133）以及 `getService()` 暴露实例（行 2149-2151）。直接 new 拿不到这些框架能力。
+   - **源码证据**：`ActivityManagerService.java` 行 2110-2151 的 `Lifecycle` 全类；行 2135-2140 的三个 phase 分支。
+2. **追问**：ATMS 实例是怎么传进 `Lifecycle` 的构造函数？为什么不直接传参？
+   - **答**：`SystemServiceManager.startService` 只能反射调用 `SystemService(Context)` 单参构造，所以 `Lifecycle` 用 static 字段 `sAtm`（行 2113）中转：`startService`（行 2120-2124）先给 `sAtm` 赋值，再反射构造，构造函数（行 2117）从 `sAtm` 取值。这是一个务实但不优雅的妥协。
+   - **源码证据**：行 2113、行 2117、行 2121；SystemServer 侧调用在 `SystemServer.java` 行 1164-1165。
+3. **追问**：AMS 构造里就有两条线程，它们是干什么的？
+   - **答**：一是 `mHandlerThread`/MainHandler（行 2410-2413），处理绝大多数异步消息，注意它**不是** system_server 主线程；二是 `procStart` 专用线程（行 2416-2419），处理与 Zygote 的 socket 通信，可能阻塞，单独成线程避免拖慢 MainHandler。
+   - **源码证据**：行 2410-2419；Q8 答案第 2 点。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「AMS 启动流程会拉起应用进程」→ 错。整条链路都在 `system_server` 进程内完成，`setSystemProcess` 行 1907 创建的 `ProcessRecord` 是给 system_server 自己登记的（persistent、`SYSTEM_ADJ`，行 1914-1916），第一个应用进程是行 8326 启动 Home 时才由 Zygote fork（8.1、Q10）。
+- **反例 2**：「关闭开机动画是 AMS 干的」→ 不准确。本基线 `service.bootanim.exit` 是在 `wm` 包的 `ActivityRecord.onWindowsDrawn`（行 6487-6488）设置，AMS 的 `bootAnimationComplete()`（行 5359）只做进程与广播层面的收尾（7.3 第 6 段、8.1）。
+- **反例 3**：「`mSystemReady` 和 `mProcessesReady` 是一回事」→ 错。两者是不同标志（行 8250 / 行 8289），中间隔着升级残留进程清理，且前者必须先于后者、后者必须先于行 8326（Q6、8.1）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「SystemServer 启动 AMS」，说不出 `SystemServer.java` 行 1162-1165 与 AMS 行 2502 的依赖 → 回看 2.1、2.3。
+2. 把 `start()` 与 `setSystemProcess()` 的职责说反，说不清 `"activity"` 为何不在 `start()` 注册 → 回看 2.4、2.5、Q5。
+3. 说不出 `onBootPhase` 三个关键阶段的动作，或把 `mSystemReady` / `mProcessesReady` 混为一谈 → 回看 2.2、Q4、Q6。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一框架迁移到「服务分阶段上线」的任意系统服务。
+
+**三句话压缩版**：
+1. **是什么**：AMS 是 `system_server` 中的系统服务，通过 `Lifecycle` 适配器接入 `SystemServiceManager`，分四个时间点完成上岗。
+2. **怎么走**：`SystemServer.startBootstrapServices` 行 1162-1165 先起 ATMS 再起 AMS → 构造（行 2399）装配子系统并取 ATMS 句柄（行 2502）→ `start()`（行 2538）发布 `ActivityManagerInternal` → `setSystemProcess()`（行 1884）注册 `"activity"` 并登记自身 `ProcessRecord` → `systemReady()`（行 8218）通知子系统、置 `mProcessesReady` 并启动 Home。
+3. **为什么/边界**：拆四个时间点是因为前置条件不同（`start()` 只要自己、`setSystemProcess()` 要 PKMS、`systemReady()` 要几乎全部子系统）；双通道（Binder 给 App、`LocalServices` 给同进程系统服务）避免同进程走 Binder 序列化；Zygote/Binder 驱动/`wm` 首帧属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 先画时间轴四个方框：构造（2399）→ `start`（2538）→ `setSystemProcess`（1884）→ `systemReady`（8218）→ 在构造前补一条箭头：Zygote fork system_server → SystemServer 行 1092 → 先 ATMS（1162-1163）再 AMS（1164-1165）→ 在 `start` 上标「LocalServices 2543」、在 `setSystemProcess` 上标「ServiceManager 1886 + ProcessRecord 1907」、在 `systemReady` 上标「mProcessesReady 8289 → Home 8326」→ 最后在时间轴下方画三个 boot phase 节点 500 / 550 / 600。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果让你分析另一个系统服务（如 WMS）的启动，怎么复用这套四时间点框架？
+- 参考思路：同——都是 `SystemService`/`Lifecycle` 模式，找「谁构造、谁 `onStart` 发布、谁注册 Binder、谁在 boot phase 收到 `systemServicesReady`」；不同——WMS 在 `startOtherServices` 阶段启动，且起来后还要回头通知 AMS。
+- **参考思路的正确性提示**：WMS 的精确行号本文只给了「行 1651 附近」（第 5 章阶段一第 1 步自测题），答题时以第 5 章原文为准，不要外推为精确行号。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出四个时间点 + 两条发布通道，并标出 `SystemServer.java` 行 1162-1165、AMS 行 1886 / 2543 / 8326。
+2. 解释「为什么 AMS 本体不在 `start()` 注册到 `ServiceManager`」，并说出 `Lifecycle` 为何要用 static `sAtm`。
+3. 给定「开机后 Launcher 起不来」，按 `mSystemReady`（行 8250）→ `mProcessesReady`（行 8289）→ `startHomeOnAllDisplays`（行 8326）的先后顺序列出排查点。
+
+**回到原文补课路径**：
+- 启动链与阶段：回看 2.0.1 阶段一至四。
+- 四个时间点代码：回看 2.1-2.6 与 Q5、Q6。
+- 依赖与面试陷阱：回看 Q2、Q3、Q9、8.4。
+- 边界与版本差异：回看第 6 章、8.3；进程 fork 展开见 `ams/06_process`。
 
 ---
 

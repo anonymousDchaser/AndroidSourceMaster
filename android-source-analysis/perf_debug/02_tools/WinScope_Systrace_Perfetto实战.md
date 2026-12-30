@@ -674,3 +674,99 @@ adb shell dumpsys gfxinfo <pkg> framestats
 - 动效打断原理：`perf_debug/01_animation_interrupt`。
 - Top10 案例：`perf_debug/03_jank_cases`、`perf_debug/04_display_cases`。
 - 名词表：`perf_debug/05_glossary`。
+
+---
+
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 本节不引入新命令，而是把「会敲命令」变成「会用证据说话」：先用最近发展区（ZPD）定位缺的脚手架，再做费曼三轮——第 1 轮讲给门外汉、第 2 轮讲给同事扛追问、第 3 轮讲给面试官并迁移到新场景。每轮都要能落到「源码证据」与命令产物。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | adb 基本用法；知道 logcat、dumpsys 是什么；知道一帧画面由 App 绘制、SF 合成 | 不看本文能说出「为什么不能只看 dumpsys」 | 答不出先补 `perf_debug/03_jank_cases` 第 1 章与 `sf/02_display_pipeline` |
+| 最近发展区（借力可学会） | `wm tracing` 抓 `wm_trace.winscope`、`trace.sh` 补 SF Layer/Transaction、atrace 八个 tag、Perfetto `perfetto.cfg` 与常用 SQL、`dumpsys` 字段、ProtoLog `wm logging` 开关、三工具时间基对齐 | 借 2.1-2.4 的命令与源码锚点，能独立完成「抓一份 WinScope + 一份 Perfetto + 一份 dumpsys」并按同一时刻对齐 | 先照 2.1/2.2 跑通 → 合上文档复述三工具分工 → 只卡壳处回看对应命令 |
+| 超出当前区（暂不要求） | 厂商私有 atrace tag 与节点、Perfetto 完整 SQL 语法与 UI 操作、ProtoLog viewer config 的生成与解析细节、ftrace 内核实现 | 知道它们属于厂商配置 / Perfetto 文档 / ProtoLog 内部，会查即可 | 读 6.1 工具与权限边界；后续按项目确认私有 tag |
+
+**先行组织者（读前 30 秒）**：把三工具想成破案三件套——WinScope 是监控录像，回答「谁在什么时候处于什么窗口/Layer 状态」；Perfetto 是作息时间表，回答「那段时间 CPU 线程在忙什么」；dumpsys 与 ProtoLog 是现场口供，回答「此刻状态是什么、走没走某分支」。三份证据必须用同一个 `elapsedRealtimeNanos` 时间基对齐。
+
+**本专题 3 个源码锚点（记住这 3 处，命令就有出处）**：
+1. `WindowTracing.java:57-58`：`WINSCOPE_EXT` 为 `.winscope`，`TRACE_FILENAME` 为 `/data/misc/wmtrace/wm_trace.winscope`。
+2. `WindowManagerShellCommand.java:85-89`：`wm tracing` 被转给 `WindowTracing.onShellCommand`。
+3. `BaseProtoLogImpl.java:295-303`：`enable-text [group...]` / `disable-text [group...]` 控制是否同时写 logcat。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借命令锚点起步）**：不用 `elapsedRealtimeNanos`、`ftrace`、`ProtoLog group` 这些词，把「为什么要三样工具一起用」讲明白。
+
+**我的 30 秒人话版**：
+> 手机卡一下或黑屏，光看「现在怎么样」不够：得知道「之前每一步是什么时候发生的」和「那会儿 CPU 在干嘛」。所以准备三样东西——一份能回放窗口和图层状态变化的录像（WinScope），一份记录 CPU、线程、屏幕节拍的作息表（Perfetto/Systrace），再加一张此刻状态的现场快照和几句关键分支日志（dumpsys/ProtoLog）。把这三份东西按同一个时间点对上，才能说清根因，修完再用同一套命令复测。
+
+**卡壳点自检（哪一句讲不下去，就回命令与源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 录像从哪里来、存哪 | `WindowTracing.java:57-58` 的 `TRACE_FILENAME`，命令 `adb shell wm tracing start/stop` 后 `adb pull /data/misc/wmtrace/wm_trace.winscope` | 录像文件是 WMS 写的 `.winscope`，只抓 WMS 侧窗口与 Transition |
+| 为什么录像里没有图层 | 2.1 节注意：`wm tracing` 只抓 WMS，SF Layer/Transaction 要用 `development/tools/winscope/trace.sh`（`service call SurfaceFlinger 1020/1025`，产出 `transaction_trace.winscope` 与 `layers_trace.winscope`） | 窗口语义和图层语义来自两路 trace，要分别抓再对齐 |
+| 三份时间对不上怎么办 | 2.4 节与 Q9：WinScope/Perfetto 用 `elapsedRealtimeNanos`，logcat 默认 `time`，要 `adb logcat -v monotonic` 或读取 ProtoLog timestamp | 先统一时间基，再对 VSync 周期，最后对具体帧 |
+
+**本轮过关标准**：合上文档，能用「录像 + 作息表 + 现场口供」讲清三工具分工，并说出「为什么 WinScope 看不到 CPU 在干什么」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：有了 Perfetto 为什么还要 WinScope？
+   - **答**：Perfetto 有 CPU 时间轴但没有窗口语义，不知道这段 blocked 是 App 启动还是转场；WinScope 能给出 Transition 的 `COLLECTING`/`PLAYING`、Layer 的 `buffer` 与 `z-order`、Transaction 的 apply 时间，两者互补。
+   - **源码证据**：2.1 节 WinScope 视图表（Transitions/Windows/Displays/Layers/Transactions）、`WindowTracing.java:57-58`、1.4 工具分工表。
+2. **追问**：`wm tracing` 的 trace 里为什么没有 SF Layer？怎么补？
+   - **答**：`wm tracing` 只抓 WMS 侧（`WindowManagerShellCommand.java` 的 `tracing` 分支）；SF Layer/Transaction 要用 `development/tools/winscope/trace.sh`，或 `dumpsys SurfaceFlinger --proto`。
+   - **源码证据**：`WindowManagerShellCommand.java:85-89`、2.1 节「注意」、Q2。
+3. **追问**：ProtoLog 的 `start/stop` 与 `enable-text` 是什么关系？日志文件在哪？
+   - **答**：`wm logging start` 开始记录到 `/data/misc/wmtrace/wm_log.winscope`（`ProtoLogImpl.java:32`）；`enable-text <group>` 额外把该 group 同时输出到 logcat；`status` 查看状态，`stop` 落盘。
+   - **源码证据**：`BaseProtoLogImpl.java:295-303`、`WindowManagerShellCommand.java:90-105`、Q6。
+4. **追问**：`dumpsys SurfaceFlinger --latency` 怎么判断掉帧？能拿 `desiredPresentTime` 当 VSync 吗？
+   - **答**：每行是 `desiredPresentTime actualPresentTime frameReadyTime`，`actual - desired` 持续大于 1 个 VSync 周期即掉帧；不能把 desired 当硬件 VSync，它是 App 期望 present 时间。
+   - **源码证据**：2.4 节字段解读、Q5、6.2 节陷阱 4。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「有 Perfetto 就不需要 WinScope」→ 错。转场卡在 `COLLECTING`、Layer 层级错乱这类窗口语义只有 WinScope 有（Q1、8.4 节面试陷阱）。
+- **反例 2**：「dumpsys 能复现卡顿」→ 错。dumpsys 只有当下快照，不能证明历史事件，必须靠 trace（6.1 节、Q5）。
+- **反例 3**：「把 `--latency` 的 desired 当 VSync」→ 错。desired 是 App 期望 present 时间，不是硬件 VSync（Q5、8.5 节易错点）。
+- **反例 4**：「抓 30 秒 trace 更保险」→ 错。`wm tracing` 有 buffer 上限，过长会丢早期数据，只抓复现的 5-10 秒（2.1 节常见坑 1）。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 只会说「三个工具一起用」，说不出 `wm logging enable-text WM_DEBUG_WINDOW_TRANSITIONS` 这类具体命令 → 回看 2.4、8.3。
+2. 把 WinScope 与 Perfetto 的能力边界说反 → 回看 1.4 与 Q1。
+3. 说不出三份 trace 怎么对齐时间 → 回看 2.1 节常见坑 3、Q9。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一取证框架迁移到「黑屏」或「层级错乱」等新场景。
+
+**三句话压缩版**：
+1. **是什么**：WinScope 看窗口/Layer/Transition 结构，Systrace/Perfetto 看 CPU 线程与 VSync 时间线，dumpsys/ProtoLog 看当下状态与关键分支；三者用同一时间基对齐。
+2. **怎么走**：`wm tracing start` 抓 `wm_trace.winscope`（`WindowTracing.java:57-58`）→ `atrace -t 10 -b 8192 gfx view wm am sched freq idle binder_driver` 或 `perfetto -c /data/local/tmp/perfetto.cfg -t 10s` → `dumpsys window`/`SurfaceFlinger --latency`/`gfxinfo framestats` → `wm logging enable-text` 开 ProtoLog → 对齐时间、按结论模板给出根因与复测命令。
+3. **为什么/边界**：WinScope 有状态没 CPU，Perfetto 有 CPU 没窗口语义，dumpsys 只有当下；权限与厂商私有 tag 属边界（6.1 节）。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 中间画一条时间轴，标 `elapsedRealtimeNanos`；上方挂 WinScope 的 Transitions/Layers/Transactions 三条泳道；中间挂 Perfetto 的 `main`/`RenderThread`/`SurfaceFlinger`/`HWC`/`sched` 泳道；下方挂 logcat/ProtoLog 文本与 dumpsys 快照；用一条竖线穿过「现象发生时刻」，在各泳道标出 `COLLECTING` 时长、`bindApplication` 时长、`actualPresentTime - desiredPresentTime` 差值。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：分析「黑屏 1.5 秒」时，这套三工具采集与对齐顺序如何复用？
+- 参考思路：同——先固定现象与 T0，`wm tracing` 看 Layer 是否存在与 `buffer` 是否为 null，Perfetto 看 App 主线程 `bindApplication`/`doFrame`，dumpsys 看 `mHasSurface`/`startingWindow`，ProtoLog 用 `WM_DEBUG_STARTING_WINDOW` 查分支；不同——WinScope 优先看 Layers 而非 Transitions，时间轴以点击图标的输入事件为 T0。
+- **参考思路的正确性提示**：WinScope 能回答「Layer 在、buffer 为 null」，但不能回答「为什么 buffer 为空」；后者要 Perfetto 看主线程（2.4 节 Q10、6.2 节边界）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，写出「WinScope / Perfetto / dumpsys+ProtoLog」各自的强项、弱项与一条代表命令，并说出 `WindowTracing.java:58` 的默认文件路径。
+2. 给出一段「转场在 COLLECTING 停 280ms」的现象，写出用 Perfetto SQL 找主线程长 slice 的查询（`t.name = 'main' and s.dur > 16000000`）及对应结论模板。
+3. 复述时间基对齐步骤：统一 `elapsedRealtimeNanos` → 对 VSync 周期 → 对具体帧，并说明 logcat 为什么默认对不上。
+
+**回到原文补课路径**：
+- 抓取与视图：回看 2.1、5 章第 1 步。
+- Systrace/atrace：回看 2.2、Q3。
+- Perfetto 与 SQL：回看 2.3、Q4、8.1 checklist。
+- 状态收口：回看 2.4、Q5-Q8。
+- 联合案例与结论模板：回看第 3 章；边界回看第 6 章。

@@ -515,4 +515,105 @@ adb shell wm set-desktop-mode-enabled true
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把版本差异表再抄一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。本篇证据以版本 tag、类与方法名、行为变更和 `dumpsys` 字段为主，不引用新版本行号。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Android 有 targetSdk 概念；知道老版本应用在新系统上可能被动改变默认行为 | 不看本文能说出「同一个 App，targetSdk 不同，系统给它的默认策略可能不同」 | 答不出先补 Android 13 基线的 `wms/02_window_add`、`wms/10_multiuser_display` |
+| 最近发展区（借力可学会） | Android 14 的 `WindowInfosListener` 签名与节流回退、Activity Embedding 返回差异、Android 15 强制 edge-to-edge、桌面窗口化、Android 16 大屏默认忽略方向与 `resizeableActivity`、远程屏准入、MediaProjection 前台服务类型与单次授权 | 借助 1.4 总表与 2.1-2.6 节，能按「版本 + targetSdk」判断默认策略并列出迁移检查项 | 先看 1.4 总表 → 再看 3.1 迁移流程图 → 只卡壳处回看对应知识点 |
+| 超出当前区（暂不要求） | 各 QPR 与厂商分支的具体差异、AndroidX `androidx.window` 实现细节、桌面模式可用性开关的完整源码 | 知道它们随 QPR/设备/厂商配置变化，必须以目标设备为准即可 | 读第 6 章边界说明；后续按 tag 查看 `android-15.0.0_r1` 等源码 |
+
+**先行组织者（读前 30 秒）**：把版本迁移想成「换一套默认物业规约」：房子（WMS 的对象模型）没变，但新规约改了四件事——系统栏是否透明让住户自己躲（edge-to-edge）、房间能不能自己规定朝向（resize/orientation）、门禁怎么记出入（输入窗口信息同步）、外来录像机进门要哪些证件（虚拟屏与 MediaProjection 准入）。
+
+**本专题 3 个关键锚点（记住这 3 处，主链就散不了）**：
+1. **版本 + targetSdk 坐标系**：1.4 总表把 Android 13/14/15/16 与 targetSdk 34/35/36 的默认策略一次摆清。
+2. **Android 14 输入窗口同步**：`WindowInfosListener.onWindowInfosChanged(InputWindowHandle[] windowHandles, DisplayInfo[] displayInfos)` 与返回缓存的 `register()`，以及 QPR 节流回退（`WindowInfosListenerInvoker.cpp`、`WindowInfosListenerReporter.cpp`）。
+3. **Android 15/16 行为变更落点**：`PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED`、`PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true`、`DisplayWindowPolicyController` 与 `launchAllowedByDisplayPolicy()`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 tag、类名和 flag，把「为什么升级系统或 targetSdk 后界面会变」讲明白。
+
+**我的 30 秒人话版**：
+> 系统升级后，App 原来依赖的几个默认假设可能被改掉。一是状态栏不再自动给内容让地方，画面会铺到状态栏下面；二是平板/大屏上系统可能不再允许 App 锁死竖屏或固定大小，会强行把它放进可缩放的窗口；三是投屏的规矩变严了，要先声明前台服务、每次授权只能用一次、每个授权只能建一块虚拟屏；四是输入和显示的同步更严格，系统宁可多同步也不愿出现点错位置。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的证据（版本 tag / 路径 / 字段） | 回填后的一句修正 |
+|---|---|---|
+| 「输入同步更严格」指什么 | `WindowInfosListener.java`（Android 14+）：`onWindowInfosChanged` 从只收窗口句柄扩展为 `InputWindowHandle[]` + `DisplayInfo[]`；`register()` 从 `void` 改为返回缓存；以 `android-14.0.0_r*` tag 为准 | 多屏/折叠屏下输入坐标必须同时知道显示信息；返回缓存避免注册瞬间错过一帧 |
+| 为什么节流被回退 | 2.1 节：Android 14 QPR 的 `WindowInfosListenerInvoker` 节流导致输入窗口与显示不一致（输入错位），AOSP 回退并补「可见性变化强制更新」 | 这条链路不能用「省 Binder」优先，排障要同时看 `dumpsys input` 与 `dumpsys SurfaceFlinger` |
+| 「系统栏不让位」怎么判 | 2.3 节：targetSdk 35 强制 edge-to-edge，`PhoneWindow` 设 `PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED`、`mDecorFitsSystemWindows=false`；`setDecorFitsSystemWindows()` 不能恢复旧布局；`screenWidthDp`/`screenHeightDp` 不再扣系统栏 | 布局几何改用 `WindowMetrics` + `WindowInsets` |
+| 「锁屏方向失效」的边界 | 2.5 节：targetSdk 36 且 smallest width ≥ 600dp 时忽略 `screenOrientation`、`resizeableActivity`、`minAspectRatio`/`maxAspectRatio`，`setRequestedOrientation()` 同样失效 | 临时 opt-out 是 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true`，仅 API 36 有效，API 37+ 始终忽略 |
+| 「投屏规矩变严」具体是什么 | 2.6 节：声明 `FOREGROUND_SERVICE_MEDIA_PROJECTION`，先以 `mediaProjection` 类型 `startForeground()` 再 `getMediaProjection()`；授权 Intent 单次使用，`createVirtualDisplay()` 每个 `MediaProjection` 只能调用一次 | `FLAG_SECURE` 窗口在捕获中显示为黑屏；用户可只共享单个 App 窗口 |
+
+**本轮过关标准**：合上文档，能按「14 输入/分栏/投屏；15 edge-to-edge/桌面预演；16 大屏默认 resize」讲清三条主线，并说出每个变更对应 targetSdk 的生效范围。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照原文）**：
+1. **追问**：Android 14 QPR 的 WindowInfos 节流为什么被回退？排障时怎么用这个教训？
+   - **答**：节流在未 ack 时延迟/覆盖更新，输入窗口信息落后于显示，出现点击命中错误窗口；AOSP 回退并补「可见性变化强制更新」。排障时同时看 `dumpsys input` 与 `dumpsys SurfaceFlinger`，不要只怪 InputDispatcher。
+   - **源码证据**：2.1 节「AOSP 的节流教训」与路径 `WindowInfosListenerInvoker.cpp`、`WindowInfosListenerReporter.cpp`；Q3。
+2. **追问**：targetSdk 35 下 `setDecorFitsSystemWindows()` 还有用吗？`screenHeightDp` 为什么不能当可用高度？
+   - **答**：强制 edge-to-edge 后不能恢复旧布局；`screenWidthDp/screenHeightDp` 与系统栏 insets 解耦，不再扣除状态栏/导航栏，应使用 `WindowMetrics.getBounds()` + `WindowInsets`。
+   - **源码证据**：2.3 节；Q4、Q5；`PhoneWindow.java`、`Window.java`、`WindowMetrics.java`。
+3. **追问**：Activity Embedding 在 Android 14 与 15 的返回行为有什么区别？定制时要注意什么？
+   - **答**：Android 14 及更低手势返回发给「手势所在那一侧」；Android 15+ 同 App 的嵌入 Activity 返回结束顶层 Activity，不再按滑动方向分侧；分栏转场由 Shell 的 `ActivityEmbeddingController` 处理，不要假设「左滑=左窗格」。
+   - **源码证据**：2.2 节；Q6；`activityembedding/ActivityEmbeddingController.java`。
+4. **追问**：虚拟屏/远程屏上的 Activity 启动被拒，Android 15/16 多了哪些原因？
+   - **答**：虚拟屏默认支持 `WINDOWING_MODE_MULTI_WINDOW`（不再由 `virtual_display_multi_window_mode_support` flag 控制）；`canActivityBeLaunched()` 增加 `isResultExpected`、`IntentSender` 等参数；在 `enforceRemoteDeviceOptOutOnAllVirtualDisplays` flag 下 `launchAllowedByDisplayPolicy()` 对 `TYPE_VIRTUAL`/`TYPE_WIFI` 显示要求 Activity 声明 `android:canDisplayOnRemoteDevices=true`。
+   - **源码证据**：2.6 节；Q9；`DisplayWindowPolicyController.java`、`DisplayWindowPolicyControllerHelper.java`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「在新版本源码里找 Android 13 行号」→ 错，行号会漂移，必须以 tag 重新 `grep`（8.2 第 1 条）。
+- **反例 2**：「`setDecorFitsSystemWindows` 能关掉 edge-to-edge」→ 错，targetSdk 35 强制后无效（8.2 第 2 条）。
+- **反例 3**：「`resizeableActivity=false` 还能锁住大屏」→ 错，targetSdk 36 + sw≥600dp 失效（8.2 第 4 条）。
+- **反例 4**：「桌面窗口化就是 WMS 核心」→ 错，交互/装饰在 WindowManagerShell 的 `desktopmode/`（8.2 第 5 条）。
+- **反例 5**：「Android 16 桌面窗口化 = 所有设备默认桌面模式」→ 错，第 6 章明确不把两者等同，可用性随设备形态、QPR 与厂商配置变化。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出「版本 + targetSdk」组合对应的默认策略 → 回看 1.4 总表、8.1 迁移检查表。
+2. 把 edge-to-edge、resize/orientation、输入同步、投屏准入混成一件事 → 回看 1.3 的四件事、2.1-2.6。
+3. 说结论时引用了新版本行号或社区行号 → 回看 6 边界说明、8.4 新版源码位置索引，改用 tag + 类名检索。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一套迁移检查流程迁移到新版本评估。
+
+**三句话压缩版**：
+1. **是什么**：WMS 的稳定内核（`WindowManagerService`、`WindowState`、`WindowContainer`、`RootWindowContainer`、`DisplayContent`、`Session`、`SurfaceControl`/BLAST、WindowManagerShell）没变，变的是窗口默认策略。
+2. **怎么走**：Android 14 做深窗口信息同步（`WindowInfosListener` 加 `DisplayInfo[]`）与大屏分栏（Activity Embedding），Android 15 强制 edge-to-edge 并预演桌面窗口化，Android 16 把大屏默认可调整大小写进平台策略；新版本源码以 `android-14.0.0_r*`、`android-15.0.0_r1`、`android-16.0.0_r*` tag 复核。
+3. **为什么/边界**：升级后要按 3.1 流程逐项检查 edge-to-edge/insets、resize/orientation、多实例状态、输入窗口对齐、显示准入、MediaProjection 前台服务类型；不声称所有设备行为一致，也不编造新版本行号。
+
+**口述版板书（不看原文，在纸上按顺序画）**：
+- 横轴画四个版本格子：`13 基线`、`14`（写 `WindowInfosListener` 签名变化 + Embedding 返回 + MediaProjection FGS/单次授权）、`15`（写 targetSdk 35 edge-to-edge、`screenWidthDp` 不扣系统栏、desktopmode 预演）、`16`（写 targetSdk 36 sw≥600dp 忽略 `screenOrientation`/`resizeableActivity`，opt-out 仅 36）。
+- 横轴下画一条迁移流水线（3.1）：`edge-to-edge/insets` → `resize/orientation` → `多实例/状态保存` → `输入窗口对齐` → `虚拟屏/远程屏准入` → `MediaProjection FGS` → `台架回归 分屏/桌面/折叠/投屏`；右侧再挂三列调试命令：`dumpsys window displays`、`dumpsys activity activities | grep -E "resizeMode|screenOrientation|mDisplayId"`、`dumpsys input | head -100`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一个新项目要直接以 Android 16 为目标平台，图表要「0 崩溃、0 重叠」，按本专题应在哪些阶段拦截？
+- 参考思路：先按 1.4 总表确定 targetSdk 36 的默认策略；按 3.1 流程锁定三处必改——edge-to-edge 改用 `WindowMetrics` + `WindowInsets`、响应式布局 + `onConfigurationChanged`/状态保存替代锁方向或固定宽高比、投屏声明 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 并按序调用 `startForeground()`/`getMediaProjection()`/单次 `createVirtualDisplay()`；最后按 8.1 检查表逐项回归。
+- **参考思路的正确性提示**：以上均来自本文 2.1-2.6 与 8.1，具体设备形态（sw 阈值、QPR、OEM 覆盖）需实测确认。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看原文，按版本写出「14 输入/分栏/投屏、15 edge-to-edge/桌面预演、16 大屏默认 resize」四条主线，并注明各自 targetSdk。
+2. 解释 `WindowInfosListener` 的 `onWindowInfosChanged` 与 `register()` 在 Android 14 改了什么、为什么 QPR 节流被回退。
+3. 给定「targetSdk 36 App 在平板上锁竖屏失效」，按 1.4/2.5/8.1 给出判断依据与改造方案（含 opt-out 的有效边界）。
+
+**回到原文补课路径**：
+- 坐标系与总表：回看 1.2、1.4。
+- Android 14：回看 2.1、2.2、Q2、Q3、Q6。
+- Android 15：回看 2.3、2.4、Q4、Q5。
+- Android 16：回看 2.5、Q7、Q8。
+- 显示准入与投屏安全：回看 2.6、Q9、Q10。
+- 迁移检查与源码索引：回看 3.1、8.1、8.2、8.4；详细调试验证见 `wms/16_debugging`。
+
+---
+
 > 模块调试：本模块的 dumpsys、ProtoLog、日志字段解析与排障剧本见 [WMS 调试手册](../16_debugging/WMS调试手册.md)。

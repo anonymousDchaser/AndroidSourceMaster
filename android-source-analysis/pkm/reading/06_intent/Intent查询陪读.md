@@ -21,20 +21,37 @@
 | `filterResults` / `sortResults` | 同上 | 543 / 544 |
 | `AppsFilterBase.shouldFilterApplication` | `.../pm/AppsFilterBase.java` | 313 |
 
+**全景时序图**：
+
 ```mermaid
-graph TD
-    Q["queryIntentActivitiesInternal 行513"]
-    BODY["queryIntentActivitiesInternalBody 行746"]
-    CR["ComponentResolver.queryActivities"]
-    IR["IntentResolver.queryIntent 行453"]
-    BRL["buildResolveList 行440"]
-    FIL["filterResults 与 sortResults 行543-544"]
-    AF["AppsFilter 行313"]
-    Q --> BODY --> CR --> IR --> BRL --> FIL
-    FIL --> AF
+sequenceDiagram
+    participant CALL as 调用方
+    participant CE as ComputerEngine
+    participant CR as ComponentResolver
+    participant IR as IntentResolver
+    participant BRL as buildResolveList
+    participant AF as AppsFilterBase
+    participant ADB as adb shell
+    CALL->>CE: queryIntentActivitiesInternal 行513
+    CE->>CE: queryIntentActivitiesInternalBody 行746
+    alt pkgName 为空
+        CE->>CR: 全局查询 queryActivities
+    else 指定 pkgName
+        CE->>CR: 只查指定包 行827 到 830
+    end
+    CR->>IR: queryIntent 行453
+    IR->>IR: 按 resolvedType 与 scheme action 取索引切片
+    IR->>BRL: buildResolveList 行440 逐条匹配
+    BRL-->>IR: 返回候选集合
+    IR->>IR: filterResults 行543 与 sortResults 行544
+    IR->>AF: shouldFilterApplication 行313 按 callingUid 过滤
+    AF-->>IR: 返回是否隐藏目标包
+    CE-->>CALL: 返回 ResolveInfo 列表
+    ADB->>CE: cmd package resolve-activity
+    CE-->>ADB: 输出最终 ResolveInfo
 ```
 
-**看图要点**：查询不是线性扫所有组件，而是先用 `IntentResolver` 的索引做「类型/action/scheme 切片」，再逐条 `buildResolveList` 匹配，最后过滤与排序。
+**看图要点**：查询不是线性扫所有组件，而是先用 `IntentResolver` 的索引做「类型/action/scheme 切片」，再逐条 `buildResolveList` 匹配，最后经过 `AppsFilter` 过滤与 `filterResults`/`sortResults` 排序。全景图同时给出 `pkgName` 空与不空两条分支以及 shell 调试入口。
 
 ---
 
@@ -51,6 +68,32 @@ graph TD
 3. `queryIntentServicesInternal`（行 641）是 Service 查询入口，结构类似。
 4. `queryIntentActivitiesInternalBody` 在 `pkgName == null` 时走全局查询（行 754），否则只查指定包（行 827-830）；后者常用于「这个包有没有这个组件」。
 5. 全局查询还会处理跨用户/跨 profile 的 Intent（行 755-826）、Instant App（行 773）、Web URI 的 domain preferred（行 780-818）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant CALL as 调用方
+    participant CE as ComputerEngine
+    participant SNAP as PackageDataSnapshot
+    participant CR as ComponentResolver
+    CALL->>CE: queryIntentActivitiesInternal 行513
+    CE->>SNAP: 基于快照做一致性只读查询
+    CE->>CE: queryIntentActivitiesInternalBody 行746
+    alt pkgName 为 null 行754
+        CE->>CE: 跨用户与跨 profile 处理 行755 到 826
+        CE->>CE: Instant App 处理 行773
+        CE->>CE: Web URI 的 domain preferred 行780 到 818
+    else 指定 pkgName 行827 到 830
+        CE->>CR: 只查该包组件
+    end
+    CALL->>CE: queryIntentServicesInternal 行641
+    CE->>CR: 结构类似的 Service 查询
+    CR-->>CE: 返回候选组件
+    CE-->>CALL: 返回 ResolveInfo 列表
+```
+
+**看图要点**：`ComputerEngine` 基于 `PackageDataSnapshot` 做只读查询；`queryIntentActivitiesInternalBody` 按 `pkgName` 是否为空分全局与单包两路，全局路径还要处理跨 profile、Instant App 与 Web URI。
 
 **自测问题**：
 - 为什么查询要基于 `PackageDataSnapshot`，而不是直接读 `mPackages`？
@@ -72,6 +115,36 @@ graph TD
 4. 每个切片调 `buildResolveList`（行 440）逐条匹配 action、category、data（scheme/authority/path）、type。
 5. 最后 `filterResults`（行 543）做可见性/权限过滤，`sortResults`（行 544）按 priority、preferred、direct boot 等排序。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant IR as IntentResolver
+    participant IDX as 索引 Map
+    participant BRL as buildResolveList
+    IR->>IDX: 行53 维护 mTypeToFilter mWildTypeToFilter mBaseTypeToFilter
+    IR->>IDX: 维护 mSchemeToFilter mActionToFilter mTypedActionToFilter
+    IR->>IR: queryIntent 行453
+    alt 精确类型 行482
+        IR->>IDX: 取 mTypeToFilter
+    else 通配子类型 行484
+        IR->>IDX: 取 mWildTypeToFilter
+    else 基础类型 行489
+        IR->>IDX: 取 mBaseTypeToFilter
+    else 全通配类型 行497
+        IR->>IDX: 取 mTypedActionToFilter
+    end
+    IR->>IDX: 有 scheme 取 mSchemeToFilter 行513
+    IR->>IDX: 无 MIME 与 scheme 有 action 取 mActionToFilter 行521
+    IR->>BRL: 切片后逐条匹配 行440
+    BRL->>BRL: 匹配 action category data scheme authority path type
+    BRL-->>IR: 返回匹配结果
+    IR->>IR: filterResults 行543 做可见性与权限过滤
+    IR->>IR: sortResults 行544 按 priority preferred direct boot 排序
+```
+
+**看图要点**：`queryIntent` 先按 MIME 类型四档与 scheme/action 索引切片，再逐条 `buildResolveList` 匹配，最后才做过滤与排序。
+
 **自测问题**：
 - 为什么 `*/*` 类型要单独走 `mTypedActionToFilter`？
 - `category` 不匹配时，filter 会被直接淘汰吗？
@@ -92,6 +165,34 @@ graph TD
 4. 排序在 `sortResults`（行 544）：priority 高者优先；同 priority 时按 preferred activity、direct boot、系统应用等规则。
 5. `defaultOnly=true` 只返回默认处理者；`MATCH_DEFAULT_ONLY` 与 `CATEGORY_DEFAULT` 配合使用。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant CE as ComputerEngine
+    participant IR as IntentResolver
+    participant AF as AppsFilterBase
+    participant CP as 跨 profile 过滤器
+    participant SORT as sortResults
+    CE->>AF: shouldFilterApplication 行313 按 callingUid 判断
+    AF-->>CE: 被过滤的包不出现在结果
+    Note over CE: exported=false 默认不参与跨包解析
+    CE->>CP: getMatchingCrossProfileIntentFilters 行755
+    CE->>CP: queryCrossProfileIntents 行777
+    CP-->>CE: 返回跨 profile 候选
+    CE->>CE: Web URI 走 domain preferred 行780 到 818
+    CE->>SORT: sortResults 行544
+    SORT->>SORT: priority 高者优先
+    SORT->>SORT: 同 priority 按 preferred activity direct boot 系统应用
+    alt defaultOnly 为 true
+        SORT-->>CE: 只返回默认处理者
+    else 普通查询
+        SORT-->>CE: 返回排序后列表
+    end
+```
+
+**看图要点**：`AppsFilterBase.shouldFilterApplication` 按 callingUid 隐藏目标包，`exported=false` 不参与跨包解析；跨 profile 与 Web URI 有专门路径，最终排序看 priority、preferred、direct boot 与系统应用。
+
 **自测问题**：
 - 两个 App 都声明同一个 action，priority 相同，点开链接时谁被选中？
 - 为什么 `queryIntentActivities` 查不到某个 `exported=true` 的组件？
@@ -111,6 +212,33 @@ graph TD
 3. `dumpsys package <包名>` 的 `Activity Resolver Table` / `Service Resolver Table` 段能看到 filter 注册情况。
 4. `adb shell dumpsys activity intents`（AMS 侧）能看到已注册的 Intent 与 preferred。
 5. 复现「点了没反应」：先确认 action/category/data 是否完全匹配，再看 exported、permission、direct boot、user。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant SCMD as PackageManagerShellCommand
+    participant CE as ComputerEngine
+    participant PKM as PackageManagerService
+    participant AMS as AMS
+    ADB->>SCMD: cmd package resolve-activity --brief -a action -c category -d uri
+    SCMD->>SCMD: runResolveActivity 行1264
+    SCMD->>CE: queryIntentActivitiesInternal 行513 与 行746
+    CE-->>SCMD: 返回最终 ResolveInfo
+    SCMD-->>ADB: 输出最终 ResolveInfo
+    ADB->>SCMD: cmd package query-activities -a action
+    SCMD->>SCMD: runQueryIntentActivities 行1287
+    SCMD->>CE: 列出全部候选
+    CE-->>SCMD: 返回候选列表
+    SCMD-->>ADB: 输出候选项
+    ADB->>PKM: dumpsys package 包名
+    PKM-->>ADB: Activity Resolver Table 与 Service Resolver Table 段
+    ADB->>AMS: dumpsys activity intents
+    AMS-->>ADB: 输出已注册 Intent 与 preferred
+```
+
+**看图要点**：验证分三层：shell 命令经 `PackageManagerShellCommand` 调 `ComputerEngine` 得到最终选择与候选列表，`dumpsys package` 看各包 filter 注册，`dumpsys activity intents` 看 AMS 侧的 Intent 与 preferred。
 
 **自测问题**：
 - `resolve-activity` 返回 `No activity found`，但 `dumpsys package` 里有 filter，可能是什么原因？

@@ -462,6 +462,98 @@ adb shell getprop | grep -i -E "arr|refresh"
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把版本演进从「背年份与特性名」练成「讲得出边界与复核方法」：先用 ZPD 定位对 13 基线与 14/15/16 变化的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新版本排障。每处卡壳都回到本文路径、tag 与源码证据核对。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道 Android 每年发新版本，知道 HWC 是硬件合成层 | 能说出「版本差异为什么会影响黑屏与掉帧」 | 答不出回看 1.2 |
+| 最近发展区（借力可学会） | AIDL composer3 主轨与 HIDL 兼容、Android 14 的 3.2 与 `bufferSlotsToClear`、Android 15 的 `FrameTargeter` 与 ARR v3、Android 16 的 ARR 公开 API 与 composer3 V4、行号边界与 tag 复核方法 | 借助 2.1-2.7 与 8.3 的路径与 tag，能按「调度 → 合成 → 呈现 → 电源」复述每个版本的变化与代价 | 先看 1.4、1.5 与 2.1/2.2/2.3 → 合上文档口述 → 只在不顺处回看路径与 tag |
+| 超出当前区（暂不要求） | 厂商 HWC 内部实现、DPU 寄存器、panel 时序、composer3 V4 字段级差异 | 知道 V4 公开资料有限、以 AIDL 与 VINTF 为准即可 | 读第 6 章边界与 8.4 参考来源，按 tag 复核 |
+
+**先行组织者（读前 30 秒）**：把版本演进想成「一条流水线每年的升级公告」——Android 13 已经换成新式接口并保留旧接口兼容；14 要求新设备必须会「用完的画布缓存要清掉」；15 让每块屏各自排帧并支持不切模式变频；16 把这套变频能力开放给 App 并出现设备侧 V4 库。看任何新版结论都先问「文件路径 + 版本 tag 是什么」，不凭记忆写行号。
+
+**本专题 3 个代码锚点（记住这 3 处，版本主线就散不了）**：
+1. `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/LayerCommand.aidl` 的 `bufferSlotsToClear`：Android 14 起 3.2 的核心字段。
+2. `frameworks/native/services/surfaceflinger/Scheduler/FrameTargeter.cpp` 与 `Scheduler.cpp` 的 `onFrameSignal`：Android 15 每显示帧目标入口。
+3. `hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayConfiguration.aidl` 的 `vrrConfig` 与 `VrrConfig.aidl` 的 `minFrameIntervalNs`：ARR 的接口证据。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借路径与 tag 起步）**：不用 AIDL、dma-buf、Arr 这些词，讲清「每个版本到底改了什么、为什么和排障有关」。
+
+**我的 30 秒人话版**：
+> 画面合成接口这几年换成了新的一套，但旧的还留着兼容。Android 14 要求新设备必须会把「已经用不上的画布缓存」清掉，否则反复播高分辨率视频会越占越多内存。Android 15 让每块屏幕各自安排什么时候出下一帧，而且屏幕可以在不换显示模式的情况下调节刷新率；这要求底层接口升级到第 3 版，还要能提前告诉屏幕下一帧什么时候来。Android 16 把这套刷新率能力开放给 App 查询，并且设备上出现了第 4 版接口库，但公开资料里字段变化很少，必须以对应版本的源码为准。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 14 的缓存清理为什么要 HAL 配合 | `LayerCommand.aidl` 的 `bufferSlotsToClear`，升级设备兼容属性 `surface_flinger.clear_slots_with_set_layer_buffer=true` | 清理动作由 HAL 执行，属性只是让 SF 在该层多次 `setLayerBuffer` 时也能工作 |
+| 15 的每显示排帧和单帧循环差在哪 | 《HWC版本演进与Android14-16差异》2.2 节：`FrameTargeter`、pacesetter/follower、`commit`/`composite` 携带 `PhysicalDisplayId` 与 `FrameTargets` | 不同屏的 present 时间、fence 与背压不同，单帧循环表达不了 |
+| 16 的 V4 为什么不能照抄社区说法 | 8.3 节路径表与 8.4 参考来源，设备侧证据为 `composer3-V4-ndk.so` | 公开文档对 V4 字段级差异披露有限，必须以 `android-16.0.0_r*` 的 AIDL 与 VINTF 为准 |
+
+**本轮过关标准**：合上文档，能用「清缓存 / 每屏排帧 / 不切模式变频 / 开放给 App」讲清 14、15、16 三个版本的关键词，并说出「新版结论为什么要给路径与 tag」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易记错的版本边界。
+
+**追问脚本（先自己答，再对照路径与 tag）**：
+1. **追问**：ARR 和 MRR 有什么本质区别？怎么判断一台设备支持 ARR？
+   - **答**：MRR 在不同 display mode 之间切换；ARR 在同一个 mode 内按离散 VSync 步进调整。不能用 LTPO 屏推断支持，必须看 HWC capability 与 `Display.hasArrSupport()`。
+   - **源码证据**：2.3 节、Q3、`DisplayConfiguration.aidl` 的 `vrrConfig`、`VrrConfig.aidl`、Android 16 的 `Display.java`（`hasArrSupport`、`getSuggestedFrameRate`）。
+2. **追问**：Android 14 的 `bufferSlotsToClear` 为什么 VTS 通过也不代表功能正确？
+   - **答**：VTS 只验证 HAL 能收到 3.2 调用，不验证真的清理；需要用真实高分辨率视频反复启停并观察 dma-buf 占用与显存。
+   - **源码证据**：2.1 节排障提示、Q1、`LayerCommand.aidl` 与 `AidlComposerHal.cpp`、`/sys/kernel/debug/dma_buf/bufinfo`。
+3. **追问**：`FrameTargeter` 是 Android 16 才引入的吗？安卓 15 还有哪些显示装饰与调光变化？
+   - **答**：不是，Android 15 已引入，16 延续；15 还新增 `DISPLAY_DECORATION` 合成类型、per-layer `brightness` 与 `dimmingStage`、boot display config 接口。
+   - **源码证据**：2.2 节与 8.1 节第 1 条；`Composition.aidl`、`DisplayDecorationSupport.aidl`、`LayerCommand.aidl`、`ClientTargetPropertyWithBrightness.brightness`。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「把 Android 15 的 `FrameTargeter` 说成 Android 16 新特性」→ 错。15 已引入，16 延续（8.1 节第 1 条）。
+- **反例 2**：「ARR 就是 MRR」→ 错。ARR 同一 mode 内变频，MRR 切 mode。
+- **反例 3**：「只看 OS 版本判断 ARR」→ 错。必须看 HWC capability 与 `hasArrSupport`。
+- **反例 4**：「照抄社区 HWC 3.0/Gralloc 4.0 说法」→ 错。未证实，按 AOSP tag 核实。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 Android 14/15/16 各自的第一关键词与源码路径 → 回看 1.4、1.5 与 8.3。
+2. 把 ARR 的 `vsyncPeriod` 当成实际刷新率 → 回看 2.3 与 Q4（ARR 下它是 TE 频率）。
+3. 给新版结论时编造行号或不标 tag → 回看文首「重要边界」与 8.3 版本 tag 表。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清版本演进，并能把「先确认版本与轨道，再按四线看差异，最后按 tag 复核」的框架迁移到新版本排障。
+
+**三句话压缩版**：
+1. **是什么**：HWC 版本演进发生在 HAL 接口（HIDL → AIDL composer3）、命令模型（FMQ → `DisplayCommand[]`）、调度模型（单帧循环 → 每显示 `FrameTargeter` 与 ARR）、内存与能力四个面。
+2. **怎么走**：Android 14 起 launching device 必须 3.2 并用 `bufferSlotsToClear` 清缓存 → Android 15 引入 `FrameTargeter`/pacesetter-follower 与 ARR（composer3 v3 的 `VrrConfig`、`notifyExpectedPresent`、`onVsyncIdle`）及 `DISPLAY_DECORATION`/HDR 亮度 → Android 16 出现 composer3 V4 设备库并公开 `hasArrSupport` 等 App API。
+3. **为什么/边界**：新能力以 capability 与 fallback 为准，VTS 通过不代表正确；新版结论只给路径与 tag，不给行号；厂商实现与 DPU 属边界之外。
+
+**口述版板书（不看源码，在纸上按时间轴画）**：
+- 横轴画四条带：`13` 标「AIDL composer3 主轨 + HIDL 2.x 兼容」→ `14` 标「3.2：`LayerCommand.bufferSlotsToClear` + 兼容属性」→ `15` 标「`FrameTargeter.cpp`、pacesetter/follower、ARR v3：`DisplayConfiguration.aidl` 的 `vrrConfig`、`VrrConfig.aidl` 的 `minFrameIntervalNs`、`notifyExpectedPresent`、`DisplayCommand.frameIntervalNs`、`onVsyncIdle`；`Composition.aidl` 的 `DISPLAY_DECORATION`、`brightness`、`dimmingStage`」→ `16` 标「`composer3-V4-ndk.so`、`Display.java` 的 `hasArrSupport`/`getSuggestedFrameRate`、`FRAME_RATE_COMPATIBILITY_AT_LEAST`」；时间轴下方画四列切面：调度、合成、呈现、电源；右上角写「路径 + tag，行号不保证」；底部写 `android-14.0.0_r1`、`android-15.0.0_r1`、`android-16.0.0_r1` 三个复核锚点。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：一台 Android 16 设备出现「高刷场景掉帧、显存异常」，请用本文框架给出排查方向（含要确认的接口与命令）。
+- 参考思路：先确认 HAL 轨道与 composer3 API version（AIDL v2/v3/v4）；再确认 capability：ARR（`hasArrSupport`）、`DISPLAY_DECORATION`、HDR brightness 是否声明，不支持时走 fallback；调度看每显示 present fence 与 frame target（不再用固定 60/120Hz 推断）；显存查 `bufferSlotsToClear` 是否真的清理；命令用 `lshal | grep -i composer`、`dumpsys SurfaceFlinger`、`--latency`、`--timestats`、`dumpsys display`。
+- **参考思路的正确性提示**：Android 16 的 V4 字段级差异公开资料有限，最终以 `android-16.0.0_r*` 的 AIDL 与 VINTF 为准（Q9）。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，说出 Android 14/15/16 各自最关键的新增结构或接口，并各给一个文件路径与版本 tag。
+2. 解释 ARR 与 MRR 的区别，并说出 `notifyExpectedPresent` 的作用与 `vsyncPeriod` 在 ARR 下的含义。
+3. 给定「升级 Android 15 后多屏掉帧」，从 HAL 轨道与版本、每显示帧目标、capability 与 fallback 三方面给出排查顺序。
+
+**回到原文补课路径**：
+- 版本主线与边界：回看 1.4、1.5。
+- 14/15/16 变化：回看 2.1-2.6。
+- 对 validate/present 与电源的影响：回看 2.7。
+- 路径与来源：回看 8.3、8.4；排障衔接 `hwc/09_troubleshooting`，调度细节见 `sf/03_vsync_sync`。
+
+---
+
 ## 附：一句话速记
 
 **Android 14 看 3.2 与 bufferSlotsToClear，Android 15 看 FrameTargeter 与 ARR v3，Android 16 看 ARR 公开 API 与 composer3 V4；所有新版结论以 AOSP tag 复核为准，不把 15 的特性误记成 16。**

@@ -549,6 +549,99 @@ adb logcat -s SurfaceFlinger HWComposer HWC2 ComposerHal
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「四段固定证据、逐段排除」的排障方法从「背故障清单」练成「讲得出排查顺序」：先用 ZPD 定位对四段模型、关键错误码与 fence 语义的掌握程度，再走费曼三轮——第 1 轮讲给门外汉去术语，第 2 轮讲给同事扛追问，第 3 轮压缩成三句话并迁移到新故障。每处卡壳都回到本文行号补源码证据。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道日志、dumpsys 是排障基本手段，知道要先复现再定位 | 能说出「怎么固定现场证据」 | 答不出回看 1.3 四步与 1.5 通用命令 |
+| 最近发展区（借力可学会） | 四段模型（服务发现 → connected → validate → present → 画面）、AIDL/HIDL 选轨故障含义、`HAS_CHANGES` 非错误、skipValidate 条件、present/release fence 语义、全量 CLIENT 归因 | 借助 1.4 与 2.1-2.7 的代码锚点，能对任意现象先定位到段，再用该段命令取证 | 先看 1.4 与 2.1/2.3/2.4 → 合上文档口述一个 Top10 案例 → 只在不顺处回看对应行号 |
+| 超出当前区（暂不要求） | vendor composer 内部实现、显示驱动 DPU/DSI/HDMI 细节、厂商私有日志 tag 与 sysfs 节点 | 知道属于厂商实现与驱动边界即可 | 读第 6 章边界说明；落地按项目确认厂商日志 |
+
+**先行组织者（读前 30 秒）**：把排障想成「查一条流水线」——先确认工厂开门没有（服务发现），再看传送带接上没有（display connected），然后看质检关过没过（validate），接着看发货关成没成（present 与 fence），最后才看货物本身对不对（格式、色彩空间、安全内容、合成目标）。上游没过关，下游查了也白查。
+
+**本专题 3 个代码锚点（记住这 3 处，四段就散不了）**：
+1. `ComposerHal.cpp:28-34`：`isDeclared` 命中走 `AidlComposer`（`行 30`），否则 `HidlComposer`（`行 33`），服务没起的第一段现场。
+2. `HWComposer.cpp:407-497`：`行 414` 无效 display、`行 418-420` 未连接直接返回成功、`行 454` presentOrValidate、`行 470` validate、`行 479` 取 changed、`行 494` acceptChanges。
+3. `HWComposer.cpp:516-552`：`行 528` skipValidate 补刷 `executeCommands`、`行 543` present、`行 547` `getReleaseFences`。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 fence、composition、AIDL 这些词，讲清「黑屏掉帧时按什么顺序查」。
+
+**我的 30 秒人话版**：
+> 显示链路像一条流水线：首先负责管屏幕的底层服务得在，不然系统根本找不到屏；其次屏幕得处于已连接状态，没连接的话系统会安静地什么都不做；然后系统要把这帧每层怎么叠交给底层检查，底层可能说「行」「有几层要改成我自己画」或者报错；接着才正式让它显示，并拿到两个「信号」——一个表示这帧真的上屏了，一个表示每块画布什么时候能再用；最后才看画面颜色和内容对不对。现场一定要先保存好证据，确定卡在哪一段再查，不要一上来就怀疑底层服务坏了。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么「没报错但黑屏」也可能是屏没连接 | `HWComposer.cpp:418-420` 在 `isConnected()` 为假时直接 `return NO_ERROR` | 未连接时 validate 阶段静默返回成功，必须用 `dumpsys SurfaceFlinger` 先确认 connected |
+| 「要改几层合成方式」是不是报错 | `HWComposer.cpp:473-475` 的 `hasChangesError` 放行，`行 479` 取 changedTypes | `HAS_CHANGES` 是协商信号，允许回退 CLIENT 后重验 |
+| 显示命令成功为什么还可能卡死 | `HWComposer.cpp:547` 取 release fence，`OutputLayer.cpp:357` 写层状态 | present 成功只代表提交成功，release fence 不 signal 会让 buffer 一直被占 |
+
+**本轮过关标准**：合上文档，能用「流水线五关」讲清排查顺序，并说出「为什么服务没起时查 validate 没意义」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易误判的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：validate 返回错误就说明 HAL 坏了？`HAS_CHANGES` 和 `BAD_*`、`NO_RESOURCES` 怎么区分处理？
+   - **答**：`HAS_CHANGES` 不是失败，经 `hasChangesError` 放行后取 changedTypes 并 acceptChanges；`BAD_DISPLAY`/`BAD_LAYER`/`BAD_PARAMETER` 先查生命周期与格式，`NO_RESOURCES` 常伴随全量 GPU 回退查 layer 数与分辨率。
+   - **源码证据**：`HWComposer.cpp:473-475`、`:479`、`:494`、2.3 节关键语义。
+2. **追问**：提示与画面卡住相关，为什么还要看 present fence 之外的 release fence？
+   - **答**：present fence 表示整帧上屏时间；release fence 逐层表示 buffer 可复用。present 成功但 release fence 不 signal，buffer 被占会导致 `dequeueBuffer` 超时与 Surface 卡死。
+   - **源码证据**：`HWComposer.cpp:543`、`:547`、`HWC2.cpp:414`、`HWC2.cpp:383`、2.4 节故障含义。
+3. **追问**：全量 CLIENT 合成是不是 HWC 一定坏了？
+   - **答**：不一定。少量 CLIENT 是正常回退，全量 CLIENT 属于性能/功耗问题，需先定位哪类 layer 触发回退（格式、缩放、旋转、secure、driver 异常、连续 `HAS_CHANGES`），用 `dumpsys SurfaceFlinger --timestats -dump` 量化。
+   - **源码证据**：2.5 节、Q5、`OutputLayer.cpp:357`、`HWC2.cpp:460`、1.2 节第 4 点。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「validate 成功就以为会上屏」→ 错。还要 present 加 fence（8.1 节第 2 条）。
+- **反例 2**：「只看 SF 日志就够了」→ 错。vendor composer 的错误常在它自己的 tag 里，1.5 命令里包含 `HWComposer HWC2 ComposerHal` 与厂商 tag。
+- **反例 3**：「`dumpsys SurfaceFlinger` 没 display 就查 validate」→ 错。先查服务发现段（`service list | grep -i composer`、`lshal | grep -i composer`）。
+- **反例 4**：「把 `getDeviceCompositionChanges` 返回成功当成显示正常」→ 错。未连接时 `HWComposer.cpp:418-420` 直接返回成功。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 不知道 `service list` 与 `lshal` 分别查 AIDL 还是 HIDL → 回看 1.5 注解与 2.1。
+2. 解释不了 `canSkipValidate` 为什么在有 client 合成时必须为假 → 回看 2.3 与 `HWComposer.cpp:432-448`。
+3. 分不清 present fence 与 release fence → 回看 2.4 与第 5 章第 3 步。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清排障方法，并能把同一四段框架迁移到任何新症状。
+
+**三句话压缩版**：
+1. **是什么**：HWC 故障按「服务发现 → display connected → validate → present 与 fence → 画面正确性」四段固定证据、逐段排除。
+2. **怎么走**：先固定时间点、复现步骤与 `dumpsys SurfaceFlinger` 等证据 → 用 `ComposerHal.cpp:28-34` 判服务 → `HWComposer.cpp:418-420` 判连接 → `行 470`/`:479`/`:494` 判 validate 与 changed → `行 543`/`:547` 判 present 与 release fence → 最后查格式、dataspace、secure、client target。
+3. **为什么/边界**：跨进程契约与异步 fence 决定不能跳段猜；全量 CLIENT 是性能问题；vendor 实现、驱动与厂商日志 tag 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 画一条从左到右的流水线五个方框：`服务发现`（下注 `ComposerHal.cpp:29`、命令 `service list | grep -i composer` / `lshal | grep -i composer`）→ `connected`（下注 `HWComposer.cpp:418-420`，命令 `dumpsys SurfaceFlinger --display-id`）→ `validate`（下注 `行 470`、`行 473-475`、`行 479`、`行 494`，分叉标签 `HAS_CHANGES` 允许改 CLIENT、`BAD_*`/`NO_RESOURCES` 查能力）→ `present`（下注 `行 543`、`行 547`，分叉标签 present fence / release fence）→ `画面`（下注格式、dataspace、secure、client target）；每个方框下面写一个「若不过关」往回查的方向；左下角注 `SurfaceFlinger.cpp:2343` commit 与 `:2630` composite 超时分支。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：现场报「外接屏插入后黑屏，主屏正常」，请用四段模型给出排查路径与命令。
+- 参考思路：先取证（`dumpsys SurfaceFlinger --display-id`、logcat 搜 `hotplug`、`onComposerHalHotplug`）；第一段服务发现正常（主屏可用）；第二段看外接屏是否 connected、`onHotplug` 是否处理（`HWComposer.cpp:152-...` 与 `SurfaceFlinger.cpp` hotplug 日志）；第三、四段若 connected 再看 validate/present 与电源是否 ON（`HWComposer.cpp:555-560`）；根因可能是 HWC 未上报、SF 未处理或电源未开。
+- **参考思路的正确性提示**：本文对外接屏的具体案例见 Q8，厂商驱动与 EDID 排查标注「厂商相关」，需按项目确认。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出四段排障图并标出每段至少一个行号与一条取证命令。
+2. 解释 `HAS_CHANGES`、`BAD_DISPLAY`、`NO_RESOURCES` 三类 validate 返回的处理差异。
+3. 给定「画面卡住且 --latency 无数据」，按 validate 是否成功、present fence、release fence 三步给出排查顺序。
+
+**回到原文补课路径**：
+- 四段模型与命令：回看 1.3、1.4、1.5。
+- 服务与连接：回看 2.1、2.2。
+- validate 与 present：回看 2.3、2.4。
+- 回退与电源：回看 2.5、2.6、2.7。
+- 案例与易错：回看第 4 章 Q1-Q10、第 8 章；机制细节回 `hwc/01_architecture` 至 `hwc/08_customization`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [HWC 版本演进](../10_version_diff/HWC版本演进与Android14-16差异.md)。
 
 ---

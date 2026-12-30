@@ -703,6 +703,101 @@ graph TD
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节不是把原理再讲一遍，而是把「读会」变成「讲得出」：先用 ZPD（最近发展区）判断自己缺哪块脚手架，再用费曼学习法循环 3 轮——第 1 轮讲给门外汉，第 2 轮讲给同事扛追问，第 3 轮讲给面试官并迁移到新场景。每轮都标出「卡壳点 → 回填源码证据」。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 进程与 fd 的基本概念、Binder 用于控制面、socket 用于数据面的基本直觉 | 不看本文能说出「fd 是进程内的资源，跨进程不能直接传整数 fd」 | 答不出先补 Unix 进程/fd 基础 |
+| 最近发展区（借力可学会） | `socketpair` 创建一对端点与共享 token、Java/JNI 包装、native 两处创建点区别、WMS `addWindow` 回传 client、Parcel 传 fd、`InputPublisher` 发布与 `sendMessage`、`InputConsumer` 消费与 FINISHED 握手 | 借助 2.1-2.7 的代码锚点，能复述「谁建通道、fd 怎么到 App、事件怎么走、回执怎么回」 | 先看 2.1/2.3/2.4/2.5 → 合上文档口述 → 只卡壳处回看对应行 |
+| 超出当前区（暂不要求） | Binder 驱动传 fd 内核实现、`socketpair` 内核对象、`NativeAllocationRegistry` 回收细节、MTK_ARC 定制 | 知道它们属于内核或厂商扩展边界即可 | 读第 6 章边界说明；按需看第 8 章厂商痕迹 |
+
+**先行组织者（读前 30 秒）**：给每个窗口装一对「对讲机」——系统（server）拿一台，App 拿另一台，两台之间有一根专线（`socketpair`）。系统把事件喊过去，App 收到后按一下「收到」（FINISHED）回传。这根线的插头怎么交给 App？不是抄号码，而是通过快递（Binder Parcel）把线「复制」到 App 进程安装好（`writeUniqueFileDescriptor`）。
+
+**本专题 3 个代码锚点（记住这 3 处，主链就散不了）**：
+1. `InputTransport.cpp` 行 357 / 361 / 376：`openInputChannelPair` 内 `socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets)` 与共享 `BBinder` token。
+2. `InputDispatcher.cpp` 行 5501 / 5508 / 5524 / 5529 / 5534：`createInputChannel` 建对、用 token 建索引、把 server fd 注册进 Looper、只返回 client 端。
+3. `InputTransport.cpp` 行 483 / 492 与 770 / 789、`InputTransport.h` 行 501：fd 经 Parcel 传递；`InputConsumer::consume` 读 socket；`sendFinishedSignal` 回执。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 socketpair、Parcel、seq 这些词，把「系统怎么把事件送到另一个 App，App 怎么回话」讲明白。
+
+**我的 30 秒人话版**：
+> App 的窗口刚建好时，系统给它拉了一根专用电话线，一端留在系统（server 端），另一端通过「快递单」寄给 App（client 端）：快递单上写的是怎么在 App 那边重新装一个同一条线的插头（fd 传递），而不是插头的编号。之后系统把每个输入事件往线上喊一声，App 从自己那头取出来处理，处理完按一下「收到」回传；系统按每个事件的序号核对是哪一条的回执，没收到回执就一直计时，超时就认为这个 App 卡住了。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 为什么不用 Binder 直接传事件 | `InputTransport.cpp` 行 361 `SOCK_SEQPACKET`；`InputDispatcher.cpp` 行 5508 建 socket | Binder 走控制面（WMS→IMS→dispatcher），事件是高频数据面走 socket，保留消息边界（1.2 节、Q1） |
+| 这条线的两端谁拿哪端 | `WindowState.java` 行 2874 拿 server 端、行 2879 `copyTo` 给 App；native 行 5534 只返回 client | server 留在 system_server，App 拿 client（2.4 节、Q4） |
+| 插头怎样在 App 那边装好 | `InputTransport.cpp` 行 483 `writeUniqueFileDescriptor`、行 492 `readUniqueFileDescriptor` | Binder 驱动在接收进程安装指向同一 socket 端点的新 fd（2.5 节、Q3） |
+| 回执怎么对上号 | 消息头带 `seq`（行 609），`consume` 回填 `outSeq`（行 815），`receiveConsumerResponse` 行 726 识别 FINISHED 并取 `handled`/`consumeTime`（729/730） | 按 `seq` 匹配事件与回执，未回执按 `timeoutTime`（3275）判 ANR（Q6、Q7） |
+
+**本轮过关标准**：合上文档，能用「对讲机 + 专线 + 快递单 + 收到回话」讲清通道建立、事件发送与回执，并说出「为什么 App 拿的是 client 端」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 3 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`createInputChannel` 与 `createInputMonitor` 两处创建点有什么区别？
+   - **答**：`createInputChannel`（行 5501）在 5508 直接调底层 `openInputChannelPair`，返回 client；`createInputMonitor`（行 5537）在 5542 调文件内包装（行 366-373），后者再调底层并把 server 从 `unique_ptr` 转 `shared_ptr`（行 371）；`Connection.monitor` 标志普通 false（5519）/ 监视器 true（5555）。
+   - **源码证据**：行 5508 / 5542 / 369 / 371 / 5519 / 5555（2.3 节、Q2）。
+2. **追问**：`writeUniqueFileDescriptor` 传的为什么不是整数 fd？
+   - **答**：整数 fd 只在原进程内有意义；内核在接收进程安装一个指向同一 socket 端点的新 fd，两边各用自己的 fd 号。
+   - **源码证据**：`InputTransport.cpp` 行 482-483（写入）与 491-492（读取）；JNI 行 204 / 207 / 230（Q3）。
+3. **追问**：WMS `addWindow` 什么情况下不创建通道？创建后 token 有什么用？
+   - **答**：只有 `outInputChannel != null` 且 `INPUT_FEATURE_NO_INPUT_CHANNEL` 未置位才建；token 是共同的 `BBinder`（行 376），WMS 存进 `mInputToWindowMap`（`WindowState.java` 行 2877），dispatcher 用它在 `mConnectionsByToken`（行 5524）找连接，也是 05 篇焦点追踪的键。
+   - **源码证据**：`WindowManagerService.java` 行 1713-1717；`WindowState.java` 行 2874-2877；`InputDispatcher.cpp` 行 5516 / 5524（2.4 节、Q4）。
+4. **追问**：`InputConsumer::consume` 的 `consumeBatches` 和 FINISHED 回执各解决什么问题？
+   - **答**：`consumeBatches` 支持把多个 MOVE 合成 batch 消费（`InputTransport.h` 行 490 注释）；FINISHED 是消费确认，dispatcher 的 `receiveConsumerResponse` 据此清零计时，`handled`/`consumeTime` 是 ANR 与延迟统计输入。
+   - **源码证据**：`InputTransport.cpp` 行 795-796 / 783-786；行 716-732（722 / 726 / 729 / 730）；Q7、Q8。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「InputChannel 是 Binder 对象」→ 不准确。Java 侧只是 Parcelable 壳（`InputChannel.java` 行 35），native 侧是 socket fd + token（`InputTransport.h` 行 237-260），Binder 只负责传 fd（8.1 节）。
+- **反例 2**：「两端各建一个 socket」→ 错。一次 `socketpair`（行 361）产出一对端点，两端共享 token（行 376）。
+- **反例 3**：「App 拿到 server 端」→ 错。server 留 system_server（`WindowState.java` 行 2874），App 拿 client（行 2879）。
+- **反例 4**：「事件发出就完事」→ 错。必须等 FINISHED（`InputTransport.h` 行 501 → `InputTransport.cpp` 行 722），否则触发 ANR。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 分不清控制面（Binder）与数据面（socketpair），或说不出 socket 类型是 `SOCK_SEQPACKET` → 回看 1.2、2.1、Q1。
+2. 说不出 `createInputChannel` 与 `createInputMonitor` 的调用差异与 `monitor` 标志 → 回看 2.3、Q2。
+3. 不知道 `writeUniqueFileDescriptor` 做了什么，或说不出 FINISHED 与 ANR 的关系 → 回看 2.5、2.7、Q3、Q7。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用「三句话 + 一张手绘板书」讲清本专题，并能把同一「socketpair + fd 传递 + 回执」模型迁移到其他跨进程数据通道场景。
+
+**三句话压缩版**：
+1. **是什么**：InputChannel 是 system_server 与 App 之间的事件跨进程通道，底层是一对 `AF_UNIX` `SOCK_SEQPACKET` socket 加共享 `BBinder` token。
+2. **怎么走**：`openInputChannelPair` 357/361 建对 → `createInputChannel` 5501/5508 建 `Connection` 并 token 索引 5524、`addFd` 5529 → `copyTo` 2879 与 Parcel 483/492 把 client 端交到 App → `publishKeyEvent` 3287 / `publishMotionEvent` 3333 经 `sendMessage` 394 写入 → `InputConsumer::consume` 770/789 读出 → `sendFinishedSignal` 501 回执 → `receiveConsumerResponse` 722 处理。
+3. **为什么/边界**：事件高频走数据面、控制面走 Binder；fd 由 Binder 驱动在接收进程安装；Binder 驱动、socket 内核对象与 MTK_ARC 定制都在边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左边框 `system_server`：WMS 行 1716 → WindowState 行 2874 向 IMS 行 785 要通道 → Dispatcher `createInputChannel 5501`，`socketpair 361` 出一对端点，server 端留在此处（用 token 376 索引 5524、`addFd 5529`）；右边框 `App`：`copyTo 2879` 后 App 拿 client 端。中间画双向箭头：去程 `publish 3287/3333 → sendMessage 394 → consume 770/789`，回程 `sendFinishedSignal 501 → receiveConsumerResponse 722`；箭头上方画 `Binder Parcel 483/492` 标「安装新 fd」，两端各标同一个 token（376）。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：把 InputChannel 的「控制面 Binder + 数据面 socketpair + 回执」模型迁移到其他跨进程高频数据通道，哪些设计可以照搬？
+- 参考思路：同——控制面只传建立参数（含 fd），数据面用 `SOCK_SEQPACKET` 保留消息边界，消息头带 `seq` 用于配对回执；不同——InputChannel 还把 token 作为跨模块索引（dispatcher 连接表与 05 篇焦点共用），并对回执做逐事件超时（3275）。
+- **参考思路的正确性提示**：其他通道非本文内容，仅作结构类比；本文只核实 `InputTransport.cpp` 行 361 / 394 / 483 / 492 / 501 / 722 等调用点。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 默写通道建立链路：WMS 1716 → WindowState 2874/2879 → IMS 785 → 5501 → 5508 → 361 → 5524/5529 → 5534。
+2. 解释 `writeUniqueFileDescriptor` 与 `copyTo` 各做什么，以及为什么 server/client 按此分配。
+3. 说明 `InputPublisher` 与 `InputConsumer` 分处哪一侧，FINISHED 如何按 `seq` 匹配并解除 ANR 计时。
+
+**回到原文补课路径**：
+- 建对与创建点：回看 2.1-2.3、Q1、Q2。
+- 回传与 fd 传递：回看 2.4、2.5、Q3、Q4、Q5。
+- 发布、消费与回执：回看 2.6、2.7、Q6-Q10；上下游见 `ims/05_focus_target` 与 `ims/07_app_receive`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [IMS 版本演进](../12_version_diff/IMS版本演进与Android14-16差异.md)。
 
 ---

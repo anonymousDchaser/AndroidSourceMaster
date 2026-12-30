@@ -22,6 +22,46 @@
 | 就绪 | `systemReady` / `mSystemReady` / `mProcessesReady` | 8219 / 8251 / 8290 |
 | 启动 Home | `startHomeOnAllDisplays`（受 config 门控） | 8324 / 8327 |
 
+**全景时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant Lifecycle as AMS.Lifecycle
+    participant AMS as ActivityManagerService
+    participant ATMS as ActivityTaskManagerService
+    participant SM as SystemServiceManager
+    participant Loc as LocalServices
+    participant Binder as ServiceManager
+    participant Home as Launcher
+    SS->>SS: main 行664 / run 行777
+    SS->>SS: prepareMainLooper 行881
+    SS->>SS: createSystemContext 行903
+    SS->>SM: new SystemServiceManager 行913
+    SS->>SS: startBootstrapServices 行972
+    SS->>ATMS: startService ActivityTaskManagerService.Lifecycle 行1162
+    ATMS-->>SS: 返回 atm 行1163
+    SS->>Lifecycle: startService mSystemServiceManager atm 行1164
+    Lifecycle->>Lifecycle: sAtm = atm 行2122
+    Lifecycle->>AMS: new ActivityManagerService context sAtm 行2117
+    AMS->>AMS: 构造装配 mProcessList mOomAdjuster mServices 行2400
+    Lifecycle->>AMS: onStart 调 mService.start 行2127
+    AMS->>Loc: addService ActivityManagerInternal 行2544
+    SS->>SS: startCoreServices 行975 / startOtherServices 行978
+    SS->>AMS: setSystemProcess 行1327
+    AMS->>Binder: addService activity this 行1887
+    SS->>AMS: systemReady 行2883
+    AMS->>AMS: onSystemReady 行8245 / mSystemReady true 行8251
+    AMS->>AMS: 清理残留后 mProcessesReady true 行8290
+    alt config_startHomeFirstOnBoot 命中 行8324
+        AMS->>ATMS: startHomeOnAllDisplays 行8327
+        ATMS->>Home: 启动 Launcher
+    else 未命中
+        AMS->>AMS: 不启动 Home
+    end
+    SS->>SS: Looper.loop 行1004
+```
+**看图要点**：AMS 的「启动」不是一次调用，而是地图上串起的四个时间点——SystemServer 三段式里先起 ATMS（行 1162）再经 `Lifecycle.sAtm` 中转构造 AMS（行 1164 / 行 2117），`start()` 只发布同进程内部通道（行 2544），Binder 注册 `"activity"` 推迟到 `setSystemProcess`（行 1887），最后 `systemReady` 置两个 Ready 标志并受 config 门控拉起 Home（行 8324 / 行 8327）。
+
 ---
 
 ## Stage 1：先鸟瞰——AMS 只是 SystemServer 启动的众多服务之一
@@ -34,6 +74,29 @@
 1. 启动顺序是 `startBootstrapServices(t)`（行 972）→ `startCoreServices(t)`（行 975）→ `startOtherServices(t)`（行 978），最后 `Looper.loop()`（行 1004）进入消息循环，永不返回。
 2. 准备工作三件事：`Looper.prepareMainLooper()`（行 881）→ `createSystemContext()`（行 903）→ `new SystemServiceManager(mSystemContext)`（行 913）。
 3. AMS 在**第一段** `startBootstrapServices`（方法定义在行 1092）中启动，因为几乎所有后续服务都依赖它；WMS 要到 `startOtherServices`（行 1651 `mActivityManagerService.setWindowManager(wm)`）才起来。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant LP as Looper
+    participant CTX as Context
+    participant SM as SystemServiceManager
+    participant ATMS as ATMS
+    participant AMS as AMS
+    SS->>LP: prepareMainLooper 行881
+    SS->>CTX: createSystemContext 行903
+    SS->>SM: new SystemServiceManager 行913
+    SS->>SS: startBootstrapServices 行972
+    SS->>ATMS: 先启动 ATMS 行1162
+    SS->>AMS: 再启动 AMS 行1164
+    SS->>SS: startCoreServices 行975
+    SS->>SS: startOtherServices 行978
+    SS->>AMS: setWindowManager 行1651
+    SS->>LP: Looper.loop 行1004
+    Note over LP: 进入消息循环永不返回
+```
+**看图要点**：AMS 只是在 `startBootstrapServices` 第一段被启动的服务之一，三段式走完后 `Looper.loop` 永不返回，WMS 直到 `startOtherServices` 才注入 AMS。
 
 **自测问题**：为什么说「AMS 启动」不是一个函数，而是四个时间点？（提示：继续看 Stage 2-5，分别由 SystemServer 在不同阶段调用。）
 
@@ -50,6 +113,34 @@
 2. `Lifecycle extends SystemService`（AMS 行 2111），持 static 字段 `sAtm`（行 2113）。静态入口 `startService` 先 `sAtm = atm`（行 2122），再让 `SystemServiceManager` 反射构造 `Lifecycle`，构造函数（行 2117）从 `sAtm` 取值 `new ActivityManagerService(context, sAtm)`。
 3. 之所以绕这一圈，是因为 `SystemServiceManager.startService` 通过反射调用 `SystemService(Context)` 单参构造，没法传额外参数。
 4. `onStart()`（行 2127）调 `mService.start()`；`onBootPhase(int phase)`（行 2132）把阶段写进 `mBootPhase`，并在 500 相位调 `BatteryStats.systemServicesReady()` / `ActiveServices.systemServicesReady()`，550 相位调 `startBroadcastObservers()`（行 2138），600 相位调 `mPackageWatchdog.onPackagesReady()`（行 2140）。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant ATMS as ATMS.Lifecycle
+    participant Life as AMS.Lifecycle
+    participant SM as SystemServiceManager
+    participant AMS as AMS
+    participant AS as ActiveServices
+    SS->>ATMS: startService ActivityTaskManagerService.Lifecycle 行1162
+    ATMS-->>SS: getService 返回 atm 行1163
+    SS->>Life: startService mSystemServiceManager atm 行1164
+    Life->>Life: sAtm = atm 行2122
+    SS->>SM: 反射构造 Lifecycle 单参构造
+    SM->>Life: new Lifecycle context 行2117
+    Life->>AMS: new ActivityManagerService context sAtm 行2117
+    SS->>AMS: 补塞 SystemServiceManager 和 Installer 行1166
+    SS->>SS: mWindowManagerGlobalLock = atm.getGlobalLock 行1168
+    Life->>AMS: mService.start 行2127
+    SS->>Life: onBootPhase 500 行2132
+    Life->>AS: systemServicesReady
+    SS->>Life: onBootPhase 550 行2138
+    Life->>Life: startBroadcastObservers 行2138
+    SS->>Life: onBootPhase 600 行2140
+    Life->>Life: mPackageWatchdog.onPackagesReady 行2140
+```
+**看图要点**：`SystemServiceManager` 只能反射单参构造，所以用 static 字段 `sAtm` 中转把 ATMS 传给 AMS；调换行 1162 与 1164 会让 AMS 构造拿到 null 的内部接口。
 
 **自测问题**：
 - 把 SystemServer 行 1162 和 1164 调换会发生什么？（答：AMS 构造时行 2503 拿 `ActivityTaskManagerInternal` 得到 null，后续 Activity 调用全部 NPE。）
@@ -68,6 +159,31 @@
 2. 行 2503 `mAtmInternal = LocalServices.getService(ActivityTaskManagerInternal.class)` —— 这是 AMS 委托 Activity 管理的核心句柄，由 ATMS 在 `ActivityTaskManagerService.java` 行 1160 注册。
 3. 健壮性收尾：行 2508 `Watchdog.getInstance().addMonitor(this)`、行 2509 `addThread(mHandler)`。
 4. 构造方法**只创建线程和对象，不触发任何业务逻辑**；真正干活要等 `start()` 与 `systemReady()`。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant AMS as AMS
+    participant PL as ProcessList
+    participant OA as OomAdjuster
+    participant AS as ActiveServices
+    participant CPH as ContentProviderHelper
+    participant UC as UserController
+    participant Loc as LocalServices
+    participant WD as Watchdog
+    AMS->>PL: new mProcessList 行2426
+    AMS->>OA: new mOomAdjuster 行2431
+    AMS->>AMS: new mFgBroadcastQueue 行2451 / mBgBroadcastQueue 行2453
+    AMS->>AS: new ActiveServices this 行2464
+    AMS->>CPH: new mCpHelper 行2465
+    AMS->>UC: new mUserController 行2488
+    AMS->>Loc: getService ActivityTaskManagerInternal 行2503
+    Loc-->>AMS: 返回 mAtmInternal 委托句柄
+    AMS->>WD: addMonitor this 行2508
+    AMS->>WD: addThread mHandler 行2509
+    Note over AMS: 只建对象与线程 不触发业务逻辑
+```
+**看图要点**：构造方法是子系统装配清单，`mProcessList`/`mOomAdjuster`/`ActiveServices` 等分工明确，AMS 只是协调者；行 2503 通过 `LocalServices` 拿到 ATMS 注册的委托句柄，构造期不触发业务逻辑。
 
 **自测问题**：AMS 构造函数签名第二个参数是什么？为什么它必须先被创建？（答：`ActivityTaskManagerService atm`；见 Stage 2 答案要点 1。）
 
@@ -88,6 +204,30 @@
 3. 分开的原因：注册 Binder 需要 PKMS 查询 `android` 包的 `ApplicationInfo`（SystemServer 行 1273 `PackageManagerService.main` 在前），而 `start()` 在构造完立刻执行，那时 PKMS 尚未就绪。
 4. 行 1900 `mAnrManager.AddAnrManagerService()`、行 1902 `mAmsExt.addDuraSpeedService()`、行 1930 `CtaManagerFactory...addAutoBootService(...)` 是本基线厂商定制钩子，首次阅读可跳过。
 
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant AMS as AMS
+    participant Loc as LocalServices
+    participant ATMS as ATMS
+    participant Binder as ServiceManager
+    participant PKMS as PKMS
+    SS->>PKMS: PackageManagerService.main 行1273
+    AMS->>AMS: start 行2539 发布子服务
+    AMS->>Loc: addService ActivityManagerInternal mInternal 行2544
+    AMS->>ATMS: onActivityManagerInternalAdded 行2547
+    ATMS-->>AMS: 反向获取内部接口 解决双向依赖
+    SS->>AMS: setSystemProcess 行1327
+    AMS->>PKMS: 查询 android 包 ApplicationInfo
+    PKMS-->>AMS: 返回 ApplicationInfo
+    AMS->>Binder: addService activity this 行1887
+    AMS->>AMS: 创建 system 自身 ProcessRecord 行1908
+    Note over AMS: persistent 标志与 SYSTEM_ADJ
+    AMS->>AMS: OEM 钩子 行1900 / 行1902 / 行1930
+```
+**看图要点**：两条发布通道分工不同——`start()` 的 `LocalServices` 给同进程用并回调 ATMS 解开双向依赖，`setSystemProcess()` 的 `ServiceManager.addService` 给跨进程 App 用；后者推迟是因为注册需要先等 PKMS 就绪。
+
 **自测问题**：`service list | grep activity` 能看到服务，是哪一行代码生效的结果？App 侧 `ActivityManager.getService()` 拿到的代理又对应哪一行？（答：行 1887；行 1887 注册的 `"activity"` 服务。）
 
 ---
@@ -104,6 +244,35 @@
 3. 行 8324 读 `config_startHomeFirstOnBoot`，命中才执行行 8327 `mAtmInternal.startHomeOnAllDisplays(mUserController.getCurrentUserId(), "systemReady")`。**Home 启动受 config 门控，不是无条件**。
 4. 行 8344 `goingCallback.run()` 回调 SystemServer 继续后续流程。
 5. 顺序不可颠倒：8290 必须早于 8327，否则进程创建会被拒绝。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant SS as SystemServer
+    participant AMS as AMS
+    participant ATMS as ATMS
+    participant UC as UserController
+    participant PL as ProcessList
+    participant ARC as AppRestrictionController
+    participant Home as Launcher
+    SS->>AMS: systemReady 行2883
+    AMS->>ATMS: onSystemReady 行8245
+    AMS->>UC: onSystemReady 行8247
+    AMS->>PL: onSystemReady 行8249
+    AMS->>ARC: onSystemReady 行8250
+    AMS->>AMS: mSystemReady = true 行8251
+    AMS->>PL: 清理升级残留进程
+    AMS->>AMS: mProcessesReady = true 行8290
+    alt config_startHomeFirstOnBoot 命中 行8324
+        AMS->>ATMS: startHomeOnAllDisplays 行8327
+        ATMS->>PL: 进程不存在请求建进程
+        PL-->>Home: fork 并启动 Launcher
+    else 未命中
+        Note over AMS: Home 不启动 受 config 门控
+    end
+    AMS-->>SS: goingCallback.run 行8344
+```
+**看图要点**：`mSystemReady`（行 8251）只表示各子系统回调完毕，中间还隔着清理升级残留进程，之后才置 `mProcessesReady`（行 8290）；Home 启动受 `config_startHomeFirstOnBoot` 门控且必须晚于 `mProcessesReady`，否则建进程会被拒绝。
 
 **自测问题**：为什么 `mSystemReady`（行 8251）≠ `mProcessesReady`（行 8290）？（答：中间隔着升级残留进程清理，AMS 就绪不等于可以创建进程。）第一个真正被 fork 的应用进程是谁触发的？（答：行 8327 启动 Home，ATMS 发现进程不存在再请求 AMS 建进程。）
 
@@ -124,6 +293,28 @@ adb logcat -d | grep -iE "SystemServerTiming|System now ready|Boot completed"
 adb shell getprop sys.boot_completed
 ```
 观察重点：`dumpsys activity processes` 里 system 进程那条应带 persistent 与 `SYSTEM_ADJ` 标志，正是行 1908-1921 的产物。
+
+**本 Stage 时序图**：
+```mermaid
+sequenceDiagram
+    participant ADB as adb shell
+    participant SM as ServiceManager
+    participant AMS as AMS
+    participant ATMS as ATMS
+    participant Log as logcat
+    ADB->>SM: service list 查 activity
+    SM-->>ADB: 返回 activity 服务 对应行1887
+    ADB->>AMS: dumpsys activity processes 查 system 进程
+    AMS-->>ADB: 返回 ProcessRecord 对应行1908
+    Note over AMS: 应带 persistent 与 SYSTEM_ADJ 标志
+    ADB->>ATMS: dumpsys activity activities 查 Launcher
+    ATMS-->>ADB: 返回 Task 与 ActivityRecord 层级
+    ADB->>Log: logcat 查 SystemServerTiming 与 System now ready
+    Log-->>ADB: 返回四个时间点日志痕迹
+    ADB->>ADB: getprop sys.boot_completed
+    Note over ADB: 观察重点 对照 Stage 2 4 5 落点
+```
+**看图要点**：用 `service list` 对上 AMS 行 1887 的 Binder 注册，用 `dumpsys activity processes` 对上 `setSystemProcess` 行 1908 创建的 system 记录（应带 persistent 与 `SYSTEM_ADJ`），再配合 activities 与 logcat 把四个时间点逐一落到运行时。
 
 **自测问题**：`dumpsys activity processes` 里看不到 system 进程的 `ProcessRecord`，最可能是哪一步没走到？（答：`setSystemProcess()`，即 SystemServer 行 1327 未执行或行 1908 抛异常。）
 

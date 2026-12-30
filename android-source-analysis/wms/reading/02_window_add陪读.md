@@ -22,6 +22,45 @@
 | 落地 | `new WindowState` / `openInputChannel` / `attach` | 1685 / 1716 / 1830 |
 | 输入通道 | `WindowState.openInputChannel` / `createInputChannel` | 2869 / 2874 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant App as ViewRootImpl
+    participant WMG as WindowManagerGlobal
+    participant Session as Session
+    participant WMS as WindowManagerService
+    participant Policy as DisplayPolicy
+    participant WS as WindowState
+    participant IMS as InputManagerService
+    App->>WMG: getWindowSession 行 177
+    WMG->>Session: openSession 行 186 与 5760
+    Note over App,Session: 会话是进程级单例 行 120
+    App->>App: setView 三参转四参 行 1123 与 1130
+    App->>App: new InputChannel 行 1233
+    App->>Session: addToDisplayAsUser 行 1252
+    Session->>WMS: addWindow 行 211
+    WMS->>Policy: checkAddPermission 行 1488 锁外
+    Policy-->>WMS: 返回 res
+    WMS->>WMS: synchronized mGlobalLock 行 1500
+    alt 四组校验失败
+        WMS-->>Session: 错误码 1510 到 1620
+    else 校验通过
+        WMS->>WS: new WindowState 行 1685
+        WMS->>WS: openInputChannel 行 1716
+        WS->>IMS: createInputChannel 行 2874
+        IMS-->>WS: 返回 InputChannel
+        WMS->>WS: attach 行 1830
+        WMS->>WMS: mWindowMap.put 行 1831
+        WMS->>WMS: mToken.addWindow 行 1843
+        WMS->>Policy: addWindowLw 行 1844
+    end
+    WMS-->>Session: 返回结果
+    Session-->>App: 回填 InputChannel 与 insets
+```
+
+**看图要点**：主链只有两处跨进程——`openSession` 建进程级会话、`addToDisplayAsUser` 发起请求；服务端严格按「锁外权限 → 锁内四组校验 → 落地三件事」推进。
+
 ---
 
 ## Stage 1：先认清两个进程——App 侧只做三件事
@@ -44,6 +83,32 @@
 3. 行 1252 `res = mWindowSession.addToDisplayAsUser(mWindow, mWindowAttributes, getHostVisibility(), mDisplay.getDisplayId(), userId, ..., inputChannel, mTempInsets, mTempControls)`——**本基线 `setView` 走的是 `addToDisplayAsUser`**。
 4. `WindowManagerGlobal` 行 120 `private static IWindowSession sWindowSession;` 是进程级单例；行 177 `getWindowSession()` 判空后行 186 `sWindowSession = windowManager.openSession(...)`，之后所有 ViewRootImpl 复用。
 5. AIDL：行 49 `interface IWindowSession`；行 50-53 `addToDisplay`（无 userId）；行 54-57 `addToDisplayAsUser`（多 `in int userId`，行 55）；行 58-59 `addToDisplayWithoutInputChannel`（无 userId、无 InputChannel）。接口注释在行 45：「System private per-application interface」。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant VR as ViewRootImpl
+    participant WMG as WindowManagerGlobal
+    participant WMS as WindowManagerService
+    participant AIDL as IWindowSession.aidl
+    VR->>VR: setView 三参 行 1123
+    VR->>VR: 转发四参 行 1130 用 myUserId 补 userId
+    alt 未设置 INPUT_FEATURE_NO_INPUT_CHANNEL
+        VR->>VR: new InputChannel 行 1233
+    end
+    VR->>WMG: getWindowSession 行 177
+    alt sWindowSession 为 null
+        WMG->>WMS: openSession 行 186
+        WMS-->>WMG: 返回会话并存入 sWindowSession 行 120
+    end
+    WMG-->>VR: 返回进程级会话
+    VR->>AIDL: addToDisplayAsUser 行 1252
+    AIDL-->>VR: 回填 inputChannel 与 insets
+    Note over VR,AIDL: 本基线 setView 走 addToDisplayAsUser 不是 addToDisplay
+```
+
+**看图要点**：App 侧只做三件事——建 out 容器 `InputChannel`、取进程级 `Session` 单例、调用 `addToDisplayAsUser`，真正的校验都在服务端。
 
 **自测问题**：
 1. 一个 App 里有 3 个 Activity、5 个窗口，会有几个 `Session`？（答：1 个，进程级单例。）
@@ -68,6 +133,32 @@
 3. 行 136-137 `mCanAddInternalSystemWindow = service.mContext.checkCallingOrSelfPermission(INTERNAL_SYSTEM_WINDOW) == PERMISSION_GRANTED` 是权限快照，传给 `WindowToken.Builder.setOwnerCanManageAppTokens(...)`。行 139-141 还缓存了 `HIDE_NON_SYSTEM_OVERLAY_WINDOWS`。
 4. 行 201 `addToDisplay(...)` 内部用 `UserHandle.getUserId(mUid)` 推 userId；行 211 `addToDisplayAsUser(...)` 直接透传参数；行 220 `addToDisplayWithoutInputChannel(...)` 传 null 通道。三者都薄转发到 `mService.addWindow`。
 5. 行 707 `windowAddedLocked()`：行 723 `mSurfaceSession = new SurfaceSession()`（仅首次）、行 725 `mService.mSessions.add(this)`、行 730 `mNumWindow++`；行 733 `windowRemovedLocked()` 负责自减并在归零后回收。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant S as Session
+    participant Binder as Binder
+    participant WMS as WindowManagerService
+    participant SS as SurfaceSession
+    S->>Binder: getCallingUid 行 133
+    S->>Binder: getCallingPid 行 134
+    S->>S: checkCallingOrSelfPermission INTERNAL_SYSTEM_WINDOW 行 136-137
+    S->>S: 缓存 HIDE_NON_SYSTEM_OVERLAY_WINDOWS 行 139-141
+    S->>WMS: addToDisplay 用 mUid 推 userId 行 201
+    S->>WMS: addToDisplayAsUser 透传参数 行 211
+    S->>WMS: addToDisplayWithoutInputChannel 传 null 通道 行 220
+    Note over S,WMS: 三者均薄转发到 mService.addWindow
+    S->>S: windowAddedLocked 行 707
+    opt 首次加入窗口
+        S->>SS: new SurfaceSession 行 723
+    end
+    S->>S: mService.mSessions.add this 行 725
+    S->>S: mNumWindow 自增 行 730
+```
+
+**看图要点**：`Session` 在构造时捕获并缓存 uid、pid 与权限快照，三个 `addXxx` 都是薄转发；首个窗口加入时才创建 `SurfaceSession` 并记入 `mSessions`。
 
 **自测问题**：
 1. 为什么 `Session` 不做窗口类型校验？（答：它只管身份绑定、死亡监听与会话记账，策略校验归 WMS/DisplayPolicy。）
@@ -94,6 +185,41 @@
 5. 重复组：行 1520 `mWindowMap.containsKey(client.asBinder())` → 行 1522 `ADD_DUPLICATE_ADD`。
 6. 子窗口组：行 1525 判断 `type` 落在 `FIRST_SUB_WINDOW..LAST_SUB_WINDOW`；父窗口为空行 1530 `ADD_BAD_SUBWINDOW_TOKEN`；父窗口本身也是子窗口行 1536 同码。
 7. token 组：行 1572-1573 按 `attrs.token` 查（子窗口用父 token）；行 1576 `rootType = hasParent ? parentWindow.mAttrs.type : type`；token 为空时行 1583 `unprivilegedAppCanCreateTokenWith(...)` 不通过则行 1585 `ADD_BAD_APP_TOKEN`；普通分支在行 1603-1608 新建（builder 在 1604、build 在 1608，另有 windowContext 分支在 1595-1601）；应用窗口（行 1610-1611）要求行 1612 `token.asActivityRecord() != null`，否则行 1616 `ADD_NOT_APP_TOKEN`；行 1617 `activity.getParent() == null` 则行 1620 `ADD_APP_EXITING`。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WMS as WindowManagerService
+    participant Policy as DisplayPolicy
+    participant DC as DisplayContent
+    WMS->>WMS: Arrays.fill outActiveControls null 行 1484
+    WMS->>Policy: checkAddPermission 行 1488 锁外
+    Policy-->>WMS: 失败直接 return
+    WMS->>WMS: clearCallingIdentity 行 1497
+    WMS->>WMS: synchronized mGlobalLock 行 1500
+    alt mDisplayReady 为 false
+        WMS->>WMS: throw IllegalStateException 行 1501-1502
+    end
+    WMS->>DC: getDisplayContentOrCreate 行 1505
+    alt Display 不存在或 hasAccess 失败
+        WMS->>WMS: ADD_INVALID_DISPLAY 行 1510 与 1517
+    end
+    alt mWindowMap 已含 client.asBinder
+        WMS->>WMS: ADD_DUPLICATE_ADD 行 1522
+    end
+    alt 子窗口父为空或父也是子窗口
+        WMS->>WMS: ADD_BAD_SUBWINDOW_TOKEN 行 1530 与 1536
+    end
+    alt token 为空且 unprivilegedAppCanCreateTokenWith 不通过
+        WMS->>WMS: ADD_BAD_APP_TOKEN 行 1585
+    end
+    alt 应用窗口 token 非 ActivityRecord 或 activity 父为空
+        WMS->>WMS: ADD_NOT_APP_TOKEN 行 1616 或 ADD_APP_EXITING 行 1620
+    end
+```
+
+**看图要点**：权限检查在锁外，进入 `mGlobalLock` 后按 Display、重复、子窗口、token 四组顺序校验，每组失败都映射到固定错误码。
 
 **自测问题**：
 1. `addWindow` 里第一处可能抛异常（而不是返回错误码）的检查是哪一行？（答：1501-1502 的 `mDisplayReady`。）
@@ -122,6 +248,37 @@
 5. `WindowState.openInputChannel`（行 2869）：行 2874 `mInputChannel = mWmService.mInputManager.createInputChannel(name)`；行 2875 取 token；行 2876 设进 `mInputWindowHandle`；行 2877 `mInputToWindowMap.put(token, this)`；行 2879 `mInputChannel.copyTo(outInputChannel)` 回传客户端；`outInputChannel == null` 时行 2884 建 `DeadWindowEventReceiver`。
 6. 顺序：行 1830 `win.attach()`（会话记账）→ 行 1831 `mWindowMap.put(...)`（可按 IWindow 反查）→ 行 1843 `win.mToken.addWindow(win)`（挂进 token 子树）→ 行 1844 `displayPolicy.addWindowLw(win, attrs)`。先登记再挂树，保证异常时状态可回收。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WMS as WindowManagerService
+    participant WS as WindowState
+    participant DP as DisplayPolicy
+    participant IMS as InputManagerService
+    WMS->>WS: new WindowState 行 1685
+    alt mDeathRecipient 为空
+        WMS->>WMS: 返回 ADD_APP_EXITING 行 1688-1693
+    end
+    WMS->>DP: adjustWindowParamsLw 行 1702
+    WMS->>DP: sanitizeFlagSlippery 与 sanitizeSpyWindow 行 1703-1705
+    WMS->>WS: setRequestedVisibilities 行 1706
+    WMS->>DP: validateAddingWindowLw 行 1708
+    opt outInputChannel 非空且未设 INPUT_FEATURE_NO_INPUT_CHANNEL 行 1713
+        WMS->>WS: openInputChannel 行 1716
+        WS->>IMS: createInputChannel 行 2874
+        IMS-->>WS: 返回 mInputChannel
+        WS->>WS: mInputToWindowMap.put 行 2877
+        WS->>WMS: copyTo outInputChannel 行 2879
+    end
+    WMS->>WS: attach 行 1830
+    WMS->>WMS: mWindowMap.put 行 1831
+    WMS->>WS: mToken.addWindow 行 1843
+    WMS->>DP: addWindowLw 行 1844
+```
+
+**看图要点**：落地三件事按「先登记会话、再记入 `mWindowMap`、最后挂 token 子树」的顺序完成，InputChannel 在 `addWindow` 阶段就已开好而不是 `relayout`。
+
 **自测问题**：
 1. `InputChannel` 是在 `relayout` 时创建的吗？（答：不是，`addWindow` 阶段就行 1716 → 2874。）
 2. `mWindowMap` 的 key 是什么？（答：`client.asBinder()`，即 `IWindow` 的 Binder。）
@@ -146,6 +303,38 @@
 2. `windowAddedLocked`（行 707）首次执行时行 723 `new SurfaceSession()`；它是会话级的 Surface 句柄容器，不是某个窗口的 Surface——窗口 Surface 要等 relayout（专题 07）。
 3. 行 284 `void addWindow(final WindowState win)`；行 288-291 `if (win.isChildWindow()) return;` 子窗口由父窗口管理，不重复挂进 token 的 `mChildren`。
 4. 行 293-298：`mSurfaceControl == null` 时行 295 `createSurfaceControl(true)`、行 298 `reassignLayer(getSyncTransaction())`，为 token 建图层节点；行 302 `addChild(win, mWindowComparator)` 按比较器插入；行 303 `mWmService.mWindowsChanged = true`。比较器 `mWindowComparator` 在行 180，按 `mBaseLayer` 决定上下。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WS as WindowState
+    participant S as Session
+    participant SS as SurfaceSession
+    participant WT as WindowToken
+    participant WMS as WindowManagerService
+    WS->>WS: attach 行 1297
+    Note over WS: 行 1298-1307 的 MSync 扩展可跳过
+    WS->>S: windowAddedLocked 行 1309 与 707
+    opt 首次加入窗口
+        S->>SS: new SurfaceSession 行 723
+    end
+    S->>S: mNumWindow 自增 行 730
+    WMS->>WT: mToken.addWindow win 行 1843
+    alt win.isChildWindow 为真
+        WT-->>WMS: 直接 return 行 288-291
+    else 普通窗口
+        opt mSurfaceControl 为 null
+            WT->>WT: createSurfaceControl true 行 295
+            WT->>WT: reassignLayer 行 298
+        end
+        WT->>WT: addChild win mWindowComparator 行 302
+        WT->>WMS: mWindowsChanged 置 true 行 303
+    end
+    Note over WT: 比较器按 mBaseLayer 排序 行 278-281
+```
+
+**看图要点**：`attach` 改的是会话记账与 `SurfaceSession`，`WindowToken.addWindow` 改的是窗口树 `mChildren`，两者各管一份状态且子窗口直接早退。
 
 **自测问题**：
 1. `attach()` 与 `mToken.addWindow()` 分别改的是哪份状态？（答：前者改会话记账 `mNumWindow`/`SurfaceSession`；后者改窗口树 `mChildren`。）
@@ -173,6 +362,29 @@ adb shell settings get system WINDOW_SWITCH_INFO     # 本基线厂商埋点（�
 1. `mAttrs.type` 对应行 1488 的策略检查与 1525 的子窗口判断；`mToken` 对应行 1572；`mViewVisibility` 对应 `WindowState` 构造参数。
 2. `dumpsys input` 里的 channel 名与 `WindowState.getName()` 一致，token 对应行 2877 的映射。
 3. `Attempted to add window ... Aborting` 后面的原因文本直接对应 1510/1517/1522/1530/1536/1585/1616/1620 等分支。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant adb as adb shell
+    participant WMS as WindowManagerService
+    participant Input as dumpsys输入
+    participant Log as logcat
+    adb->>WMS: dumpsys window windows 写入 wins.txt
+    WMS-->>adb: mAttrs.type 与 mToken 与 mViewVisibility
+    Note over adb: type 对应 行 1488 与 1525 token 对应 行 1572
+    adb->>Input: dumpsys input grep InputChannel
+    Input-->>adb: channel 名与 getName 一致 对应 行 2877
+    adb->>WMS: dumpsys window sessions
+    WMS-->>adb: 会话与 SurfaceSession 对应 行 723
+    adb->>Log: logcat grep Attempted to add window
+    Log-->>adb: 原因文本对应 1510 1517 1522 1530 1536 1585 1616 1620
+    adb->>WMS: settings get system WINDOW_SWITCH_INFO
+    WMS-->>adb: 厂商埋点 行 1821 常量行 363
+```
+
+**看图要点**：用 dump 输出里的 `type`、`token` 与错误日志文本反推窗口走的是哪条校验分支，再用 sessions 与 settings 命令核对会话与厂商埋点。
 
 **自测问题**：
 1. `dumpsys window windows` 中某窗口 `mToken` 为空，说明它走的是哪条分支？（答：token 为 null 且允许自建，行 1603-1608 新建。）

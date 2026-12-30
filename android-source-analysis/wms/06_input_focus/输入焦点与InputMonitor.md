@@ -686,6 +686,105 @@ adb logcat -d | grep -i "Focus request"         # 对应 EventLog 行465
 
 ---
 
+## 9. 维果茨基 ZPD 学习路径与费曼三轮迭代
+
+> 这一节把「读懂输入投影与焦点」变成「讲得出」：先用 ZPD 判断自己缺哪块脚手架，再用费曼三轮——第 1 轮讲给门外汉、第 2 轮扛同事追问、第 3 轮讲给面试官并迁移到「窗口属性交给另一子系统消费」类新场景。
+
+### 9.1 ZPD 三区定位：你现在站在哪一格
+
+| 区域 | 本专题对应内容 | 判断标准（能否独立做到） | 脚手架与撤除方式 |
+|---|---|---|---|
+| 已会区（独立完成） | 知道按键/触摸事件会分给当前焦点窗口；知道 WMS 管窗口、IMS 管输入；知道 Surface 上有图层属性 | 不看本文能说出「输入系统需要知道每个窗口的位置与能否接收事件，才能决定事件给谁」 | 答不出先补 `wms/02_window_add` 的 InputChannel 与 `wms/03_window_hierarchy` 的窗口树 |
+| 最近发展区（借力可学会） | 每屏一个 `InputMonitor`、置脏→post 异步→`forAllWindows(true)` 顶到底遍历→`populateInputWindowHandle`→`applyChangesToSurface` 写 Surface 事务、`mInputFocus` 与 `requestFocus` 的声明/提交分离、RWC 多屏焦点遍历与 `topFocusedDisplayId`、`mPerDisplayFocusEnabled` 对 `focusable` 的影响、`trusted overlay`/三种 `InputConsumer` | 借助 2.1-2.6 代码锚点与 2.6 对照表，能复述「窗口树 → InputWindowInfo → Surface 事务 → IMS 消费」及焦点计算链 | 先看 1.4 图与 2.1 → 顺 2.2-2.6 读码 → 合上文档画两条线（投影线/焦点线）→ 卡壳处回看对应行 |
+| 超出当前区（暂不要求） | native `InputDispatcher` 命中测试/事件队列/ANR、`InputWindowHandle.applyChangesToSurface` 内部实现、`InputConsumerImpl` 的 `show`/`reparent`/`layout`、拖拽 `sendDragStartedIfNeededLocked` 与按键拦截细节 | 知道属于 native 输入子系统/consumer 实现边界即可，不要求改 | 读第 6 章边界说明；后续看 `wms/09_drag_accessibility` |
+
+**先行组织者（读前 30 秒）**：把输入系统想成「快递分拣」——WMS 是「住户登记处」，它把每个窗口的地址（位置/大小）、门牌（token）、能不能收件（focusable/touchable）、前面有没有屏风（遮挡）登记到每扇门的公告牌（Surface）上；分拣中心（InputDispatcher）不认住户，只认公告牌。按键类快递要指定一个总收件人（`mInputFocus`），由登记处按从前往后的门牌顺序挑第一个能收件的；触摸类快递则由分拣中心自己按公告牌上的遮挡关系和触摸区找收件人。
+
+**本专题 3 个代码锚点（记住这 3 处，输入主链就散不了）**：
+1. `InputMonitor.java` 行 324/331/338 的 `updateInputWindowsLw` → `scheduleUpdateInputWindows` → `mHandler.post`，以及行 548 `forAllWindows(this, true)`：异步批量投影。
+2. `InputMonitor.java` 行 636 `populateInputWindowHandle` 与行 644-650 `setInputWindowInfoIfNeeded`/`applyChangesToSurface`：信息落到 Surface 事务。
+3. `RootWindowContainer.java` 行 470-486 `updateFocusedWindowLocked` 与 `InputMonitor.java` 行 358 `setInputFocusLw`、行 458-464 `requestFocus`：焦点算出与提交。
+
+### 9.2 费曼第 1 轮：讲给门外汉（去术语）
+
+**目标（ZPD：最近发展区入口，借代码锚点起步）**：不用 `InputWindowInfo`、`SurfaceControl`、`Binder` 这些词，讲清「窗口树怎么告诉输入系统谁该收事件」。
+
+**我的 30 秒人话版**：
+> 系统里管窗口的部门每块屏幕配一名「登记员」（`InputMonitor`）。窗口一有变化，登记员先在记事本上画个勾（置脏），等下一轮再统一去每个窗口门口更新公告牌：这块窗口在哪、能不能收手点、能不能拿键盘焦点、会不会挡着后面的窗口。公告牌写好后随一次统一提交生效，负责分拣事件的人只看公告牌就能决定事件给谁。键盘焦点要单独指定一个总收件人，登记处会按「越靠前越优先」的顺序挑第一个能收键盘的窗口，并把这个选择告诉分拣中心。
+
+**卡壳点自检（哪一句讲不下去，就回源码补哪一处）**：
+
+| 讲不清的地方 | 回填的源码证据 | 回填后的一句修正 |
+|---|---|---|
+| 「为什么登记员不立刻更新」 | `updateInputWindowsLw` 行 324-327 先查脏标记；`scheduleUpdateInputWindows` 行 331/337/338 用 `mUpdateInputWindowsPending` 去重后 `mHandler.post` | 窗口树变化频繁，批量合并到下一帧再遍历整棵树，避免每次 addWindow 都同步全树扫描 |
+| 「公告牌上写了什么」 | `populateInputWindowHandle` 行 248-281：token 行 250、flags/modal 行 259-263、`InputConfigAdapter` 行 265-266、focusable 行 269-271、hasWallpaper 行 273-276 | 这些字段决定 IMS 的事件路由与遮挡判断；写公告牌用 `applyChangesToSurface`（行 650）随 `mInputTransaction` 提交 |
+| 「键盘焦点和触摸焦点一样吗」 | `mInputFocus` 行 78 是按键焦点；2.1 节行 93 与 8.1 节明确触摸焦点由 native InputDispatcher 决定（注释行 126-128） | WMS 只决定按键类焦点 token；触摸命中由 InputDispatcher 按 touchable region 与 Z 序判断 |
+
+**本轮过关标准**：合上文档，能用「每屏登记员 + 置脏异步批量 + 公告牌字段 + 键盘焦点挑选」讲清投影与焦点两件事，并说出「WMS 只提供窗口信息和按键焦点，不派发事件」。
+
+### 9.3 费曼第 2 轮：讲给同事（追问与反例）
+
+**目标（ZPD：最近发展区中段，脚手架减半）**：扛住 4 个「为什么 / 如果」追问，能指出最容易讲反的边界。
+
+**追问脚本（先自己答，再对照源码）**：
+1. **追问**：`updateInputWindowsLw` 为什么设计成异步？会不会导致事件用到旧信息？
+   - **答**：行 324 非 force 且非脏直接返回，行 331-338 通过 `mUpdateInputWindowsPending` 去重后 post 到 `mHandler`；真正遍历在下一轮 `UpdateInputForAllWindowsConsumer.updateInputWindows`（行 519）经 `forAllWindows(this, true)`（行 548）顶到底执行。需要同步时走 `mUpdateInputWindowsImmediately`（行 346-352）。
+   - **源码证据**：第 2.1 节、第 3.1 节注意、Q3。
+2. **追问**：`setInputFocusLw` 和 `requestFocus` 是什么关系？
+   - **答**：前者是声明（行 358）：取 `newWindow.mInputChannelToken`（行 361），与 `mInputFocus` 比对（行 362），必要时 `mToken.paused = false`（行 370）并置脏（行 373）；后者是提交（行 458）：`mInputFocus = focusToken`（行 463）后 `mInputTransaction.setFocusedWindow(...)`（行 464）写事务并写 EventLog（行 465），由 `UpdateInputWindows` 统一触发。
+   - **源码证据**：第 2.6 节、Q5。
+3. **追问**：多屏时键盘焦点怎么算？按键最终给哪块屏？
+   - **答**：`WindowManagerService.updateFocusedWindowLocked`（行 6144）打 trace `wmUpdateFocus` 后委托 `mRoot`（行 6146）；`RootWindowContainer.updateFocusedWindowLocked`（行 470）从 `mChildren` 末尾往前遍历（行 474），每屏调 `dc.updateFocusedWindowLocked(..., topFocusedDisplayId)`（行 476），记录最顶聚焦屏（行 484）；`mPerDisplayFocusEnabled`（行 269）影响 `focusable` 判定。
+   - **源码证据**：第 2.5 节、Q4。
+4. **追问**：本基线输入信息怎么传给 IMS？和老资料说的「Binder 批量传数组」一样吗？
+   - **答**：不一样。本基线在行 650 `inputWindowHandle.applyChangesToSurface(t, sc)` 把输入字段写到 `SurfaceControl` 随事务提交；`syncInputWindows().apply()`（行 155）会触发 native 的 `InputDispatcher::setInputWindows`（注释行 156）。
+   - **源码证据**：第 2.4 节、8.1 节、Q6。
+
+**反例与边界（最容易讲错的地方）**：
+- **反例 1**：「触摸焦点也是 WMS 定的」→ 错。WMS 定按键焦点（`mInputFocus`，行 78）；触摸焦点由 native InputDispatcher 按 touchable region 与 Z 序决定（注释行 126-128）。
+- **反例 2**：「输入信息靠 Binder 批量推送」→ 本基线不成立。通过 `applyChangesToSurface`（行 650）随 Surface 事务提交。
+- **反例 3**：「`updateInputWindowsLw` 同步遍历」→ 错。它只 post 异步任务（行 338）；同步通道是 `updateInputWindowsImmediately`（行 346）。
+- **反例 4**：「`InputMonitor` 是全局单例」→ 错。每屏一个（行 89/90），由 `DisplayContent` 构造时创建（行 1109）。
+- **边界**：`trusted overlay`（行 687-696）设为 `TYPE_SECURE_SYSTEM_OVERLAY`、`setTrustedOverlay(true)`（行 692-693）、`populateOverlayInputInfo` 让它永不接收输入（行 663-677），是为了不误遮挡下方应用；三种 `InputConsumer`（行 522-524）是虚拟输入窗口，不是普通窗口。
+
+**讲不清的 3 个信号（命中任意一个就回看对应章节）**：
+1. 说不出 `InputMonitor` 每屏一个，或把按键焦点/触摸焦点混为一谈 → 回看 2.1、8.1、Q1、Q8。
+2. 讲不清异步置脏/去重/post 三步（行 324/331/337/338）→ 回看 2.1、Q3。
+3. 说不出焦点计算的 RWC 遍历（行 474/476/484）或 `setInputFocusLw` 与 `requestFocus` 的分离 → 回看 2.5、2.6、Q4、Q5。
+
+### 9.4 费曼第 3 轮：讲给面试官 / 教给别人（压缩与迁移）
+
+**目标（ZPD：撤掉脚手架，独立输出）**：用三句话 + 一张手绘板书讲清输入投影与焦点，并能迁移到其他「把内部对象投影给外部子系统消费」的场景。
+
+**三句话压缩版**：
+1. **是什么**：WMS 为每块屏维护一个 `InputMonitor`（行 89/90），把窗口树里的 `WindowState` 投影成 `InputWindowInfo`，并通过 `applyChangesToSurface`（行 650）写进 Surface 事务；键盘焦点由 `mInputFocus`（行 78）表示，触摸焦点由 native InputDispatcher 决定。
+2. **怎么走**：窗口变化 → `setUpdateInputWindowsNeededLw`（行 319）置脏 → `updateInputWindowsLw`（行 324）→ `scheduleUpdateInputWindows`（行 331/338）异步 → `updateInputWindows`（行 519）取三种 consumer（行 522-524）→ `forAllWindows(this, true)`（行 548）→ `accept`（行 559）→ `populateInputWindowHandle`（行 636）→ `setInputWindowInfoIfNeeded`（行 644/650）；焦点由 WMS 行 6144 → RWC 行 470-486 → `setInputFocusLw`（行 358）→ `requestFocus`（行 458/464）。
+3. **为什么/边界**：异步批量避免频繁全树遍历，Surface 承载让输入属性与图层同批生效，per-display 支持多屏独立焦点；native InputDispatcher 命中测试与 ANR 属边界之外。
+
+**口述版板书（不看源码，在纸上按顺序画）**：
+- 左侧画窗口树 `DisplayContent`（每屏一棵），下面写 `forAllWindows(true) 548` 从顶到底；右侧画一个框「InputMonitor 74」，标 `mDisplayId 89 / mInputTransaction 95 / mHandler 146`。
+- 从树向 InputMonitor 画箭头，写 `setUpdateInputWindowsNeededLw 319 → updateInputWindowsLw 324 → post 338 → updateInputWindows 519`。
+- 从 InputMonitor 向右侧 `SurfaceControl` 画箭头：`accept 559 → populateInputWindowHandle 636 → isChanged 649 → applyChangesToSurface 650 → 事务提交 → InputDispatcher`。
+- 下方画焦点线：`WMS 6144 → RWC 470（从末尾遍历 474）→ dc 476 / mCurrentFocus 477 → setInputFocusLw 358 → requestFocus 464 setFocusedWindow`；旁边写 `setFocusedApplication 472 → IMS 1732/1733`。
+
+**迁移题（换场景仍用同一框架）**：
+- 问题：如果遇到「点击某个按钮没反应」，按本文框架怎么判断问题在 WMS 还是 IMS？
+- 参考思路：先用 `dumpsys window windows` 与 `dumpsys input` 对照窗口是否出现在输入列表且 `focusable` 符合预期（对应行 269-271）；再看 `InputMonitor.accept`（行 559）是否因 `mInputChannelToken == null`、`mRemoved`、`canReceiveTouchInput()` 失败（行 562）走 `populateOverlayInputInfo`（行 566）被置为不可接收；再看是否被遮挡（`hasWallpaper`、模态 `FLAG_NOT_TOUCH_MODAL` 行 261、trusted overlay 行 693）；必要时 `atrace input wm` 看 `updateInputWindows`（行 520）是否执行。
+- **参考思路的正确性提示**：具体故障需以现场 dumpsys、`atrace` 与日志为准，本文行号只对应本基线。
+
+**最终通关自测（3 题，全部能答才算学会）**：
+1. 不看文档，画出「窗口树 → InputMonitor → Surface 事务 → InputDispatcher」与「WMS → RWC → setInputFocusLw → requestFocus」两条链并标关键行号。
+2. 解释按键焦点与触摸焦点的归属差异，以及 `mPerDisplayFocusEnabled`（行 269）如何影响 `focusable`。
+3. 给定「外接屏拔掉后该屏仍能收到触摸」，用 `mDisplayRemoved`（行 159）、`syncInputWindows`（行 155）、`onDisplayRemoved`（行 157）与 `onDisplayRemoved`（IMS 侧）给出排查顺序。
+
+**回到原文补课路径**：
+- 投影与异步机制：回看 2.1、2.2、Q2/Q3。
+- 字段与 Surface 传递：回看 2.3、2.4、Q6/Q7。
+- 焦点计算与提交：回看 2.5、2.6、Q4/Q5/Q8。
+- 边界与调试：回看第 6、8 章；衔接 `wms/02_window_add`、`wms/04_display_content`。
+
+---
+
 > 版本差异：本文以 Android 13 为基线；Android 14/15/16 的变化、优点与源码位置见 [WMS 版本演进](../15_version_diff/WMS版本演进与Android14-16差异.md)。
 
 ---

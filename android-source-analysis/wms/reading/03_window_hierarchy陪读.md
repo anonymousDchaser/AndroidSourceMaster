@@ -25,6 +25,35 @@
 | 分层类型 | `DisplayArea.Type` / `checkChild` | 679 / 694 |
 | 策略构建 | `DisplayAreaPolicyBuilder.build` / `HierarchyBuilder.build` | 329 / 486 |
 
+**全景时序图**：
+
+```mermaid
+sequenceDiagram
+    participant RWC as RootWindowContainer
+    participant DC as DisplayContent
+    participant DAC as DisplayArea
+    participant WT as WindowToken
+    participant WS as WindowState
+    participant DAPB as DisplayAreaPolicyBuilder
+    RWC->>DC: 每屏一个子节点 尾部为最上层 行 175
+    DC->>DAPB: configureSurfaces 触发策略构建
+    DAPB->>DAPB: build 行 329 与 HierarchyBuilder.build 行 486
+    DAPB-->>DC: 生成 DisplayArea 层级树
+    DC->>DAC: 持有多层 DisplayArea 与 DisplayArea.Tokens 行 556
+    WT->>WT: mWindowComparator 行 180 按 mBaseLayer 行 278-281
+    DAC->>WT: WindowToken 挂到 DisplayArea.Tokens
+    WT->>WT: addChild 线性扫描插入点 行 704-717
+    WT->>WS: addChild win mWindowComparator 行 302
+    Note over WT,WS: 子窗口直接 return 由父窗口挂到 mChildren 行 288-291
+    WS->>WS: isVisible 组合两条件 行 2003
+    DAC->>DAC: 基类 isVisible 递归子节点 行 1234
+    DC->>DC: checkChild 在 onChildPositionChanged 行 104-108 与 694
+    RWC->>WS: compareTo 同父比索引 行 2349-2357
+    Note over RWC,WS: mChildren 索引即 Z 序 尾部最上层
+```
+
+**看图要点**：整棵树是「根 → 屏 → DisplayArea → WindowToken → WindowState」五层容器；Z 序不存在独立字段，完全由 `mChildren` 的索引与比较器决定，可见性则自顶向下递归。
+
 ---
 
 ## Stage 1：先认清树的形状——五个类声明决定一切
@@ -52,6 +81,31 @@
 6. `WindowState` 行 278-279 `public class WindowState extends WindowContainer<WindowState> implements WindowManagerPolicy.WindowState, InsetsControlTarget, InputTarget`。
 7. 行 193 `protected SurfaceControl mSurfaceControl;`、行 194 `private int mLastLayer = 0;`——后者用于缓存上次下发的 layer（用途据字段名与专题推断，需核实）。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant W as WindowContainer
+    participant R as RootWindowContainer
+    participant D as DisplayContent
+    participant T as WindowToken
+    participant S as WindowState
+    W->>W: 声明 mParent 行 148 与 mChildren 行 175
+    Note over W: mChildren 按 z-order 排列 最顶在尾部
+    W->>W: POSITION_TOP 行 140 与 POSITION_BOTTOM 行 141
+    R->>R: extends WindowContainer DisplayContent 行 169
+    D->>D: extends RootDisplayArea 行 263
+    T->>T: extends WindowContainer WindowState 行 66
+    T->>T: 字段 token 行 70 与 windowType 行 73
+    S->>S: extends WindowContainer WindowState 行 278-279
+    S->>S: mSurfaceControl 行 193 与 mLastLayer 行 194
+    R->>D: 根的子节点是各屏
+    D-->>T: 层级下承载 WindowToken
+    T-->>S: 挂载 WindowState 叶子
+```
+
+**看图要点**：五个类声明决定了树的泛型父子关系——根管屏、屏是 `RootDisplayArea`、token 管归属、`WindowState` 是可递归挂子窗口的叶子。
+
 **自测问题**：
 1. 从根到叶的顺序是什么？（答：`RootWindowContainer` → `DisplayContent` → `DisplayArea`/`TaskDisplayArea` → `Task`/`WindowToken` → `WindowState`。）
 2. `mChildren` 的 index 0 是最上层还是最下层？（答：最下层；尾部最上层。）
@@ -74,6 +128,34 @@
 3. 行 721 `child.setParent(this)` 放在最后，注释（行 720）说明「子类可能依赖父节点已加入」。
 4. 行 2349-2357：同父时 `return list.indexOf(this) > list.indexOf(other) ? 1 : -1`——**索引就是 Z 序**；不同父时行 2361-2363 `getParents(...)` 找共同祖先再比（后续逻辑）。
 5. 行 768 `removeChild(E child)` 从 `mChildren` 摘除；行 828 `mParent.removeChild(this)` 是自我摘除入口；行 912 `positionChildAt(int position, E child, boolean includingParents)` 重排兄弟顺序并触发层级更新。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WC as WindowContainer
+    participant ML as mChildren
+    participant C as child
+    participant P as positionToAdd
+    WC->>WC: addChild child comparator 行 696
+    alt child 已有父节点且非 reparenting
+        WC-->>WC: 拒绝 行 697-700
+    end
+    WC->>ML: 线性扫描 comparator.compare 行 704-712
+    alt 命中 compare 小于 0
+        WC->>P: 记录 positionToAdd
+        WC->>ML: mChildren.add positionToAdd child 行 717
+    else 未命中
+        WC->>ML: mChildren.add child 追加尾部 行 714
+    end
+    WC->>C: setParent this 行 721
+    Note over WC,C: 行 720 注释 子类可能依赖父节点已加入
+    WC->>WC: compareTo 同父比 indexOf 行 2349-2357
+    WC->>WC: 不同父 getParents 找共同祖先 行 2361-2363
+    WC->>WC: removeChild 行 768 与 positionChildAt 行 912
+```
+
+**看图要点**：Z 序全靠 `mChildren` 的有序插入——比较器命中就按位插入、不命中就追加到尾部最上层，`setParent` 必须最后调用以触发副作用。
 
 **自测问题**：
 1. 如果比较器永远返回 `> 0`，新窗口会出现在哪？（答：追加到尾部，即最上层。）
@@ -98,6 +180,29 @@
 3. 行 284 `void addWindow(final WindowState win)`；行 288-291 `if (win.isChildWindow()) return;`——子窗口由父窗口管理，避免重复挂载。
 4. 行 293-298：`mSurfaceControl == null` 时行 295 `createSurfaceControl(true)`、行 298 `reassignLayer(getSyncTransaction())`，为 token 建图层节点。
 5. 行 301-303 `addChild(win, mWindowComparator)` 后置 `mWmService.mWindowsChanged = true`，通知 WMS 需要重新布局/提交。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WT as WindowToken
+    participant CMP as mWindowComparator
+    participant WMS as WindowManagerService
+    WMS->>WT: addWindow win 行 284
+    alt win.isChildWindow 为真
+        WT-->>WMS: 直接 return 行 288-291
+    else 普通窗口
+        opt mSurfaceControl 为 null
+            WT->>WT: createSurfaceControl true 行 295
+            WT->>WT: reassignLayer 行 298
+        end
+        WT->>WT: addChild win mWindowComparator 行 302
+        WT->>WMS: mWindowsChanged 置 true 行 303
+    end
+    Note over WT,CMP: 比较器先校验 mToken 相等 行 181-184 再按 mBaseLayer 排序 行 278-281
+```
+
+**看图要点**：`WindowToken` 只管普通窗口的归属与按 `mBaseLayer` 排序，子窗口直接早退交给父窗口管理，首次加入时顺带创建 token 图层。
 
 **自测问题**：
 1. 子窗口最终挂在哪？（答：`WindowState` 构造时行 1243-1245 `parentWindow.addChild(this, sWindowSubLayerComparator)`，挂在父窗口的 `mChildren` 下。）
@@ -126,6 +231,30 @@
 5. 行 1253-1261 `isVisibleRequested()` 同理递归子节点，代表转场的目标态。
 6. 行 2176 `isReadyForDisplay()` 组合了客户端 `mViewVisibility`、token 可见、`mHasSurface` 与动画状态（专题 2.5 节结论，本文未逐行核实，需核实）。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant WS as WindowState
+    participant WT as WindowToken
+    participant WC as WindowContainer
+    WS->>WS: isVisible 行 2003-2005
+    WS->>WS: wouldBeVisibleIfPolicyIgnored 行 2053-2059
+    Note over WS: mHasSurface 与 isParentWindowHidden 与 mAnimatingExit 与 mDestroying 任一成立即 false
+    alt 壁纸窗口
+        WS->>WT: 要求 mToken.isVisible
+    end
+    WS->>WS: isVisibleRequested 行 2008-2019
+    opt shouldCheckTokenVisibleRequested 为真
+        WS->>WT: 返回 mToken.isVisibleRequested
+    end
+    WC->>WC: 基类 isVisible 从尾部遍历 mChildren 行 1234-1245
+    WC->>WC: 基类 isVisibleRequested 递归子节点 行 1253-1261
+    WS->>WS: isReadyForDisplay 行 2176 组合 mViewVisibility 与 mHasSurface
+```
+
+**看图要点**：基类可见性由孩子决定、叶子 `WindowState` 只看自己，`isVisibleRequested` 代表转场目标态先变而 `isVisible` 要等动画结束。
+
 **自测问题**：
 1. 转场动画进行中，`isVisible` 与 `isVisibleRequested` 哪个先变？（答：`isVisibleRequested` 反映目标态，先变；`isVisible` 要等动画结束。）
 2. 壁纸窗口为什么多一条 `mToken.isVisible()` 检查？（答：壁纸是否显示由 WallpaperToken 整体决定，不看单个窗口。）
@@ -152,6 +281,36 @@
 4. `build`（行 329）：行 330 `validate()` → 行 333 构建主层级 → 行 336-340 逐个构建 DisplayAreaGroup → 行 342-344 补默认选根函数 → 行 346 返回 `Result`。
 5. `HierarchyBuilder.build`（行 486）：行 488 `maxWindowLayerCount = policy.getMaxWindowLayer() + 1`；行 489 `DisplayArea.Tokens[] displayAreaForLayer`；行 518 `PendingArea[] areaForLayer`；行 519 建 root、行 520 `Arrays.fill`；行 541-542 在「被打断」时新建 `PendingArea`，行 544 在连续时复用；最后行 588 `instantiateChildren(...)`、行 592 `onHierarchyBuilt(...)`。
 
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant B as DisplayAreaPolicyBuilder
+    participant H as HierarchyBuilder
+    participant P as PendingArea
+    participant DA as DisplayArea
+    participant T as DisplayArea.Tokens
+    B->>B: build 行 329
+    B->>B: validate 行 330 与 209
+    B->>H: build 主层级 行 333 与 486
+    H->>H: maxWindowLayerCount 行 488
+    H->>P: new PendingArea root 行 519
+    H->>P: Arrays.fill areaForLayer root 行 520
+    loop 外层 Feature 内层 layer
+        alt 仍属同一 featureArea 且父节点未改写
+            H->>H: 复用 areaForLayer 行 544
+        else 被打断
+            H->>P: new PendingArea 并挂父节点 行 541-542
+        end
+    end
+    H->>DA: instantiateChildren 行 588
+    H->>DA: onHierarchyBuilt 缓存索引 行 592
+    DA->>DA: checkChild 校验 Type 行 694
+    Note over T: Tokens 按 getWindowLayerFromType 排序 行 559-560
+```
+
+**看图要点**：层级不是硬编码而是 Builder 构建出来的——双循环按 Feature 与 layer 复用或新建 `PendingArea`，`checkChild` 在子节点位置变化时强制 Type 合法性。
+
 **自测问题**：
 1. 往 `ABOVE_TASKS` 的 DisplayArea 里塞一个 `BELOW_TASKS` 子节点会怎样？（答：`checkChild` 行 694 的 `checkState` 抛异常。）
 2. 层级树是 WMS 构造时全部建好的吗？（答：不是。WMS 行 1261 只建根，Display 添加时才由 `configureSurfaces` 实例化策略并建 DisplayArea，见专题 04。）
@@ -177,6 +336,27 @@ adb logcat -d | grep -iE "DisplayArea|checkChild|WindowContainer"
 1. 输出里 `DisplayArea` 的嵌套就是 `mChildren` 的父子关系；越靠后打印的兄弟越靠上（与行 175 注释一致）。
 2. 同 token 下窗口按 `mBaseLayer` 排序（行 180 比较器 → 行 278-281），可在 dump 里对照类型与层级值。
 3. 旋转只触发配置传播与重排，不会拆掉 `DisplayContent`；删除屏才走 `remove()`（专题 04）。
+
+**本 Stage 时序图**：
+
+```mermaid
+sequenceDiagram
+    participant adb as adb shell
+    participant WMS as WindowManagerService
+    participant OUT as dumpsys输出
+    participant Log as logcat
+    adb->>WMS: dumpsys window displays
+    WMS->>WMS: 遍历 DisplayArea 与 Task 与 WindowToken 与 WindowState
+    WMS-->>OUT: 缩进层级对应 mChildren 父子关系
+    OUT-->>adb: 越靠后打印的兄弟越靠上 行 175
+    adb->>WMS: dumpsys window windows 写入 wins.txt
+    WMS-->>adb: 同 token 下按 mBaseLayer 排序 行 180 与 278-281
+    adb->>WMS: dumpsys window grep DisplayArea
+    adb->>Log: logcat grep checkChild
+    Log-->>adb: IllegalStateException 栈含 onChildPositionChanged 行 694
+```
+
+**看图要点**：`dumpsys window displays` 的缩进就是 `mChildren` 的父子关系，兄弟越靠后越靠上，同 token 内窗口顺序可由 `mBaseLayer` 解释。
 
 **自测问题**：
 1. dump 里某个 `WindowState` 出现在 token 之外，可能是什么情况？（答：它是子窗口，挂在父窗口的 `mChildren` 下，见行 1243-1245。）
