@@ -1,2 +1,6 @@
 # 工作记录（本地内部数据）
 .workbuddy/
+
+# Python 缓存
+__pycache__/
+*.pyc
